@@ -205,7 +205,7 @@ define("filterList", "md", ({ items = [], value, onChange, placeholder = "Search
     const shown = [...items.filter((i) =>
       !q || found(`${i.label} ${i.hint || ""} ${i.keywords || ""}`.toLowerCase())), ...(q && extra ? extra(q) : [])];
     list.replaceChildren();
-    if (!shown.length) { list.append(el("div", { cls: "cx-filter-empty", text: empty })); return; }
+    if (!shown.length) { list.append(el("div", { cls: "cx-filter-empty", text: q && items.length ? "Nothing matches" : empty })); return; }
     let before;
     for (const item of shown) {
       if (before !== undefined && item.group !== before) list.append(el("div", { cls: "cx-filter-gap", attrs: { "aria-hidden": "true" } }));   // a new group starts after a gap

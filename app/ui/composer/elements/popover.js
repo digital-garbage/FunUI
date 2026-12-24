@@ -224,7 +224,7 @@ define("autocomplete", "default", ({ input, source, onPick, minChars = 1 } = {})
 
   const draw = (items) => {
     current = items;
-    if (!items.length) { close(); return; }
+    if (!items.length || !field.isConnected) { close(); return; }       // a box that was just redrawn has no place to open at
     if (!live) {
       live = floatOn("autocomplete", "cx-popover cx-autocomplete", {
         anchor: field, side: "bottom", align: "start", gap: 2,

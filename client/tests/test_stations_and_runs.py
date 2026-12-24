@@ -1093,6 +1093,16 @@ def test_an_upscale_whose_page_is_gone_goes_to_the_next_page_until_one_has_its_e
     asyncio.run(go())
 
 
+def test_a_tool_job_that_waits_for_the_card_tells_the_page_why(monkeypatch):
+    import types
+    from client import clip_tools
+    held, answers = [], [{"state": "queued", "waiting": "A training is using the card."}, {"state": "running"}, {"state": "done", "result": {}}]
+    monkeypatch.setattr(clip_tools.time, "sleep", lambda s: held.append(dict(clip_tools.HELD)))
+    conn = types.SimpleNamespace(_json=lambda *a: answers.pop(0))
+    assert clip_tools._followed(conn, "r1", lambda: None)["state"] == "done"
+    assert held == [{}, {"r1": "A training is using the card."}, {}] and clip_tools.HELD == {}
+
+
 def test_the_client_lists_and_stops_the_tool_jobs_it_still_runs_so_a_reloaded_page_knows():
     import asyncio
     from aiohttp import web
@@ -1117,7 +1127,7 @@ def test_the_client_lists_and_stops_the_tool_jobs_it_still_runs_so_a_reloaded_pa
             clip_tools.TOOL_KINDS.pop("job-x", None)
             await c.close()
     seen, stopped = asyncio.run(go())
-    assert seen == {"running": ["job-x"], "kinds": ["upscale"]}
+    assert seen == {"running": ["job-x"], "kinds": ["upscale"], "waiting": ""}
     assert stopped == {"stopped": []}          # not a live job here: nothing to stop, and no error
 
 

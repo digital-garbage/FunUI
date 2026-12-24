@@ -5,6 +5,9 @@ import { genUnitId, isGenerative, unitRoot } from "../../shell/scenes.js";
 import { derived, free, freshRenders, keyOf, onGaveUp, pickUpJobs, plays, swap, take, wentThrough } from "../../shell/renders.js";
 import { DEFAULTS, RTX, follow, interpolate, modeLabel } from "./job.js";
 
+/** Whether the backend said that it has no NVIDIA card (and not only that the add-on is off). */
+const noCardIn = (r) => Boolean(r && !r.rtx && /no NVIDIA card/.test(r.why || ""));
+
 export default {
   id: "interpolate",
   mount: "timeline.actions",
@@ -43,7 +46,9 @@ export default {
       if (failures.has(key)) { failures.get(key).remove(); failures.delete(key); }
       try {
         // Only counts when this machine has it on right now: a project saved elsewhere may still say "always"
-        if (!job && !(await app.api.frameGeneration().then((r) => Boolean(r.rtx)).catch(() => false)))
+        const can = job ? { rtx: true } : await app.api.frameGeneration().catch(() => null);
+        if (!pressed && can && !can.rtx && noCardIn(can)) return;               // Settings shows it greyed and says why; there is nothing to do about it
+        if (!can || !can.rtx)
           return void (pressed ? suggest() : told || (told = true, c.toast.warn({ text: `${RTX} is not available on this machine (or is switched off in Settings ▸ Models & Pipeline). Interpolate "always" is skipped.` })));       // once, not at every render
         if (!job) c.toast.info({ text: `Interpolating with ${RTX}…` });
         const out = await (job ? follow(app.api, job) : interpolate(app.api, media, opts(), undefined, pid));
@@ -82,11 +87,11 @@ export default {
       const page = c.region.stack({ gap: "md" });
       const set = (k, v) => { p.setPref("interpolateOpts", { ...opts(), [k]: v }); draw(); };
       const paint = (r) => {
-        const o = opts(), never = p.pref("interpolateMode", "never") === "never", noCard = Boolean(r && !r.rtx && /no NVIDIA card/.test(r.why || ""));
+        const o = opts(), never = p.pref("interpolateMode", "never") === "never", noCard = noCardIn(r);
         page.set([
           c.label.section({ text: "Interpolate finished renders" }),
           c.hint.default({ text: "Adds in-between frames to a finished video and puts the result on the clip; the original stays in the scene's takes. The length and the sound stay, the frame rate goes up." }),
-          c.settingsRow.default({ label: "Interpolate", hint: noCard ? "Needs an NVIDIA RTX card, and this backend has none." : "Never, with a button beside the rating, or on every new render.", control: c.select.md({ label: "Interpolate", disabled: noCard, value: noCard ? "never" : p.pref("interpolateMode", "never"),
+          c.settingsRow.default({ label: "Interpolate", hint: noCard ? "Needs an NVIDIA RTX card, and this backend has none, so renders stay as they are." : "Never, with a button beside the rating, or on every new render.", control: c.select.md({ label: "Interpolate", disabled: noCard, value: p.pref("interpolateMode", "never"),
             options: [{ value: "never", label: "Never" }, { value: "button", label: "With a button" }, { value: "always", label: "On every render" }], onChange: (v) => { p.setPref("interpolateMode", v); draw(); paint(r); } }) }),
           ...(r && r.rtx ? [
             c.settingsRow.default({ under: true, label: "Frames", hint: "2 times turns 24 fps into 48 fps.", control: c.select.md({ label: "Frames", disabled: never, value: String(o.multiplier), onChange: (v) => set("multiplier", Number(v)),

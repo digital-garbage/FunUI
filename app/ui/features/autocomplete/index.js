@@ -12,7 +12,7 @@ export default {
   setup({ app }) {
     const p = app.project;
     let library = [], fetched = 0, span = null;
-    const refresh = () => { if (Date.now() - fetched > 10000) { fetched = Date.now(); app.api.shortcuts().then((r) => { library = r.shortcuts || []; }).catch(() => {}); } };
+    const refresh = () => { if (Date.now() - fetched > 1000) { fetched = Date.now(); app.api.shortcuts().then((r) => { library = r.shortcuts || []; }).catch(() => {}); } };
     const live = new WeakMap();
 
     function attach(box) {

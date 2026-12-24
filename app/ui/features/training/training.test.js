@@ -917,3 +917,24 @@ test("a rated result is called by its project and its prompt, never by the code 
   assert.equal(nameOfItem({ name: "", src: { kind: "output", filename: code }, caption: "" }), "Result");
   assert.equal(nameOfItem({ name: "cat.png", src: {} }), "cat.png");
 });
+
+test("a failed run that cannot be carried on stays failed and says why; its record comes back", async () => {
+  const f = fake();
+  f.api.trainRuns = async () => [{ run: "r9", name: "cats", set: "gone", state: "error", steps: 51, total: 60, resumable: true }];
+  f.api.trainRunRecord = async () => ({ run: "r9", state: "error", steps: 51, total: 60, set: "gone", loss: [0.5], error: "boom", resumable: true, settings: {} });
+  f.api.trainSet = async () => { throw new Error("no such set"); };
+  const { button, off } = await open(f);
+  button.click();
+  await wait(60);
+  tab("Results").click();
+  await wait(60);
+  click("Restore and continue").click();
+  await wait(60);
+  assert.match(document.body.textContent, /not carried on: The set "gone"/);
+  assert.ok(click("Restore and continue"), "it can be tried again");
+  assert.doesNotMatch(text(), /Paused at step/);
+  tab("Train").click();
+  await wait(20);
+  assert.ok(!click("Stop") || click("Stop").disabled, "nothing to stop");
+  off();
+});

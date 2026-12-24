@@ -233,7 +233,7 @@ def register(table, base: str, result_file=None, on_backend=lambda: None) -> Non
         for item in [i for i in doc["items"] if not isinstance(ids, list) or i["id"] in ids]:
             path = find(item["src"])
             if path is not None:
-                targets.append((item["id"], path))
+                targets.append((item["id"], path, item.get("name")))
         options = {k: body[k] for k in ("general", "character", "characters", "blocked", "limit") if k in body}
         started = taggers.autotag(tagger, targets, options, lambda p: frames.picture(p), name, "replace" if body.get("mode") == "replace" else "add")
         return web.json_response({"started": started, "total": len(targets)})

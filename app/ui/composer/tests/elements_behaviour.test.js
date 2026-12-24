@@ -215,6 +215,24 @@ test("filterList filters on label and hint, and reports a pick", () => {
   assert.equal(picked, "a");
 });
 
+test("filterList: a search without a match says so, an empty list says its own words", () => {
+  const list = (items) => mount(composer.filterList.md({ items, query: "zzz", empty: "No shortcuts yet." })).node.querySelector(".cx-filter-empty").textContent;
+  assert.equal(list([{ id: "a", label: "Anna" }]), "Nothing matches");
+  assert.equal(list([]), "No shortcuts yet.");
+});
+
+test("autocomplete opens nothing for a box that is not on the page any more", () => {
+  const box = document.createElement("textarea");
+  composer.autocomplete.default({ input: box, source: () => [{ label: "one" }], onPick() {} });
+  const lists = () => document.querySelectorAll(".cx-autocomplete").length;
+  box.value = "o"; box.dispatchEvent(new window.Event("input"));
+  assert.equal(lists(), 0);
+  document.body.append(box); box.dispatchEvent(new window.Event("input"));
+  assert.equal(lists(), 1);
+  box.remove(); box.dispatchEvent(new window.Event("input"));
+  assert.equal(lists(), 0);
+});
+
 test("filterList filters on keywords too, though it never draws them", () => {
   const f = mount(composer.filterList.md({
     items: [

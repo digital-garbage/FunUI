@@ -14,6 +14,7 @@ export function resultsStep({ app, ui }) {
   const rows = runs.map((r) => ({ id: r.run, label: `${r.name || "LoRA"}  ·  ${STATES[r.state] || r.state}`, hint: `${r.set} · ${r.steps || 0} steps${r.final_loss != null ? ` · loss ${fmt(r.final_loss)}` : ""}` }));
   const list = c.gallery.rows({ items: rows, selection: [chosen.run], onActivate: (item) => { ui.chosenRun = item.id; ui.loadRecord(item.id); ui.redraw(); } });
   const rec = ui.record && ui.record.run === chosen.run ? ui.record : null;
+  if (!rec && ui.askedRecord !== chosen.run) { ui.askedRecord = chosen.run; ui.loadRecord(chosen.run); }       // the record of the run going on was loaded in its place
   const chart = c.chart.line({ series: rec && rec.loss ? [{ name: "loss", values: rec.loss, tone: "accent" }] : [], xLabel: "step", yLabel: "loss", height: "md", empty: rec ? "No loss was recorded" : "Loading" });
   const facts = rec ? [
     `${STATES[rec.state] || rec.state}`, `${rec.steps || 0} of ${rec.total || 0} steps`, rec.seconds ? `${clock(rec.seconds)} in all` : null, rec.step_seconds ? `${seconds(rec.step_seconds)} per step` : null,

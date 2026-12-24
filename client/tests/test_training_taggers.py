@@ -59,6 +59,35 @@ def test_a_job_hands_results_over_per_item():
     assert (taggers.job["set"], taggers.job["mode"], taggers.job["taken"]) == ("cats", "replace", False)
 
 
+def test_an_item_that_cannot_be_read_is_called_by_its_own_name():
+    from core import config
+    tid = make_tagger()
+
+    def load(path):
+        raise OSError(f"cannot identify image file '{path}'")
+    path = config.TRAINING_DIR / "c4a4c3a576c8.png"
+    assert taggers.autotag(tid, [("a", path, "pic1.png")], {}, load)
+    for _ in range(100):
+        if taggers.job["state"] != "running":
+            break
+        time.sleep(0.05)
+    assert taggers.job["problems"] == ["pic1.png: cannot identify image file 'c4a4c3a576c8.png'"]
+
+
+def test_a_mistyped_tagger_can_be_taken_off_the_list():
+    def fetch(url, dest, progress):
+        raise OSError("404")
+    assert taggers.download("someone/wd-typo", fetch=fetch)
+    for _ in range(100):
+        row = [r for r in taggers.listing() if r["id"] == "someone/wd-typo"]
+        if row and row[0]["state"] != "downloading":
+            break
+        time.sleep(0.05)
+    assert row[0]["custom"] is True
+    assert taggers.remove("someone/wd-typo")
+    assert not [r for r in taggers.listing() if r["id"] == "someone/wd-typo"]
+
+
 def test_an_unknown_name_is_not_a_tagger_and_one_that_is_not_downloaded_says_so():
     assert taggers.spec_of("../etc") is None and taggers.spec_of("a/b")["repo"] == "a/b"
     with pytest.raises(ValueError, match="not downloaded"):

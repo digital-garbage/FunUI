@@ -198,3 +198,15 @@ test("a backend that cannot say how much it keeps shows no such row", async () =
   const clean = buttons(page).find((b) => b.textContent.trim() === "Clean");
   assert.ok(clean.closest("[hidden]"));
 });
+
+test("while a lost backend is looked for, the page follows how it ends, also when it was cancelled elsewhere", async () => {
+  let state = { phase: "reconnecting", tried: ["http://x stopped answering."] };
+  const page = mount({ backend: async () => state });
+  await later();
+  assert.match(page.node.textContent, /Reconnecting to the last backend/);
+  state = { phase: "none", tried: ["Reconnecting was cancelled."] };
+  await later(1700);
+  assert.doesNotMatch(page.node.textContent, /Reconnecting to the last/);
+  assert.match(page.node.textContent, /No backend is connected/);
+  page.node.remove();
+});

@@ -42,7 +42,7 @@ def spec_of(tagger_id: str):
         if t["id"] == tagger_id:
             return dict(t)
     if _REPO.match(str(tagger_id)):
-        return {"id": tagger_id, "title": tagger_id, "repo": tagger_id, "hint": "A repo you named."}
+        return {"id": tagger_id, "title": tagger_id, "repo": tagger_id, "hint": "A repo you named.", "custom": True}
     return None
 
 
@@ -199,7 +199,7 @@ job: dict = {"state": "idle", "done": 0, "total": 0, "error": "", "results": {},
 
 
 def autotag(tagger_id: str, targets, options: dict, load, set_name: str = "", mode: str = "add") -> bool:
-    """Tag `targets` [(item id, path)] in a thread. `load(path)` gives a PIL image. False when one is running. The job keeps the set and what
+    """Tag `targets` [(item id, path, and the name the person knows it by)] in a thread. `load(path)` gives a PIL image. False when one is running. The job keeps the set and what
     happens to captions that are there, as chosen now, for the editor that takes the results."""
     global _turn
     with _lock:
@@ -212,13 +212,13 @@ def autotag(tagger_id: str, targets, options: dict, load, set_name: str = "", mo
     def work():
         try:
             session(tagger_id)
-            for iid, path in targets:
+            for iid, path, *called in targets:
                 if job["state"] != "running" or _turn != mine:
                     break
                 try:
                     got, problem = run(tagger_id, load(path), **options), ""
                 except Exception as exc:  # noqa: BLE001 -- one unreadable file does not stop the rest
-                    got, problem = None, f"{path.name}: {exc}"
+                    got, problem = None, f"{called[0] if called and called[0] else path.name}: {str(exc).replace(str(path), path.name)}"
                 with _lock:
                     if job["state"] != "running" or _turn != mine:             # stopped meanwhile: what the editor took is what counts
                         break

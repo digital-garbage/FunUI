@@ -191,7 +191,8 @@ def test_a_generation_says_it_waited_for_a_clip_tool_that_held_the_card():
     me = types.SimpleNamespace(exclusive=lock)
     notes = []
     job = types.SimpleNamespace(id="abcdef123456")
-    control = types.SimpleNamespace(check_cancel=lambda: None)
+    stages = []
+    control = types.SimpleNamespace(check_cancel=lambda: None, progress=lambda done, total, stage: stages.append(stage))
     stations = types.SimpleNamespace(notes=notes)
     free = threading.Thread(target=lambda: (lock.acquire(), time.sleep(0.8), lock.release()))
     free.start()
@@ -200,11 +201,12 @@ def test_a_generation_says_it_waited_for_a_clip_tool_that_held_the_card():
     lock.release()
     free.join()
     assert notes and "Waited" in notes[0]
+    assert stages == ["card"]                                               # the page says it while it lasts
     notes.clear()
     Runner._take_the_card(me, job, control, stations)                      # nothing holds it: nothing to say
     lock.release()
-    assert notes == []
-    stopped = types.SimpleNamespace(check_cancel=lambda: (_ for _ in ()).throw(Cancelled()))
+    assert notes == [] and stages == ["card"]
+    stopped = types.SimpleNamespace(progress=control.progress, check_cancel=lambda: (_ for _ in ()).throw(Cancelled()))
     holder = threading.Thread(target=lambda: (lock.acquire(), time.sleep(1.2), lock.release()))
     holder.start()
     time.sleep(0.2)

@@ -376,3 +376,20 @@ test("a reference pinned for every scene is named on the Scene tab, and an empti
   assert.equal(name.value, "Harbour");
   host.remove();
 });
+
+test("typing in Prefix of this scene keeps its box, so the caret and the suggestions stay", () => {
+  let fire;
+  const doc = { id: "P", frame_rate: 24, num_frames_per_scene: 48, scenes: [{ id: "a", text: "x", anchor: "a fox" }], scene_renders: {} };
+  const p = { project: doc, video: {}, get scenes() { return doc.scenes; }, get selected() { return doc.scenes[0]; }, selectedId: "a", setText() {}, setScene(id, k, v) { doc.scenes[0][k] = v; fire("change"); }, setField() {}, setVideo() {}, edit: (fn) => fn(doc) };
+  const host = document.createElement("div");
+  document.body.append(host);
+  hub.setup({ host, app: { dom: createDom(), project: p, on: (fn) => { fire = fn; return () => {}; }, api: {}, say: () => {}, pipeline: { slots: () => [] } } });
+  const box = () => host.querySelector('textarea[aria-label="Prefix of this scene"]'), first = box();
+  first.focus(); first.value = "a fox run"; first.dispatchEvent(new window.Event("input", { bubbles: true }));
+  assert.equal(doc.scenes[0].anchor, "a fox run");
+  assert.equal(box(), first);
+  first.blur();
+  p.setScene("a", "anchor", null);
+  assert.equal(box().disabled, true, "switched off: drawn again");
+  host.remove();
+});

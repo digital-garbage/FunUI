@@ -124,7 +124,7 @@ export default {
       draw();
     }
     async function loadRuns() { try { ui.runs = await api.trainRuns(); } catch { ui.runs = []; } if (ui.runs.length) loadRecord(ui.chosenRun || ui.runs[0].run); }
-    async function loadRecord(id) { try { ui.record = await api.trainRunRecord(id); } catch { ui.record = null; } if (ui.tab === "results") draw(); }
+    async function loadRecord(id) { try { ui.record = await api.trainRunRecord(id); ui.askedRecord = ""; } catch { ui.record = null; } if (ui.tab === "results") draw(); }
 
     // --- tagger downloads and the tagging job
     async function pollTaggers(fast) {
@@ -141,7 +141,7 @@ export default {
           takingTags = true;
           try {
             const n = await applyTagging(session, job);
-            c.toast.info({ text: `${stopped ? "Tagging was stopped. " : ""}Tagged ${n} item${n === 1 ? "" : "s"}${job.set && job.set !== session.name ? ` of ${job.set}` : ""}.` });
+            c.toast.info({ text: `${stopped ? "Tagging was stopped. " : ""}Tagged ${n} item${n === 1 ? "" : "s"}${job.set && job.set !== session.name ? ` of ${job.set}` : ""}.${(job.problems || []).length ? ` ${job.problems.length} could not be read: the Tags step says which.` : ""}` });
             await api.trainAutotagTaken().catch(() => {});
           } catch (err) {
             const gone = err.status === 404;                  // the set was deleted: there is no place left for them
@@ -169,9 +169,18 @@ export default {
       try { return await api.trainSet(name); } catch { throw new Error(`The set "${name}" this training learns from cannot be read any more, so it cannot carry on.`); }
     }
     async function launchRun(resumeId) {
+      const was = { ...ui.run };                      // what a run that cannot be carried on goes back to: paused, or ended with its reason
+      const notBegun = (why) => {
+        if (!resumeId) setRun({ shown: true, active: false, state: "error", error: why, message: "" });
+        else {
+          setRun({ ...was, active: false, error: was.shown ? why : "", message: "" });
+          if (was.state !== "paused") { c.toast.warn({ text: `The training was not carried on: ${why}` }); loadRecord(resumeId); }
+        }
+        draw();
+      };
       const from = (resumeId && ui.run.set) || session.name;
       let doc;
-      try { await session.stored(); doc = await setOf(from); } catch (err) { setRun({ shown: true, active: false, state: resumeId ? "paused" : "error", error: err.message, message: "" }); draw(); return; }
+      try { await session.stored(); doc = await setOf(from); } catch (err) { notBegun(err.message); return; }
       if (!doc) return;
       const settings = settingsOf(doc);
       delete settings.preview_strength;               // used by the previews only
@@ -205,7 +214,7 @@ export default {
         setRun({ message: resumeId ? "Sent to the backend. It loads the models again, which can take a while." : "Sent to the backend. It loads the models first, which can take a while." });
         draw();
         await api.trainStart(plan.request);
-      } catch (err) { setRun({ active: false, state: resumeId ? "paused" : "error", error: err.message, message: "" }); draw(); return; }
+      } catch (err) { notBegun(err.message); return; }
       ui.before = before;
       ui.awaitStart = Boolean(resumeId);              // until the new run begins, the record still shows the pause it is carrying on from
       watch();

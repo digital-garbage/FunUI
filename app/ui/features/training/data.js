@@ -41,7 +41,8 @@ export function dataStep({ app, session, go, ui }) {
     try { await session.create(String(answer).trim()); } catch (err) { c.toast.warn({ text: err.message }); }
   } });
   const drop = c.button.sm({ label: "Delete set", tone: "danger", onClick: async () => {
-    if (!(await c.modal.dialogue({ title: "Delete training set", message: `Delete "${session.name}"? Your media and results stay where they are.${runIsOpen(ui.run) && (ui.run.set || session.name) === session.name ? " A training learns from this set: without it, that training cannot carry on after a pause or a preview." : ""}`, tone: "danger", confirmLabel: "Delete" }).result)) return;
+    const kept = (await Promise.resolve().then(() => app.api.trainRuns()).catch(() => [])).some((r) => r.resumable && r.set === session.name && ["error", "stopped"].includes(r.state));
+    if (!(await c.modal.dialogue({ title: "Delete training set", message: `Delete "${session.name}"? Your media and results stay where they are.${runIsOpen(ui.run) && (ui.run.set || session.name) === session.name ? " A training learns from this set: without it, that training cannot carry on after a pause or a preview." : kept ? " A failed training of this set could still be restored and continued: not without the set." : ""}`, tone: "danger", confirmLabel: "Delete" }).result)) return;
     try { await session.remove(); } catch (err) { c.toast.warn({ text: `The set could not be deleted: ${err.message}` }); }
   } });
   drop.node.hidden = !session.name;

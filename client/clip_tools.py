@@ -37,6 +37,44 @@ def _session(backend):
     return session
 
 
+HELD: dict = {}                 # backend job -> why it has not begun (another run has the card)
+
+
+def _followed(conn, remote: str, interrupted) -> dict:
+    """Wait for a tool's job on the backend; raises what ended it early."""
+    lost = 0
+    while True:
+        try:
+            interrupted()
+        except BaseException:
+            try:
+                conn._json("POST", f"/api/tools/jobs/{remote}/stop", {})
+            except ServerError:
+                pass
+            raise
+        time.sleep(1.0)
+        try:
+            got = conn._json("GET", f"/api/tools/jobs/{remote}")
+            lost = 0
+        except ServerError as exc:
+            if exc.status == 404:
+                raise ToolFailed("The backend restarted while it was working.") from None
+            lost += 1
+            if lost > 30:
+                raise ToolFailed("Lost contact with the backend.") from None
+            continue
+        if got.get("waiting"):
+            HELD[remote] = str(got["waiting"])
+        else:
+            HELD.pop(remote, None)
+        if got["state"] == "error":
+            raise ToolFailed(got.get("error") or "failed inside the backend")
+        if got["state"] == "stopped":
+            raise jobs.Stopped()
+        if got["state"] == "done":
+            return got
+
+
 def run_tool(backend, tool, media, model, options, interrupted=lambda: None, on_here=lambda *shas: None) -> dict:
     """Blocking. Send the clip, wait for the backend's job, fetch the result. -> {"media": {filename, subfolder, type}}. `on_here(*shas)`:
     told what the backend holds and this computer has too."""
@@ -65,33 +103,10 @@ def run_tool(backend, tool, media, model, options, interrupted=lambda: None, on_
         except ServerError as exc:
             raise ToolFailed(str(exc)) from None
     remote = started["job_id"]
-    lost = 0
-    while True:
-        try:
-            interrupted()
-        except BaseException:
-            try:
-                conn._json("POST", f"/api/tools/jobs/{remote}/stop", {})
-            except ServerError:
-                pass
-            raise
-        time.sleep(1.0)
-        try:
-            got = conn._json("GET", f"/api/tools/jobs/{remote}")
-            lost = 0
-        except ServerError as exc:
-            if exc.status == 404:
-                raise ToolFailed("The backend restarted while it was working.") from None
-            lost += 1
-            if lost > 30:
-                raise ToolFailed("Lost contact with the backend.") from None
-            continue
-        if got["state"] == "error":
-            raise ToolFailed(got.get("error") or "failed inside the backend")
-        if got["state"] == "stopped":
-            raise jobs.Stopped()
-        if got["state"] == "done":
-            break
+    try:
+        got = _followed(conn, remote, interrupted)
+    finally:
+        HELD.pop(remote, None)
     result = got["result"]
     folder = Path(video_pipe.comfy_dir("temp") or "") / SUBFOLDERS[tool]
     folder.mkdir(parents=True, exist_ok=True)
@@ -184,7 +199,7 @@ def register(table, base: str, backend, on_here=lambda *shas: None, open_pages=s
 
     @table.get(base + "/api/m/render/tool_jobs")
     async def _tool_jobs(_req):
-        return web.json_response({"running": sorted(TOOL_JOBS), "kinds": sorted({TOOL_KINDS[j] for j in TOOL_JOBS if j in TOOL_KINDS})})
+        return web.json_response({"running": sorted(TOOL_JOBS), "kinds": sorted({TOOL_KINDS[j] for j in TOOL_JOBS if j in TOOL_KINDS}), "waiting": next(iter(list(HELD.values())), "")})
 
     @table.post(base + "/api/m/render/tool_jobs/stop")
     async def _stop_tool_jobs(_req):

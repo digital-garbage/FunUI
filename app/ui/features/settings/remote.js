@@ -36,7 +36,9 @@ export const remote = (app) => function mount() {
     return row;
   }
 
+  let looks = 0;
   function draw(s, message = "", failed = false) {
+    if (["reconnecting", "searching"].includes(s.phase)) follow(s); else looks += 1;
     const head = s.phase === "connected"
       ? c.hint.default({ text: `Connected to ${WHERE[s.how] || "a backend"}${s.where ? ` (${s.where})` : ""}.` })
       : s.phase === "searching" ? c.hint.busy({ text: "Looking for a backend…" })
@@ -92,7 +94,19 @@ export const remote = (app) => function mount() {
     if (timer && typeof timer.unref === "function") timer.unref();
   }
 
+  // While a backend is looked for the page follows how it ends: found, given up, or cancelled in the window that counts the tries.
+  function follow(s) {
+    const mine = ++looks, timer = setTimeout(async () => {
+      if (mine !== looks || (body.node && !body.node.isConnected)) return;
+      const now = await api.backend().catch(() => s);
+      if (mine !== looks) return;
+      if (now.phase !== s.phase || JSON.stringify(now.tried || []) !== JSON.stringify(s.tried || [])) draw(now); else follow(s);
+    }, 1500);
+    if (timer && typeof timer.unref === "function") timer.unref();
+  }
+
   async function reconnect() {
+    looks += 1;
     body.set([c.hint.busy({ text: "Reconnecting…" })]);
     try {
       draw(await api.backendReconnect());
@@ -117,6 +131,7 @@ export const remote = (app) => function mount() {
                  ...((parsed.key || form.key.input.value) ? { identity: parsed.key || form.key.input.value } : {}) };
     }
     let cancelled = false;
+    looks += 1;
     body.set([c.hint.busy({ text: "Connecting…" }),
       c.button.sm({ label: "Cancel", tone: "ghost", onClick: () => { cancelled = true; api.backendConnectCancel().catch(() => {}); } })]);
     try {

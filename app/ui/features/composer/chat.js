@@ -184,12 +184,12 @@ export function addComment(app, text, last, tail = last) {
 export { engineOf, scrollParent };
 
 export function chat(app, own) {
-  const p = app.project, page = c.region.stack({ gap: "sm" });
+  const p = app.project, page = c.region.stack({ gap: "sm", fill: true });
   let refocus = false, last = null, all = [], writing = null, tick = 0, stick = true, alive = true, key = "", runs = app.lastRun.n;
   const draft = () => drafts.get((p.project || {}).id) || "", setDraft = (v, id = (p.project || {}).id) => { if (v) drafts.set(id, v); else drafts.delete(id); };
   const talk = () => talks.get((p.project || {}).id) || null, liveNow = () => (talk() || {}).live || null;
   // forced: a person typing the next message must still see this answer arrive
-  const said = c.region.stack({ gap: "sm" });
+  const said = c.region.stack({ gap: "sm", scroll: true, label: "Conversation" });          // it alone scrolls: the message box and its buttons stay where they are
   let answering = "";          // the message whose answer the page was drawn for: while it grows only the conversation is drawn again, so Stop stays under the pointer
   const tab = { grow: () => { if (liveNow()) draw(true, true); }, end: () => { refocus = app.dom.typingIn(page.node, "TEXTAREA"); stick = true; look(true); } };
   tabs.add(tab);
@@ -197,11 +197,11 @@ export function chat(app, own) {
   const rounds = () => { const r = p.pref("enhance_chat", []); return Array.isArray(r) ? r : []; };
   const first = firstOf;
   // The conversation opens at its end (newest message and the message box); "Top ^" goes back to the start.
-  const scrollTo = (end) => { const sp = scrollParent(page.node); if (sp) sp.scrollTop = end ? sp.scrollHeight : 0; };
+  const scrollTo = (end) => { const sp = said.node; if (sp) sp.scrollTop = end ? sp.scrollHeight : 0; };
   const later = soon;
   // While the model writes, the view follows it down, unless the person scrolled up to read.
   function draw(force, grows) {
-    const sp = scrollParent(page.node), end = !sp || sp.scrollHeight - sp.scrollTop - sp.clientHeight < 160;
+    const sp = said.node, end = !sp || sp.scrollHeight - sp.scrollTop - sp.clientHeight < 160;
     paint(force, grows);
     if ((liveNow() || writing) && end) later(() => scrollTo(true));
   }

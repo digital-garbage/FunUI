@@ -119,20 +119,20 @@ test("the Chat tab opens at the bottom of its scrolling window, and Top ^ goes b
   setupDom();
   try {
     const frame = document.createElement("div");
-    frame.style.overflowY = "auto";
     let top = 40;
-    Object.defineProperty(frame, "scrollHeight", { value: 900 });
-    Object.defineProperty(frame, "scrollTop", { get: () => top, set: (v) => { top = v; } });
     document.body.append(frame);
     const prefs = {};
     const app = { project: { project: { id: "p", scenes: [] }, pref: (k, d) => prefs[k] ?? d, setPref: (k, v) => { prefs[k] = v; } }, lastRun: { n: 0 }, selection: {}, dom: createDom(),
       pipeline: { slots: () => [{ node: "FunUIEnhancePrompt", inputs: {} }], subscribe: () => () => {} }, api: { enhancerRuns: async () => ({ runs: [] }) }, on: () => () => {} };
-    const page = chat(app, () => {});
+    const page = chat(app, () => {}), talk = page.node.querySelector(".cx-stack-scroll") || document.createElement("div");
+    Object.defineProperty(talk, "scrollHeight", { value: 900 });
+    Object.defineProperty(talk, "scrollTop", { get: () => top, set: (v) => { top = v; } });
     frame.append(page.node);
     for (let i = 0; i < 100 && top !== 900; i += 1) await new Promise((r) => setTimeout(r, 20));
     assert.equal(top, 900);                                                         // opened at the end
     [...page.node.querySelectorAll("button")].find((b) => b.textContent === "Top ^").click();
     assert.equal(top, 0);
+    assert.ok(!talk.contains(page.node.querySelector("textarea")), "the message box stays below the conversation that scrolls");
   } finally { teardownDom(); }
 });
 

@@ -116,8 +116,10 @@ function autoTag({ app, session, ui }) {
   const pct = row && row.total ? Math.round((100 * row.done) / row.total) : 0;
   const download = c.button.sm({ label: state === "ready" ? "Downloaded" : fetching ? "Downloading" : state === "error" ? "Try the download again" : "Download", tone: "primary",
     disabled: !row || state === "ready" || fetching, onClick: async () => { try { await app.api.trainDownloadTagger(row.id); } catch (err) { c.toast.warn({ text: err.message }); } ui.pollTaggers(); } });
-  const remove = c.button.sm({ label: "Delete download", tone: "ghost", onClick: async () => { try { await app.api.trainRemoveTagger(row.id); } catch (err) { c.toast.warn({ text: err.message }); } ui.pollTaggers(); } });
-  remove.node.hidden = state !== "ready";
+  const remove = c.button.sm({ label: state !== "ready" ? "Remove from the list" : "Delete download", tone: "ghost", onClick: async () => {
+    if (state === "ready" && !(await c.modal.dialogue({ title: "Delete download", message: `Delete the files of ${row.title}? To use it again it has to be downloaded again.`, tone: "danger", confirmLabel: "Delete" }).result)) return;
+    try { await app.api.trainRemoveTagger(row.id); } catch (err) { c.toast.warn({ text: err.message }); } ui.pollTaggers(); } });
+  remove.node.hidden = !(state === "ready" || (state !== "downloading" && row && row.custom));
   const custom = c.button.sm({ label: "Use another model", tone: "ghost", title: "Any Hugging Face repo with model.onnx and selected_tags.csv, like owner/name", onClick: async () => {
     const answer = await c.modal.prompt({ title: "Another tagger", label: "Hugging Face repo (owner/name)", placeholder: "SmilingWolf/wd-eva02-large-tagger-v3", confirmLabel: "Add",
       validate: (text) => (/^[\w.-]+\/[\w.-]+$/.test(text.trim()) ? null : "Write it as owner/name, like the example.") }).result;

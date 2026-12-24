@@ -321,6 +321,7 @@ class Runner:
             return
         waited = time.monotonic()
         log.info("job %s: waiting for the card, which another run or a clip tool (upscale, interpolation) is using", job.id[:8])
+        control.progress(0, 0, stage="card")                  # the page says why nothing happens yet
         while not self.exclusive.acquire(timeout=0.5):
             control.check_cancel()
         took = time.monotonic() - waited
