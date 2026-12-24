@@ -10,7 +10,7 @@ behind firewalls that block Google's CDN.
 | IBM Plex Mono | mono | 400 and 500, latin + latin-ext | [OFL 1.1](OFL-IBMPlexMono.txt) - Copyright 2017 IBM Corp. |
 
 Subsetted to latin and latin-ext as served by Google Fonts; cyrillic, greek and
-vietnamese are dropped. 133 KB total.
+vietnamese are dropped. 306 KB total.
 
 The SIL Open Font License permits bundling and redistribution, including inside
 a GPL project, provided the licence travels with the fonts - which is why the

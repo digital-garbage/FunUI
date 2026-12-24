@@ -363,6 +363,7 @@ class Runner:
             return ctx
 
         ctx = start_attempt(stations)
+        stations.check(ctx.model_file)
         try:
             self._take_the_card(job, control, stations)
             with self.exclusive, torch.inference_mode():

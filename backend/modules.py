@@ -125,6 +125,7 @@ class Stations:
     def __init__(self, manifest: dict, installed: Dict[str, Any]):
         self.steps = []
         self.idle: Dict[str, Any] = {}               # a module's idle(settings): True when, with these settings, it would change nothing
+        self.checks: Dict[str, Any] = {}             # a module's check(settings, plan, model_file): raises ValueError for what cannot run
         self.titles: Dict[str, str] = {}
         settings = manifest.get("settings") or {}
         for step in manifest.get("plan") or []:
@@ -140,11 +141,25 @@ class Stations:
                 raise ValueError(f"{decl.title} has nothing to run at the {station} station.")
             self.steps.append((station, module_id, fn, dict(settings.get(module_id) or {})))
             self.idle[module_id] = getattr(server, "idle", None)
+            self.checks[module_id] = getattr(server, "check", None)
             self.titles[module_id] = decl.title
         self.notes: List[str] = []
         self.done: List[str] = []
         self.learned: Dict[str, Any] = dict(manifest.get("learned") or {})
         self.captures: Dict[str, Dict[str, dict]] = {}
+
+    def check(self, model_file) -> None:
+        """What only the files can tell, asked before anything is loaded: a module's `check(its settings, {module id: settings}, model_file)`
+        raises ValueError when this run cannot work. `model_file(sha)` gives a file's path."""
+        plan = {module_id: settings for _at, module_id, _fn, settings in self.steps}
+        for station, module_id, _fn, settings in self.steps:
+            if self.checks.get(module_id) is None:
+                continue
+            try:
+                self.checks[module_id](settings, plan, model_file)
+            except (ValueError, FileNotFoundError) as exc:
+                from .jobs import JobFailed
+                raise JobFailed(str(exc), stage=station, module=module_id, refused=True) from exc
 
     def has(self, *stations: str) -> bool:
         """Whether the plan has a module that joins any of these stations."""

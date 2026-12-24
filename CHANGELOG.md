@@ -55,7 +55,7 @@ What is new in each version, in plain words. Newest first.
 - A new shortcut with a name that is taken is refused instead of replacing the older one.
 - Emptying the box of **Global prompt** empties the prompts it showed. The scenes stay.
 - **Comment button** and **Ask why when I dislike a render** stand in Composer ▸ Enhance ▸ Conversation, under the switch they need.
-- Buttons keep their name and size while they work: Send, Upscale, Interpolate and **Ask helper**, which reads **Interrupt** while the Helper is busy.
+- Buttons keep their name and size while they work: Send, Upscale and Interpolate. **Ask helper** keeps its size and reads **Interrupt** while the Helper is busy.
 - A step of LoRA training opens at its top.
 - A picture dropped on a scene in the timeline sets its shape and is its first frame too, where the model takes one.
 - Video clips from the media bin are named by their file and show a still. Their panel shows the file and its sound, not the settings of generated scenes.
@@ -79,7 +79,7 @@ What is new in each version, in plain words. Newest first.
 - A project file that is loaded says what could not be read from it and when its pictures are not in this media bin. A damaged clip is named when a render fails on it, and a request the app cannot carry out is answered with a sentence.
 - What is dropped or picked while another project is being opened no longer lands in that one.
 - Update, switch and roll back say when a render, an export or a clip tool is still being made. A video or picture nothing can be read from is said when it is added.
-- What cannot run is said before the run instead of after the wait: Streaming with the Steppe upscaler, SparkStreamer with Few-step, Continue motion with a growing picture, more than 3 reference clips or sounds for MiniMax H3, and a file that is no video decoder in Decode-only VAE.
+- What cannot run is said before the run instead of after the wait: Streaming with the Steppe upscaler, SparkStreamer with Few-step, Continue motion with a growing picture or a pi-H3 DWD adapter, more than 3 reference clips or sounds for MiniMax H3, and a file that is no video decoder in Decode-only VAE.
 - **Blocks kept in system memory** lets a card train a model that does not fit on it whole.
 - A Streaming run with **Cut opening** no longer keeps a stray frame in front, its progress bar counts the steps that really run, and the H3 corrector follows the words of each chunk.
 - Previews during a LoRA training always use the LoRA, also while its module or every enhancement is switched off, and share one seed, so they show what the training changed. They wait for a generation of yours as long as it takes, and Stop no longer ends that generation. A training carries on with the set it began with, whichever set is open.
@@ -157,10 +157,10 @@ What is new in each version, in plain words. Newest first.
 - The takes of a scene fold to one line that keeps the Earlier and Later buttons. Every take can be reached, and generating again with the same seed and settings shows the take it already made instead of listing it twice.
 - The variables in the Composer stand in one list, a line for each.
 - The prompt enhancer sends each shortcut and lorebook entry once, also when it is picked in two places, and keeps a rating next to the rewrite it is about. The shortcuts it shows the model can be edited in Composer ▸ Enhance ▸ Reference.
-- What you write or pick for the enhancer and the Helper is sent whole: long notes, answers, variables and conversations are no longer shortened. Shortcuts picked by name are always sent, and a lorebook gives the entries the prompt mentions.
+- What you write or pick for the enhancer and the Helper is sent whole, also long notes, answers and variables. Only a conversation is summarised when it gets long, and that can be switched off. Shortcuts picked by name are always sent, and a lorebook gives the entries the prompt mentions.
 - The instructions the language model works by can be read and changed in Composer ▸ Enhance ▸ System prompts, the Helper's too. Only the short reminders in the middle of an answer (such as "call the tool now") are fixed.
-- The enhancer sees every picture of a scene, and a video or sound among the references no longer stops the rewrite.
-- The prompt enhancer sees a scene's First and Last frame also when the scene has no references. Its switch for the previous scene's last frame works: on, that frame is shown first; off, it is not shown.
+- The enhancer can work on a scene whose references include a video or a sound.
+- The prompt enhancer is shown a scene's First and Last frame when the scene has no references. A switch adds the last frame of the previous scene, after the scene's own pictures.
 - Stable Diffusion 1.5 takes its shape from an Aspect ratio source too. Last frame is no longer offered for MiniMax H3-Image, which makes a picture, and references are greyed out for a model that takes none.
 - For a model that makes pictures, Frames and FPS say that they set how long a picture stays on the timeline.
 - The Helper is told your Notes and its tools once, and no longer gets copies of the enhancer's conversation.

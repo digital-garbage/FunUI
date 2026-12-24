@@ -9,6 +9,16 @@ _KINDS = {
 }
 
 
+def check(settings, plan, model_file) -> None:
+    """A pi-H3 DWD file paints whole pictures itself, so a streamed chunk cannot start from the frames of the one before."""
+    stream = plan.get("streaming") or {}
+    if (settings.get("mode", "pi_h3") != "pi_h3" or not settings.get("pi_adapter") or not stream
+            or stream.get("mode", "plain") != "plain" or not stream.get("motion_continuity", True)):
+        return
+    if pi_h3.adapter.paints(model_file(settings["pi_adapter"])):
+        raise ValueError("Streaming's Continue motion between chunks does not work with a pi-H3 DWD adapter. Switch it off, or pick another adapter in Few-step.")
+
+
 def sample(run) -> None:
     mode = run.settings.get("mode", "pi_h3")
     if mode not in _KINDS:

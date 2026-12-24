@@ -183,7 +183,7 @@ def run(env: Env) -> dict:
         stages = env.sample_values.get("stages")
         if (getattr(stages, "c2s", False) or env.sample_values.get("seed_search") is not None
                 or getattr(env.hooks.state, "dwd", False)):
-            raise ValueError("Turn off motion overlap for streaming with C2S, seed search or DWD.")
+            raise ValueError("Streaming's Continue motion between chunks does not work with Growing picture or with a pi-H3 DWD adapter. Switch one of them off.")
     anchor = bool(cfg.get("anchor", True))
     every = max(1, int(cfg.get("every", 1)))
     first_in = bool(cfg.get("past_first", True))               # the start picture of each past chunk stays in view

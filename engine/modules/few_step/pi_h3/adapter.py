@@ -65,6 +65,15 @@ def _swap_halves(x):
     return torch.cat([x[half:], x[:half]], dim=0)
 
 
+def paints(path) -> bool:
+    """Whether this is a DWD file, which makes the picture itself. Only the header is read; a file that cannot be read is left to `parse`."""
+    try:
+        with safe_open(str(path), framework="pt", device="cpu") as f:
+            return any(name.startswith("dwd_") for name in f.keys())
+    except Exception:  # noqa: BLE001 -- a broken file has its own message there
+        return False
+
+
 def parse(path, label=""):
     """Read a pi-H3 file. Raises ValueError, in plain words, for a file that is not one or not supported."""
     tensors = {}

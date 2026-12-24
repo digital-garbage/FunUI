@@ -1,4 +1,4 @@
-// Clip effects and seam transitions: "＋ Effect" on the timeline toolbar, the tags on a clip saying what is on it, and the
+// Clip effects and seam transitions: the effects under "+ Add" on the timeline toolbar, the tags on a clip saying what is on it, and the
 // original-sound volume under the scene's fields. The render reads scene.effects / video_transition / audio_volume.
 import { composer as c } from "../../composer/composer.js";
 import { applyEffect, applyTransition, clearTransition, hasNext, tags } from "../../shell/clipfx.js";

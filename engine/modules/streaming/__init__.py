@@ -47,10 +47,10 @@ SETTINGS = {
                           "hint": "Each chunk starts from the last frames (up to 17) of the one before, so the motion goes on. Off: it only sees the finished "
                                   "chunks. With the project's motion continuity, the first chunk goes on from the scene before.", "when": _PLAIN},
     "older_history": {"type": "bool", "default": False, "label": "Keep older chunk history",
-                      "hint": "Off uses only the motion overlap for chunk history. On adds earlier chunks as references, "
-                              "excluding the chunk that supplies the overlap.", "when": _MOTION},
+                      "hint": "Off: a new chunk sees only the last frames of the one before it. On: it also sees whole earlier chunks as references, "
+                              "so the look drifts less, but each chunk costs more.", "when": _MOTION},
     "older_count": {"type": "int", "default": 1, "min": 1, "max": 5, "label": "Older chunks in view", "ui": "slider",
-                    "hint": "How many chunks before the overlap source to keep in view.", "when": {**_MOTION, "older_history": True}},
+                    "hint": "How many chunks before the last one stay in view. More keeps the look steadier but each chunk costs more.", "when": {**_MOTION, "older_history": True}},
     "history": {"type": "int", "default": 2, "min": 1, "max": 5, "label": "Past chunks in view", "ui": "slider",
                 "hint": "How many finished chunks each new chunk sees. More keeps motion and look together but each chunk costs more.", "when": _CLASSIC},
     "tail": {"type": "int", "default": 0, "min": 0, "max": 128, "max_from": "chunk", "max_from_default": 5, "ui": "slider",
