@@ -76,6 +76,9 @@ const stage = {
       view.setLanes([videoLane(open, picked, focus, clipActions, (sc) => (app.clipTags || []).flatMap((f) => { try { return f(sc); } catch { return []; } })),
         ...extra.flatMap((e) => { try { return e.lanes(open); } catch { return []; } })].filter(Boolean));
     };
+    // The cut got shorter behind the playhead: it goes to the new end, or the timeline and the preview would show a place where nothing is.
+    let long = p.project ? totalSeconds(p.project) : 0;
+    const keepInside = () => { const total = p.project ? totalSeconds(p.project) : 0, was = long; long = total; if (head.at > total && head.at <= was + 0.001) head.set(total); };
     const setZoom = (z) => { zoom = Math.min(ZOOM.length - 1, Math.max(0, z)); view.setZoom(ZOOM[zoom]); };
     host.append(view.node);
     if (app.timelineView) app.timelineView.timeAt = view.timeAt;       // so a drop can say where on the timeline it landed
@@ -87,6 +90,7 @@ const stage = {
         if (pick.audio && pick.audio.startsWith("t:") && !has(p.project.audio_tracks, pick.audio.slice(2))) pick.audio = null;
         if (pick.overlay && !has(p.project.overlay_tracks, pick.overlay)) pick.overlay = null;
       }
+      keepInside();
       if (what === "zoom.in") setZoom(zoom + 1); else if (what === "zoom.out") setZoom(zoom - 1);
       else if (what === "zoom.fit") { const total = p.project ? totalSeconds(p.project) : 0; const fit = ZOOM.filter((z) => z * (total + 2) <= view.node.clientWidth); setZoom(fit.length ? ZOOM.indexOf(fit[fit.length - 1]) : 0); }
       else draw();

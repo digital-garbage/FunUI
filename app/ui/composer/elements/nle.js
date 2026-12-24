@@ -17,6 +17,8 @@ const MIN_TICK_PX = 64;
 const MIN_CLIP_PX = 12;
 const READABLE_PX = 36;      // narrower than this a clip shows no words or signs, only cut-off slivers of them: they go into its hint
 const TAIL_SECONDS = 2;          // room past the last clip to drop or seek into
+const EDGE_PX = 48;          // this close to the side of the window a dragged clip scrolls the timeline
+const SCROLL_PX = 24;        // and this far at most each frame
 const MOVE_THRESHOLD_PX = 12;    // a press that travels less than this is a click, not a reorder
 
 const tickEvery = (px) => NICE.find((s) => s * px >= MIN_TICK_PX) || NICE[NICE.length - 1];
@@ -71,6 +73,28 @@ define("timeline", "stage", ({ pxPerSecond = 80, label = "Timeline", lanes: init
     return best === null ? want : Math.max(0, want + best);
   };
 
+  // A clip's drag as the timeline sees it: what is scrolled meanwhile counts as distance, and holding the clip at a side scrolls on.
+  function dragOver(handle, { onStart, onMove, onEnd }) {
+    let from = 0, last = null, frame = 0;
+    const real = (e) => ({ ...e, dx: e.dx + node.scrollLeft - from });
+    const scrolled = () => { if (last) onMove(real(last)); };
+    const step = () => {
+      frame = 0;
+      if (!last) return;
+      const box = node.getBoundingClientRect(), left = box.left + gutter.offsetWidth;
+      const pull = last.x > box.right - EDGE_PX ? (last.x - box.right) / EDGE_PX + 1 : last.x < left + EDGE_PX ? (last.x - left) / EDGE_PX - 1 : 0;
+      if (box.width && pull && Math.abs(last.dx) >= MOVE_THRESHOLD_PX) node.scrollLeft += Math.max(-1, Math.min(1, pull)) * SCROLL_PX;       // its scroll event moves the clip along
+      frame = window.requestAnimationFrame(step);
+    };
+    const over = () => { last = null; window.cancelAnimationFrame(frame); node.removeEventListener("scroll", scrolled); };
+    const stop = drag(handle, {
+      onStart: (e) => { from = node.scrollLeft; last = null; node.addEventListener("scroll", scrolled); onStart(e); },
+      onMove: (e) => { last = e; handle.closest(".cx-nle-clip").classList.toggle("cx-held", Math.abs(real(e).dx) >= MOVE_THRESHOLD_PX); if (!frame) frame = window.requestAnimationFrame(step); onMove(real(e)); },
+      onEnd: (e) => { over(); frame = 0; handle.closest(".cx-nle-clip")?.classList.remove("cx-held"); onEnd(real(e)); },
+    });
+    return () => { over(); stop(); };
+  }
+
   function clipNode(lane, clip) {
     const parts = [];
     if (clip.head || clip.actions) {
@@ -108,7 +132,7 @@ define("timeline", "stage", ({ pxPerSecond = 80, label = "Timeline", lanes: init
 
     let slipping = false;
     // Trim handles first, then the body: a press on a handle must not also start a reorder.
-    cell.querySelectorAll("[data-trim]").forEach((h) => disposers.push(drag(h, {
+    cell.querySelectorAll("[data-trim]").forEach((h) => disposers.push(dragOver(h, {
       onStart: ({ event }) => { event.stopPropagation(); slipping = Boolean(lane.slip && event.altKey && h.dataset.trim === "in"); },       // Alt on the left edge slides what plays, not the length
       onMove: ({ dx, event }) => {
         if (slipping) { cell.title = `slip ${dx >= 0 ? "+" : ""}${(dx / px).toFixed(2)}s`; return; }
@@ -127,7 +151,7 @@ define("timeline", "stage", ({ pxPerSecond = 80, label = "Timeline", lanes: init
     })));
 
     let moved = false;
-    disposers.push(drag(cell, {
+    disposers.push(dragOver(cell, {
       onStart: ({ event }) => { if (event.target.closest("[data-action],[data-trim]")) { moved = null; return; } moved = false; },
       onMove: ({ dx, event }) => {
         if (moved === null) return;
@@ -202,7 +226,14 @@ define("timeline", "stage", ({ pxPerSecond = 80, label = "Timeline", lanes: init
     get pxPerSecond() { return px; },
     timeAt,
     setLanes(next = []) { lanes = next; redraw(); },
-    setZoom(next) { px = Math.max(1, next); draw(); },
+    /** The playhead stays where it is on the screen, or the middle of the view when the playhead is out of sight. */
+    setZoom(next) {
+      const g = gutter.offsetWidth, w = node.clientWidth, at = node.scrollLeft, x = playhead * px + g - at;
+      const keep = x >= g && x <= w ? x : g + (w - g) / 2, time = (at + keep - g) / px;
+      px = Math.max(1, next);
+      draw();
+      node.scrollLeft = Math.max(0, time * px + g - keep);
+    },
     /** `follow`: scroll along when the playhead leaves the visible part (while playing). */
     setPlayhead(seconds, follow = false) {
       playhead = seconds;

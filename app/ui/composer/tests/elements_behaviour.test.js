@@ -804,3 +804,14 @@ test("a busy button keeps its parts in place: the ring stands where the icon was
   assert.deepEqual([...icon.node.children].map((n) => n.classList[0]), ["cx-btn-icon", "cx-btn-label"]);
   assert.equal(words.node.querySelector(".cx-btn-spin"), null);
 });
+
+test("a number shown with fewer decimals keeps its own digits until it is changed", () => {
+  const said = [], n = composer.number.md({ label: "Starts at", value: 31 / 6, precision: 2, onChange: (v) => said.push(v) });
+  document.body.append(n.node);
+  assert.equal(n.node.value, "5.17");
+  n.node.focus(); n.node.blur();
+  assert.deepEqual([said, n.value], [[], 31 / 6]);
+  n.node.value = "5.2"; n.node.dispatchEvent(new window.Event("change"));
+  assert.deepEqual([said, n.node.value], [[5.2], "5.2"]);
+  n.node.remove();
+});

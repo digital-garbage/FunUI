@@ -49,10 +49,11 @@ function imageForm(s, bin, width, again) {
 export function openDialog({ kind, existing, bin = [], projectWidth = 768, onSave }) {
   const s = kind === "text" ? { ...TEXT_DEFAULTS, text: "Title", ...(existing || {}) } : { width_px: Math.round(projectWidth * 0.35), keep_aspect: true, opacity: 1, ...(existing || {}) };
   const timing = existing ? [c.inset.group({ label: "Time", rows: [
-    field("Starts at (s)", c.number.md({ label: "Starts at", value: existing.start_sec, min: 0, step: 0.1, onChange: (v) => { s.start_sec = v; } })),
-    field("Shown for (s)", c.number.md({ label: "Shown for", value: s.duration_sec ?? 3, min: 0.1, step: 0.1, onChange: (v) => { s.duration_sec = v; } }))] })] : [];
+    field("Starts at (s)", c.number.md({ label: "Starts at", value: existing.start_sec, min: 0, step: 0.1, precision: 2, onChange: (v) => { s.start_sec = v; } })),
+    field("Shown for (s)", c.number.md({ label: "Shown for", value: s.duration_sec ?? 3, min: 0.1, step: 0.1, precision: 2, onChange: (v) => { s.duration_sec = v; } }))] })] : [];
   const body = c.region.stack({ gap: "md" });
-  const draw = () => body.set([...(kind === "text" ? textForm(s, projectWidth, draw) : imageForm(s, bin, projectWidth, draw)), ...timing]);
+  const placed = c.hint.default({ text: `${existing ? "To move it, drag it" : "Once it is added, drag it"} on the preview to its place, and drag its corner to make it larger or smaller.` });
+  const draw = () => body.set([placed, ...(kind === "text" ? textForm(s, projectWidth, draw) : imageForm(s, bin, projectWidth, draw)), ...timing]);
   draw();
   const save = () => {
     if (kind === "image" && !s.media_ref) return c.toast.warn({ text: "Choose a picture first." });

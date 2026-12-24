@@ -670,14 +670,15 @@ test("after a split every change of a part's length still gives each part its ow
 });
 
 test("the page counts the scenes that still wait, and says so when it was loaded again before their turn", async () => {
-  const kept = new Map(), was = globalThis.sessionStorage, seen = [];
+  const kept = new Map(), was = globalThis.sessionStorage, seen = [], turns = [];
   Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, v), removeItem: (k) => kept.delete(k) } });
   try {
-    const { app, doc } = rig("idle", { generate: async () => { seen.push([app.runner.waiting(), kept.size]); return true; } });
+    const { app, doc } = rig("idle", { generate: async () => { seen.push([app.runner.waiting(), kept.size]); turns.push(app.runner.turn()); return true; } });
     doc.scenes = [{ id: "a", text: "x" }, { id: "b", text: "y" }, { id: "c", text: "z" }];
     await app.runner.units(["a", "b", "c"], 1);
     assert.deepEqual(seen, [[2, 1], [1, 1], [0, 0]]);
     assert.deepEqual([app.runner.waiting(), kept.size], [0, 0]);
+    assert.deepEqual([turns, app.runner.turn()], [[{ scene: 1, left: 2 }, { scene: 2, left: 1 }, { scene: 3, left: 0 }], null]);
     kept.set("funui.generate-waiting", JSON.stringify({ pid: "P", n: 2 }));
     rig("idle");
     assert.match(document.body.textContent, /2 scenes that waited were not started/);

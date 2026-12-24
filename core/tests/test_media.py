@@ -390,6 +390,8 @@ def test_a_working_video_and_sound_are_kept_like_a_working_picture(store, tmp_pa
     clip = media.save_scratch("tail.mp4", b"not a video", temp)
     assert (sound["kind"], clip["kind"], clip["sound"]) == ("audio", "video", False)
     assert media.path_for(sound["id"]) and media.listing() == []
+    from core import temp_files
+    assert all(p.name.startswith(temp_files.WORKING) for p in temp.iterdir()), "not among the results"
     with pytest.raises(ValueError):
         media.save_scratch("x.exe", b"MZ", temp)
 

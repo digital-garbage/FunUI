@@ -45,3 +45,45 @@ test("lanes that arrive while a clip is dragged, or its button pressed, are draw
   assert.equal(title(), "five", "with nothing pressed they are drawn at once");
   view.destroy();
 });
+
+/** A stage whose window is 500 px wide, over 100 s of clips. */
+const wide = (more) => {
+  const clips = Array.from({ length: 20 }, (_, i) => ({ id: `c${i}`, start: i * 5, dur: 5, trim: true }));
+  const view = composer.timeline.stage({ pxPerSecond: 80, lanes: [{ id: "v", kind: "video", label: "Video 1", reorder: true, clips }], ...more });
+  document.body.append(view.node);
+  Object.defineProperty(view.node, "clientWidth", { value: 500 });
+  view.node.getBoundingClientRect = () => ({ left: 0, right: 500, width: 500 });
+  return view;
+};
+const press = (node, type, x) => node.dispatchEvent(new window.PointerEvent(type, { clientX: x, pointerId: 1, button: 0, bubbles: true, cancelable: true }));
+
+test("a dragged clip lands under the pointer when the timeline was scrolled meanwhile, and scrolls it at the side", async () => {
+  const seen = [], view = wide({ onReorder: (id, at) => seen.push([id, at]), onTrim: (id, edge, d) => seen.push([id, edge, d]) });
+  const cell = view.node.querySelector('[data-id="c0"]');
+  press(cell, "pointerdown", 100); press(cell, "pointermove", 130);
+  view.node.scrollLeft = 4000; view.node.dispatchEvent(new window.Event("scroll"));
+  assert.equal(cell.style.transform, "translateX(4030px)");
+  press(cell, "pointerup", 130);
+  assert.deepEqual(seen, [["c0", 10]]);
+  view.node.scrollLeft = 0;
+  const out = view.node.querySelector('[data-id="c1"] [data-trim="out"]');
+  press(out, "pointerdown", 300); press(out, "pointermove", 495);
+  await new Promise((r) => setTimeout(r, 120));
+  assert.ok(view.node.scrollLeft > 20, "it goes on while the pointer rests at the side");
+  press(out, "pointercancel", 495);
+  const at = view.node.scrollLeft;
+  await new Promise((r) => setTimeout(r, 60));
+  assert.equal(view.node.scrollLeft, at, "and ends with the drag");
+  view.destroy();
+});
+
+test("zooming keeps the playhead where it is in the view, or the middle when it is out of sight", () => {
+  const view = wide();
+  view.setPlayhead(50); view.node.scrollLeft = 3800;                 // the playhead is 200 px into the view
+  view.setZoom(160);
+  assert.equal(50 * 160 - view.node.scrollLeft, 200);
+  view.setPlayhead(0); view.node.scrollLeft = 3750;                 // the middle shows 25 s at 160 px a second
+  view.setZoom(80);
+  assert.equal(25 * 80 - view.node.scrollLeft, 250);
+  view.destroy();
+});

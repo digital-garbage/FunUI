@@ -25,8 +25,9 @@ export default {
       bar.setValue(pr && pr.max ? (pr.value / pr.max) * 100 : 0);
       const names = { load: "Loading model", prepare: "Preparing inputs", sample: "Sampling", decode: "Decoding", post: "Finishing video", save: "Saving", disk_full: "The backend's disk is full: free some room there and the finished result is saved", transfer: "Transferring result" };
       const label = s.phase === QUEUED ? "Queued" : names[s.node] || "Preparing";
-      bar.setText(`${label}${pr && pr.max ? ` · Step ${pr.value}/${pr.max}` : ""} · ${elapsed(Date.now() - since)}`);
-
+      const turn = app.runner && app.runner.turn && app.runner.turn();       // which scene of a run of several, before what can be cut off
+      const where = turn ? `Scene ${turn.scene}, ${turn.left ? `${turn.left} after it` : "the last one"} · ` : "";
+      bar.setText(`${where}${label}${pr && pr.max ? ` · Step ${pr.value}/${pr.max}` : ""} · ${elapsed(Date.now() - since)}`);
     };
     const off = g.subscribe(draw);
     const timer = setInterval(() => { if (since) draw(); }, 1000);       // the clock ticks between the backend's messages

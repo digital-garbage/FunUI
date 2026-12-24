@@ -48,3 +48,26 @@ test("embedded sound stays on its video and the independent audio lanes are numb
   splitAtSelection(p, 2, { audio: "t:a", ids: [], grid });
   assert.deepEqual(tracksLanes(p).map(lane => [lane.label, lane.clips.length]), [["Audio 1", 2]]);
 });
+
+test("the playhead goes to the new end when the clips behind it are removed, and a lane that is gone after Undo is no longer picked", async () => {
+  const { setupDom, teardownDom } = await import("../../composer/tests/_dom.js");
+  const { createPlayhead } = await import("../../shell/playhead.js");
+  setupDom();
+  try {
+    const stage = [(await import("./index.js")).default].flat()[0];
+    const doc = { frame_rate: 24, num_frames_per_scene: 48, scenes: [{ id: "a", text: "" }, { id: "b", text: "" }], audio_tracks: [{ id: "t", kind: "detached" }] };
+    let hear;
+    const app = { project: { project: doc, edit: (fn) => fn(doc) }, selection: { ids: ["a"], focus: "a" }, playhead: createPlayhead(), timelineSelection: { audio: "t:t", overlay: null }, on: (fn) => { hear = fn; return () => {}; } };
+    const off = stage.setup({ host: document.body, app });
+    app.playhead.set(3.5);
+    doc.scenes.pop(); doc.audio_tracks = [];
+    hear("change");
+    assert.equal(app.playhead.at, 2);
+    assert.equal(app.timelineSelection.audio, "t:t");
+    hear("step");
+    assert.equal(app.timelineSelection.audio, null);
+    app.playhead.set(3); hear("change");
+    assert.equal(app.playhead.at, 3, "put past the end by hand, it stays");
+    off();
+  } finally { teardownDom(); }
+});

@@ -57,7 +57,8 @@ export const readiness = (api) => function mount() {
     try { rows = (await api.kernelSpeed()).rows; } catch (err) { return body.set([c.banner.warn({ text: `Could not time it: ${err.message}` }), check, timing]); }
     body.set([check, timing, ...rows.map((r) => c.settingsRow.default({ label: r.text, control: c.chip[TONE[r.level]]({ label: MARK[r.level] }) }))]);
   };
-  const timing = c.button.sm({ label: "Time the card", tone: "ghost", title: "Times an int8 matmul, a bf16 matmul and attention at the size of a short and a long clip", onClick: time });
+  const timing = c.button.sm({ label: "Time the card", tone: "ghost", title: "Measures for a few seconds how fast the graphics card computes. Compare the numbers with another card, or before and after switching torch.", onClick: time });
+  machine(api).then((sys) => { if (sys && !(sys.gpus || []).length) { timing.setDisabled(true); timing.node.title = "This backend has no NVIDIA card to time."; } });
   body.set([c.hint.default({ text: "Checks ffmpeg and the video encoders, the GPU and its free memory, the Python packages and add-ons the backend needs, and whether they load with the installed torch." }), check, timing]);
   return body;
 };

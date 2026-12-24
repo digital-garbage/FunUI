@@ -32,6 +32,7 @@
 }
 .cx-nle-clip.cx-narrow > :not(.cx-nle-trim) { display: none; }
 .cx-nle-clip:hover { border-color: var(--muted); }
+.cx-nle-clip.cx-held { z-index: 1; border-color: var(--accent); }        /* dragged: over the clips it passes */
 .cx-nle-clip.cx-on { border-color: var(--accent); background: linear-gradient(var(--accent-soft), var(--elev-2)); }
 .cx-nle-clip.cx-focus { box-shadow: inset 0 0 0 1px var(--accent); }
 .cx-nle-clip.cx-excluded { opacity: 0.45; }

@@ -113,6 +113,8 @@ export default {
       try { if (n) sessionStorage.setItem(WAITING, JSON.stringify({ pid, n })); else sessionStorage.removeItem(WAITING); } catch { /* private mode: only the question before closing */ }
     };
     app.runner.waiting = () => waiting;
+    let turn = null;                                    // {scene, left}: the scene a run of several is at
+    app.runner.turn = () => turn;
     const lostTurns = () => {
       let was = null;
       try { was = JSON.parse(sessionStorage.getItem(WAITING) || "null"); sessionStorage.removeItem(WAITING); } catch { /* as above */ }
@@ -164,6 +166,7 @@ export default {
         for (const [i, unit] of queue.entries()) {
           if (stopped) break;
           waits(pid, queue.length - i - 1);
+          turn = queue.length > 1 ? { scene: snap.scenes.findIndex((s) => genUnitId(s) === unit) + 1, left: queue.length - i - 1 } : null;
           await waitForUpscale();
           if (stopped) break;
           if (!p.project || p.project.id !== pid) { tell("Stopped: another project was opened."); break; }
@@ -224,7 +227,7 @@ export default {
           if (failed) fail(failed[0], `${failed[1]} ${rest}`); else tell(rest);
         }
         if (!made && !stopped && !said) tell(p.project && p.project.scenes.length ? "Nothing to generate: every scene is left out or a video clip." : "Nothing to generate yet: add a scene with “＋ Add” above the timeline and write its prompt.");
-      } finally { waits(pid, 0); busy = false; draw(); }
+      } finally { waits(pid, 0); turn = null; busy = false; draw(); }
     }
     app.runner.units = (units, times) => runUnits(units, times);
     /** Quick A/B: the picked scene(s) once more with every enhancement off and the seed each one's clip was made with, so the two clips differ only by the enhancements. Nothing stays changed. */

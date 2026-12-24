@@ -84,6 +84,15 @@ test("Edit moves and leaves out only a clip that is shown as picked, and not pas
     return out;
   };
   assert.deepEqual(await greyed(), [true, false, false, false]);
+  Object.assign(selection, { ids: ["b", "a"], focus: "b" });
+  project.edit = (fn) => fn(project.project);
+  for (const want of [[true, true], [false, false]]) {                  // every picked clip, as Delete
+    edit.click(); await new Promise((r) => setTimeout(r, 10));
+    [...document.querySelectorAll(".cx-menu-item")].filter((b) => b.textContent.includes("Toggle Exclude of 2 Scenes")).pop().click();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.deepEqual(scenes.map((s) => s.excluded), want);
+    scenes[1].excluded = want[0];
+  }
   Object.assign(selection, { ids: ["b"], focus: "b" });
   assert.deepEqual(await greyed(), [false, true, false, false]);
   timelineSelection.overlay = "o:1";

@@ -21,6 +21,7 @@ import uuid
 from pathlib import Path
 
 from . import config
+from .temp_files import WORKING
 
 #: Guards the index's read-modify-write. Nothing in save_upload/delete awaits,
 #: so on today's single request per event-loop-turn this is never contended --
@@ -448,7 +449,7 @@ def save_scratch(orig_name: str, data: bytes, folder) -> dict:
     if ext not in _IMAGE_EXT | _VIDEO_EXT | _AUDIO_EXT:
         raise ValueError(f"{ext or 'that file type'} is not a picture, video or sound")
     mid = uuid.uuid4().hex[:12]
-    target = Path(folder) / (mid + ext)
+    target = Path(folder) / (WORKING + mid + ext)              # a working file: never among the results a person sees
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_bytes(data)
     # `filename` is the absolute path: MEDIA_DIR / <absolute> is that path, so path_for, delete and the thumbnails need no second case.

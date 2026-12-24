@@ -59,7 +59,8 @@ define("number", "md", ({ value = 0, min, max, step = 1, precision, unit, snap, 
     cls: ["cx-input", "cx-input-md", "cx-number", Number(max) > 1e9 ? "cx-number-long" : null, "cx-focusable"],          // a seed: up to 16 digits are shown whole
     attrs: { type: "number", min, max, step, disabled, id: id || uid("num"), "aria-label": label },
   });
-  input.value = input.dataset.committed = String(value);    // data-committed: region.stack carries an uncommitted edit across a redraw
+  const shown = (n) => String(precision !== undefined && Number.isFinite(Number(n)) ? Number(Number(n).toFixed(precision)) : n);
+  input.value = input.dataset.committed = shown(value);    // data-committed: region.stack carries an uncommitted edit across a redraw
 
   let committed = Number(value);
 
@@ -79,11 +80,12 @@ define("number", "md", ({ value = 0, min, max, step = 1, precision, unit, snap, 
   const commit = () => {
     if (swapping.depth) return;
     const raw = input.value.trim();
+    if (raw === input.dataset.committed && raw === shown(committed) && Number(raw) !== committed) return;       // shown rounded and not touched: the value keeps its own digits
     const parsed = raw === "" ? NaN : Number(raw);
     // `snap`: the values the owner can use (a model's frame grid), so the field shows what is used, not what was typed.
     const next = Number.isFinite(parsed) ? clamp(snap ? snap(clamp(parsed), committed) : parsed) : committed, changed = next !== committed;
     committed = next;
-    input.value = input.dataset.committed = String(next);
+    input.value = input.dataset.committed = shown(next);
     if (changed && onChange) onChange(next);
   };
   // "change" is the browser's commit: each spinner-arrow click, each keyboard arrow, the wheel, and leaving a typed edit.

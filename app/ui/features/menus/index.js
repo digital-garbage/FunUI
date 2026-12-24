@@ -86,7 +86,11 @@ export default {
       tour: () => app.say("tour.start"), faq: () => app.say("tour.faq"), exit: () => app.say("tour.stop"),
       reset: () => app.resetLayout(),
       welcome: () => app.say("welcome.open"),
-      exclude: () => { const sc = shownClip(app); if (sc) p.setScene(sc.id, "excluded", !sc.excluded); },
+      exclude: () => {                       // all that are picked, as Delete: left out while one of them is still in, else taken back
+        if (!shownClip(app)) return;
+        const ids = new Set(sel.ids), out = p.project.scenes.some((s) => ids.has(s.id) && !s.excluded);
+        p.edit((pr) => { pr.scenes.forEach((s) => { if (ids.has(s.id)) s.excluded = out; }); return true; });
+      },
     };
     const menus = {
       // Opens at once: what has to be asked for (the project list, whether a backend is connected) turns until its answer is there.
@@ -104,7 +108,7 @@ export default {
       Edit: () => { const sc = shownClip(app), order = p.project ? sceneIds(p.project) : [], at = sc ? order.indexOf(sc.id) : -1, none = sc ? undefined : "Pick a clip on the timeline first."; return [{ id: "undo", label: "Undo", hint: app.dom.mac ? "⌘Z" : "Ctrl+Z", disabled: !p.canUndo }, { id: "redo", label: "Redo", hint: app.dom.mac ? "⇧⌘Z" : "Ctrl+Shift+Z", disabled: !p.canRedo }, { separator: true },
         { id: "add", label: "Add Scene", disabled: !p.project }, { id: "del", label: sel.ids.length > 1 ? `Delete ${sel.ids.length} Scenes` : "Delete Scene", disabled: !sel.ids.length || onTrack() }, { separator: true },
         { id: "left", label: "Move Clip Left", hint: "earlier", disabled: at < 1, title: none || (at < 1 ? "It is the first clip already." : undefined) }, { id: "right", label: "Move Clip Right", hint: "later", disabled: at < 0 || at === order.length - 1, title: none || (at === order.length - 1 ? "It is the last clip already." : undefined) }, { separator: true },
-        { id: "exclude", label: "Toggle Exclude", disabled: !sc, title: none }]; },
+        { id: "exclude", label: sel.ids.length > 1 ? `Toggle Exclude of ${sel.ids.length} Scenes` : "Toggle Exclude", disabled: !sc, title: none }]; },
       View: () => [{ id: "refresh", label: "Refresh Preview" }, { id: "reset", label: "Reset Layout" }],
       Help: () => {
         const running = app.has.has("tour.running");
