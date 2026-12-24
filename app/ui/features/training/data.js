@@ -39,7 +39,7 @@ export function dataStep({ app, session, go, ui }) {
   } });
   const drop = c.button.sm({ label: "Delete set", tone: "danger", onClick: async () => {
     if (!(await c.modal.dialogue({ title: "Delete training set", message: `Delete "${session.name}"? Your media and results stay where they are.`, tone: "danger", confirmLabel: "Delete" }).result)) return;
-    await session.remove();
+    try { await session.remove(); } catch (err) { c.toast.warn({ text: `The set could not be deleted: ${err.message}` }); }
   } });
   drop.node.hidden = !session.name;
 

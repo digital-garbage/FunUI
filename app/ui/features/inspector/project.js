@@ -102,7 +102,7 @@ function frameCarry(app, slots) {
       const control = m.id === "continuity" && name === "motion_sound" ? { ...spec, under: true, disabled: values.continuity?.motion !== true } : m.id === "continuity" && ["tail_seconds", "tail_frames"].includes(name) ? { ...spec, under: true, disabled: !values.continuity?.tail_video && !values.continuity?.tail_audio } : spec;          // the length in frames is the same setting as the one in seconds
       return settingRow(m.id, name, control, values, (id, n, v) => {
         ps.setModuleValue(id, n, v);
-        const other = linked(spec, v, (app.project?.project || {}).frame_rate);
+        const other = linked(spec, v, modelRate(slots) || (app.project?.project || {}).frame_rate);
         if (other != null) ps.setModuleValue(id, spec.sync.with, other);
       });
     });

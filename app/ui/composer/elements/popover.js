@@ -3,6 +3,7 @@
 // v4 had seven copies of measure-flip-clamp-and-dismiss, one per feature. This
 // is the one, and everything anchored is built on it.
 
+import { answered } from "../internals/answered.js";
 import { define } from "../internals/register.js";
 import { el } from "../internals/el.js";
 import { glyphNode } from "../internals/icons.js";
@@ -132,7 +133,8 @@ function menuList(items, onPick, close) {
 const SUBMENU_GRACE = 220;
 
 /** Puts the rows into an open menu; `setItems` swaps them while it is open, for what was not known when it opened. */
-function fillMenu(handle, items, onPick) {
+function fillMenu(handle, items, pick) {
+  const onPick = answered(pick);
   let list = null;
   handle.setItems = (next) => {
     if (list) { list.closeSub(); list.remove(); }

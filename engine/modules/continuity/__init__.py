@@ -57,7 +57,7 @@ SETTINGS = {
         "home": "project", "sync": {"with": "tail_frames", "per_second": True},
     },
     "tail_frames": {
-        "type": "int", "default": 50, "min": 1, "max": 1000, "step": 1, "ui": "number",
+        "type": "int", "default": 48, "min": 1, "max": 1000, "step": 1, "ui": "number",
         "label": "Carry-over length (frames)",
         "hint": "The same length counted in frames at the generation frame rate, not the interpolated one.",
         "home": "project", "sync": {"with": "tail_seconds", "per_second": False},

@@ -37,7 +37,7 @@ export default {
       }
       if (video || audio) {
         try {
-          const got = await app.api.tail(project.id, { ...window, frames: Math.max(1, Math.round(Number(mine.tail_frames) || 50)), video, audio });
+          const got = await app.api.tail(project.id, { ...window, frames: Math.max(1, Math.round(Number(mine.tail_frames) || 48)), video, audio });
           if (got.video_id) { kinds.set(got.video_id, "video"); references.push(got.video_id); }
           if (got.audio_id) { kinds.set(got.audio_id, "audio"); references.push(got.audio_id); }
           notes.push(...(got.notes || []));

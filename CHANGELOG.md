@@ -40,6 +40,9 @@ What is new in each version, in plain words. Newest first.
 - Render draws moving WebP and GIF pictures as the monitor shows them, and turns PNG and WebP pictures the way their camera noted.
 - Clips a browser recorded (WebM without a length) can be rendered, and clips of wide pixels from some cameras keep their shape everywhere.
 - Loading a project file says which video clips, sounds and picture overlays of its timeline are not in your media bin.
+- After a scene was split, its parts can be made shorter, longer or cut again: the next Generate gives every part its own piece of the new video.
+- Carry-over length counts its frames at the rate the model makes them, also when the project plays at another FPS.
+- A button or menu entry whose work fails says why, and tags that could not be written into their training set are offered again.
 - A module that sits out because it broke a run is named at every Generate until you turn it back on.
 - Taking a picture off all scenes gives each scene back the one it had before, and a reference a scene had by itself stays.
 - A scene with a first or last frame or a reference can be generated without text.

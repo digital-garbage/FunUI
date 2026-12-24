@@ -140,9 +140,12 @@ export default {
           try {
             const n = await applyTagging(session, job);
             c.toast.info({ text: `${stopped ? "Tagging was stopped. " : ""}Tagged ${n} item${n === 1 ? "" : "s"}${job.set && job.set !== session.name ? ` of ${job.set}` : ""}.` });
-          } catch (err) { c.toast.warn({ text: `The tags could not be put into ${job.set}: ${err.message}` }); }
-          await api.trainAutotagTaken().catch(() => {});
-          takingTags = false;
+            await api.trainAutotagTaken().catch(() => {});
+          } catch (err) {
+            const gone = err.status === 404;                  // the set was deleted: there is no place left for them
+            c.toast.warn({ text: `The tags could not be put into ${job.set}: ${err.message}${gone ? "" : " (They are kept: open Training again to put them in.)"}` });
+            if (gone) await api.trainAutotagTaken().catch(() => {});
+          } finally { takingTags = false; }
         } else if (was === "running" && job.state === "error") c.toast.warn({ text: job.error });
         again = job.state === "running" || ui.tagger.list.some((t) => t.state === "downloading");
       } catch { again = Boolean((ui.tagger.job && ui.tagger.job.state === "running") || (ui.tagger.list || []).some((t) => t.state === "downloading")); }       // the page shows what it had, and asks again when something was under way

@@ -613,6 +613,27 @@ test("Tags go into the set they were asked for, in the way chosen then, also whe
   assert.deepEqual([last[1], last[2].items[0].caption], ["dogs", "dog"]);
 });
 
+test("tags that could not be written stay on offer; a deleted set lets go of them; a set that cannot be deleted says so", async () => {
+  const f = fake(), taken = [], job = { state: "done", done: 1, total: 1, results: { aaaaaaaaaaaa: ["dog"] }, set: "dogs", mode: "add", taken: false };
+  f.api.trainAutotagState = async () => ({ ...job });
+  f.api.trainAutotagTaken = async () => { taken.push(1); job.taken = true; return { ok: true }; };
+  const real = f.api.trainSet;
+  let status = 502;
+  f.api.trainSet = async (name) => { if (name === "dogs") throw Object.assign(new Error("no answer"), { status }); return real(name); };
+  f.api.trainDeleteSet = async () => { throw new Error("the server is away"); };
+  const { button, off } = await open(f);
+  button.click(); await wait(80);
+  assert.equal(taken.length, 0);
+  assert.match(document.body.textContent, /could not be put into dogs: no answer \(They are kept/);
+  click("Delete set").click(); await wait(20);
+  click("Delete", document.querySelector('[role="dialog"] .cx-modal-actions') || document).click(); await wait(20);
+  button.click(); await wait(40);
+  status = 404;
+  button.click(); await wait(80);
+  assert.equal(taken.length, 1);
+  off();
+});
+
 test("Tagging that was stopped gives the tags it had made, once", async () => {
   const f = fake(), taken = [];
   const job = { state: "cancelled", done: 1, total: 2, results: { aaaaaaaaaaaa: ["dog"] }, set: "cats", mode: "add", taken: false };

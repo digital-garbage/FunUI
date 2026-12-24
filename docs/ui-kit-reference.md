@@ -187,6 +187,7 @@ Used by elements. A feature does not import them. They exist in `composer/intern
 | `dismiss.js` | One Escape and outside-click stack. |
 | `focus.js` | `trap` and `roving`. |
 | `anchor.js` | Pure placement (measure, flip, clamp) plus `anchorTo`. |
+| `answered.js` | Shows the error of a click whose work failed without a word (buttons, icon buttons, menus). |
 | `drag.js`, `dragReorder.js`, `snap.js`, `swapping.js` | Dragging, reordering and snapping. |
 | `density.js` | Grid columns 0 to 4, saved per id. |
 | `motion.js` | Reduced motion check and shared timings. |

@@ -624,6 +624,51 @@ test("a result goes on the half that is left when the scene was split and its fi
   assert.equal(doc.scene_renders.b.media.filename, "a.mp4");
 });
 
+test("after a split every change of a part's length still gives each part its own piece of the next video", async () => {
+  const { split, resize, trimLeft } = await import("../../shell/edits.js");
+  const { clipSpecs } = await import("../render/clips.js");
+  const grid = { step: 8, base: 1 }, made = [];
+  const { app, doc } = rig("idle", { generate: async (r) => { made.push(r.made); app.generate.run.state = { phase: "idle", images: [{ filename: `v${made.length}.mp4` }], promptId: `p${made.length}` }; return true; } });
+  app.pipeline.slots = () => [{ id: "s", roles: [{ at: "generation.seed", input: "seed" }], inputs: {} }];
+  Object.assign(doc, { frame_rate: 24, num_frames_per_scene: 121, scenes: [{ id: "a", text: "x" }] });
+  const part = (n) => doc.scenes[n];
+  const fits = async (label, during = () => {}) => {
+    const was = app.generate.generate;
+    app.generate.generate = async (r) => { const ok = await was(r); during(); return ok; };
+    await app.runner.units(["a"], 1);
+    app.generate.generate = was;
+    const { clips } = clipSpecs(doc), length = made.at(-1).frames / 24, near = (x, y, what) => assert.ok(Math.abs(x - y) < (clips.length + 0.5) / 24, `${label}: ${what}: ${x} and ${y}`);
+    let at = 0;
+    for (const k of clips) { near(k.in, at, "each part goes on where the one before it ends"); at += k.dur; }
+    return { at, length, near };
+  };
+  const whole = async (label) => { const { at, length, near } = await fits(label); near(at, length, "together they are the video"); };
+  await whole("one clip");
+  split(doc, "a", 57, grid);
+  await whole("split");
+  resize(doc, part(0).id, 1.4, grid);
+  await whole("first part shorter");
+  resize(doc, part(0).id, 4.5, grid);
+  await whole("first part longer than the cut was");
+  split(doc, part(0).id, 49, grid);
+  await whole("first part cut once more");
+  trimLeft(doc, part(1).id, 0.7, grid);
+  await whole("left edge of the middle part");
+  part(2).frames_mode = "project";
+  await whole("last part at the project's length");
+  assert.equal(doc.scenes.filter((s) => !(s.cut_offset_frames > 0)).length, 1, "one part owns the prompt");
+  // edited while the video is being made: it was asked for as it was
+  resize(doc, part(1).id, 3, grid);
+  const before = structuredClone(doc.scenes.map((s) => s.frames));
+  await app.runner.units(["a"], 1);
+  const at = clipSpecs(doc).clips.map((k) => k.in);
+  const again = structuredClone(at);
+  app.generate.generate = async (r) => { made.push(r.made); app.generate.run.state = { phase: "idle", images: [{ filename: "late.mp4" }], promptId: "late" }; resize(doc, part(0).id, 1, grid); return true; };
+  await app.runner.units(["a"], 1);
+  assert.deepEqual(clipSpecs(doc).clips.map((k) => k.in), again, before);
+  assert.deepEqual(Object.keys(made.at(-1).parts), doc.scenes.map((s) => s.id), "kept with the run for a page that is loaded again");
+});
+
 test("the page counts the scenes that still wait, and says so when it was loaded again before their turn", async () => {
   const kept = new Map(), was = globalThis.sessionStorage, seen = [];
   Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, v), removeItem: (k) => kept.delete(k) } });

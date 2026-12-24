@@ -4,6 +4,7 @@
 // inputs and gave buttons none, so keyboard users lost their place the moment
 // they tabbed onto one.
 
+import { answered } from "../internals/answered.js";
 import { define, lookup } from "../internals/register.js";
 import { el } from "../internals/el.js";
 import { glyphNode } from "../internals/icons.js";
@@ -38,7 +39,7 @@ function base(size, { label, onClick, tone = "neutral", icon, disabled = false, 
   const wait = (on) => { if (icon === "refresh") node.classList.toggle("cx-turning", on); else if (on) { if (glyph) glyph.replaceWith(spinner); else text.after(spinner); } else if (glyph) spinner.replaceWith(glyph); else spinner.remove(); };
   if (busy) wait(true);
 
-  if (onClick) node.addEventListener("click", onClick);
+  if (onClick) node.addEventListener("click", answered(onClick));
 
   // `menu` = { title, items, onPick }: other ways to do the same thing, behind a small triangle on the button itself (and a right-click).
   if (menu) {
@@ -107,7 +108,7 @@ for (const size of ["md", "sm", "micro", "toolbar"]) {
       children: glyphNode(icon, "cx-btn-icon"),
     });
     let shown = icon;
-    if (onClick) node.addEventListener("click", onClick);
+    if (onClick) node.addEventListener("click", answered(onClick));
     return {
       node,
       setPressed(value) { node.setAttribute("aria-pressed", String(Boolean(value))); },
