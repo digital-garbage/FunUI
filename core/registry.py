@@ -97,10 +97,10 @@ def _feature_dirs(root: Path) -> List[Path]:
 def package_root() -> str:
     """The dotted prefix `modules` lives under, or "" when it is top-level.
 
-    ComfyUI imports a pack with `spec_from_file_location(<full path>, ...)`, so
-    the pack's own name is that path string and its subpackages are only
-    reachable beneath it -- an absolute `import modules` finds nothing. Under the
-    dev server and the tests the repo root IS on sys.path, so the prefix is empty.
+    A host may load this folder with `spec_from_file_location(<full path>, ...)`:
+    its own name is that path string then, and its subpackages are only
+    reachable beneath it -- an absolute `import modules` finds nothing. In the
+    app and the tests the repo root IS on sys.path, so the prefix is empty.
     Deriving it means one code path works in both.
     """
     parent = (__package__ or "").rsplit(".", 1)

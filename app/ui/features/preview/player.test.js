@@ -34,7 +34,7 @@ test("at the very end of the cut the last clip stays on screen instead of the em
   assert.equal(segmentAt(open, 5), null);
 });
 
-test("a render that is a picture file is shown as the picture itself, straight from ComfyUI, not as a cut clip", () => {
+test("a render that is a picture file is shown as the picture itself, straight from the server, not as a cut clip", () => {
   const open = { id: "p", scene_renders: { a: { media: { filename: "FunUI_00001_.png", subfolder: "x", type: "output" } }, b: { media: { filename: "b.mp4", subfolder: "", type: "output" } } } };
   const got = sourceOf({ id: "a" }, open, 1);
   assert.equal(got.picture, true);

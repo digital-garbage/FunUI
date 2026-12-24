@@ -63,7 +63,7 @@ def listing(limit: int = MAX_FILES, where: str = "temp") -> dict:
 
     `detail` carries the reason there is nothing rather than leaving an empty
     list to be read as "nothing was made" -- which is a different thing from
-    "this is not a ComfyUI install" and from "the directory was wiped".
+    "there is no such folder here" and from "the directory was wiped".
     """
     limit = max(1, min(int(limit or MAX_FILES), MAX_FILES))
     saved = where == "output"

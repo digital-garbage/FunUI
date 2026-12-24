@@ -60,7 +60,7 @@ test("Stop: a job being waited for can be stopped, ends as stopped (not failed, 
   off();
 });
 
-test("Stop: a stopped job that is read once more is still there (no 404 turned into 'ComfyUI restarted')", async () => {
+test("Stop: a stopped job that is read once more is still there (no 404 turned into 'the backend restarted')", async () => {
   await assert.rejects(waitJob(async () => ({ state: "stopped" }), "j2", async () => {}), (err) => err.stopped === true);
 });
 

@@ -241,7 +241,7 @@ class Runs:
                 elapsed = f" in {end-start:.1f}s" if start and end else ""
                 reason = (job.get("error") or {}).get("reason")
                 report = log.warning if job.get("state") == "failed" else log.info
-                report("Run", f"Job {job_id[:8]} {job.get('state')}{elapsed}" + (f" — {reason}" if reason else ""))
+                report("Run", f"Job {job_id[:8]} {job.get('state')}{elapsed}" + (f" - {reason}" if reason else ""))
             _log_notes(job.get("notes") or [])
             if job.get("state") == "failed":
                 try:

@@ -81,7 +81,7 @@ test("an answer about the previous project's pipeline does not overwrite the one
   assert.strictEqual(PS.slots()[0].inputs.file, "B-file");
 });
 
-test("nothing loaded (ComfyUI unreachable) leaves slots null, never an empty pipeline", async () => {
+test("nothing loaded (server unreachable) leaves slots null, never an empty pipeline", async () => {
   const PS = load([]);
   lastApi.pipeline = async () => { throw new Error("down"); };
   const P2 = createPipelineState(lastApi);

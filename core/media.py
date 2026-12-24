@@ -409,7 +409,7 @@ def forget_unused_sounds() -> int:
 
 def save_scratch(orig_name: str, data: bytes, folder) -> dict:
     """A picture, video or sound the app made for one run (a carried last frame, the end of the clip before): written into `folder`
-    (ComfyUI's temp folder), answerable by id like any media but never listed in the bin. It goes when the folder is cleared;
+    (the temporary files), answerable by id like any media but never listed in the bin. It goes when the folder is cleared;
     entries whose file is gone are dropped here."""
     if not data:
         raise ValueError("that file is empty")
@@ -434,7 +434,7 @@ def save_scratch(orig_name: str, data: bytes, folder) -> dict:
 
 
 def forget_cleared_scratch() -> int:
-    """Drop every working picture whose file is gone (ComfyUI's temp folder was emptied, or ComfyUI restarted), with its
+    """Drop every working picture whose file is gone (the temporary files were emptied), with its
     thumbnail, so nothing about it is left to be answered later. -> how many were dropped."""
     with _LOCK:
         items = _load_index()

@@ -154,7 +154,7 @@ test("a sampling setting that could not be saved is said in the window, not only
   const mod = { id: "sharpen", category: "sampling", settings: { enabled: { type: "bool", default: false, label: "Adjust detail" } } };
   const ps = { slots: () => [], activeModules: () => [mod], useful: () => true, usefulness: () => () => true, currentValues: () => ({}), loading: () => false, loadError: () => null,
     subscribe: () => () => {}, ensureLoaded: async () => {}, save: async () => {}, setModuleValue: async () => {}, settled: async () => true,
-    saveNotes: () => ["Could not save: ComfyUI refused this project's saved pipeline"] };
+    saveNotes: () => ["Could not save: the server refused this project's saved pipeline"] };
   const host = document.createElement("div");
   document.body.append(host);
   hub.setup({ host, app: { pipeline: ps, api: { describeNodes: async () => ({ nodes: {} }) }, on: () => () => {}, actions: null } });
@@ -165,7 +165,7 @@ test("a sampling setting that could not be saved is said in the window, not only
   const box = [...document.querySelectorAll("input[type=checkbox], [role=switch]")].pop();
   box.click();
   await new Promise((r) => setTimeout(r, 10));
-  assert.match(document.body.textContent.replace(before, ""), /Could not save: ComfyUI refused/);
+  assert.match(document.body.textContent.replace(before, ""), /Could not save: the server refused/);
 });
 
 test("each sampling module folds into its own section; steps, sampler and scheduler stay on top", async () => {

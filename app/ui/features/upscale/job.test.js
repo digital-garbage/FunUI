@@ -19,7 +19,7 @@ test("upscale waits while it runs, then returns the video; an error is thrown in
   await assert.rejects(upscale(bad, m("x.mp4"), "mdl", async () => {}), /out of memory/);
 });
 
-test("a restarted ComfyUI is named, a dropped reply is retried longer", async () => {
+test("a restarted backend is named, a dropped reply is retried longer", async () => {
   const gone = { upscale: async () => ({ job_id: "id" }), upscaleJob: async () => { throw Object.assign(new Error("x"), { status: 404 }); } };
   await assert.rejects(upscale(gone, m("x.mp4"), "mdl", async () => {}), /restarted/);
   let n = 0;

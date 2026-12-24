@@ -359,7 +359,7 @@ test("a preview step pauses the run, the pipeline makes a preview with the LoRA 
   off();
 });
 
-test("a preview asked while ComfyUI is still closing the training run is retried, not skipped", async () => {
+test("a preview asked while the backend is still closing the training run is retried, not skipped", async () => {
   const f = fake();
   let asks = 0;
   f.app.runner = { preview: async () => { asks += 1; return asks < 3 ? { busy: true, error: "A run is already going: the preview waits for it." } : { image: { filename: "pv.png", subfolder: "", type: "output" } }; } };

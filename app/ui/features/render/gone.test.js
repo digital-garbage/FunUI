@@ -58,7 +58,7 @@ test("an answer that arrives after another project was opened changes nothing", 
 
 import feature from "./gone.js";
 
-test("a file deleted while its project is open is forgotten: after a delete in the files window, when ComfyUI comes back, and before a run", async () => {
+test("a file deleted while its project is open is forgotten: after a delete in the files window, when the backend comes back, and before a run", async () => {
   const said = [];
   {
     const onDisk = new Set(["a2.mp4", "a1.mp4", "b1.mp4"]);
@@ -78,7 +78,7 @@ test("a file deleted while its project is open is forgotten: after a delete in t
     assert.deepEqual(app.project.project.scene_variants.a.map((t) => t.media.filename), ["a2.mp4"]);
     assert.equal(said.length, 1);
 
-    onDisk.delete("a2.mp4");                                                                // ComfyUI restarted under an open page
+    onDisk.delete("a2.mp4");                                                                // the backend restarted under an open page
     subs.forEach((fn) => fn({ connection: "live" }));                                       // a first connection is not a comeback
     await settle();
     assert.deepEqual(Object.keys(app.project.project.scene_renders), ["a", "b"]);

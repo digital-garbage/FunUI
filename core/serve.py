@@ -1,7 +1,7 @@
 """Static serving for the app and for module JS.
 
 The resolution is a pure function returning a `Served` value, so the allowlist and
-the traversal guard are testable without aiohttp or a running ComfyUI.
+the traversal guard are testable without aiohttp or a running server.
 """
 
 import hashlib
