@@ -16,6 +16,7 @@ different bytes under a browser that is mid-stream.
 from __future__ import annotations
 
 import contextlib
+import errno
 import functools
 import hashlib
 import json
@@ -177,7 +178,13 @@ def _run(cmd: list[str], timeout: float) -> None:
     except subprocess.TimeoutExpired:
         raise ClipError("ffmpeg did not finish in time") from None
     if proc.returncode != 0:
-        raise ClipError(_damaged(cmd) or (proc.stderr or "ffmpeg failed")[-1000:])
+        raise ClipError(_full(cmd, proc.stderr or "") or _damaged(cmd) or (proc.stderr or "ffmpeg failed")[-1000:])
+
+
+def _full(cmd: list[str], said: str) -> str:
+    """The disk the file was going to has no room: in words, with ffmpeg's own kept for what recognises it."""
+    word = next((os.strerror(code) for code in (errno.ENOSPC, errno.EDQUOT) if os.strerror(code) in said), "")
+    return f"the disk that holds {os.path.dirname(os.path.abspath(cmd[-1]))} is full ({word}). Make room on it, then try again." if word else ""
 
 
 def _damaged(cmd: list[str]) -> str:

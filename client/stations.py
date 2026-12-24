@@ -675,12 +675,15 @@ def project_of(slots: List[dict], caps: dict) -> dict:
     m, p, s, g = by.get("model", {}), by.get("prompt", {}), by.get("size", {}), by.get("sampling", {})
     family = m.get("family")
     model = families(caps).get(family) if isinstance(family, str) else None
-    files, unread, several = {}, [], {}
+    files, unread, several, lost = {}, [], {}, {}
     if model is not None:
         for part in model.components:
             name = m.get(part) or ""
             hits = _called(_files_for(part, caps, model), name) if name else []
             hit = hits[0] if hits else None
+            if name and not hits and caps.get("models"):
+                word = part.replace("_", " ").replace("vae", "VAE")
+                lost[part] = f"{word[:1].upper()}{word[1:]}: {name} is not on the backend any more. Put the file back, or pick another one in Settings > Models & Pipeline."
             if len(hits) > 1:
                 if all(f.get("sha256") for f in hits):
                     word = part.replace("_", " ").replace("vae", "VAE")
@@ -695,7 +698,7 @@ def project_of(slots: List[dict], caps: dict) -> dict:
     providers = {k: m[k] for k in ("attention", "precision") if m.get(k) in provider_choices(k, caps)}
     return {
         **({"unread": unread} if unread else {}),
-        **({"several": several} if several else {}),
+        **({"several": {**several, **lost}} if several or lost else {}),
         **({"providers": providers} if providers else {}),
         "model": {"family": family, "mode": "baseline", "files": files,
                   **({"text_precision": g["text_precision"]} if g.get("text_precision") else {}),
@@ -892,8 +895,9 @@ def plan(slots: List[dict], caps: dict, scene_prompt: bool = False) -> dict:
     model = fams.get(project["model"].get("family"))
     _only_with(project["settings"], modules(caps), off, model.traits if model is not None else None)
     p = compiler.compile_plan(project, [d for i, d in modules(caps).items() if i not in off], fams, caps)
-    if several:
-        p.refusals[:] = [r for r in p.refusals if not r.endswith("file, and none is picked.")]
+    if several:                                            # picked, but not one file: said in its own words instead
+        words = [part.replace("_", " ").replace("vae", "VAE") for part in several]
+        p.refusals[:] = [r for r in p.refusals if not any(r.endswith(f" {w} file, and none is picked.") for w in words)]
         p.refusals.extend(several.values())
     if waiting:
         p.refusals[:] = [r for r in p.refusals if not r.endswith("file, and none is picked.")]          # the file is picked, only not read yet

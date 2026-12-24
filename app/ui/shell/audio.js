@@ -1,6 +1,6 @@
 // Audio lanes. A clip's own sound can be pulled onto a lane of its own ("separated"): the lane plays the sound pinned from
 // that clip's picture independently, and the picture goes quiet.
-import { segments, isVideoClip } from "./scenes.js";
+import { segments, isVideoClip, sceneNo } from "./scenes.js";
 
 const newId = () => "t" + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
 
@@ -24,7 +24,7 @@ export async function prepareAudio(p, sceneId, api) {
 
 /** Pull a clip's sound onto its own lane. -> the lane, or false (nothing to pull, or already pulled). */
 export function separate(p, sceneId, prepared) {
-  const at = (p.scenes || []).findIndex((s) => s.id === sceneId), sc = p.scenes[at];
+  const sc = (p.scenes || []).find((s) => s.id === sceneId);
   if (!hasEmbeddedAudio(sc, p) || trackFor(p, sceneId)) return false;
   const seg = segments(p).find((s) => s.kind === "scene" && s.id === sceneId);
   if (!seg) return false;
@@ -37,7 +37,7 @@ export function separate(p, sceneId, prepared) {
   const lane = { id: newId(), kind: "detached", start_sec: seg.start, source_in_sec: inSec, source_dur: dur, source_end_sec: inSec + dur,
     pinned_media: prepared || video ? null : JSON.parse(JSON.stringify(render.media)),
     pinned_bin_ref: prepared?.mediaId || (video ? sc.source.media_ref : null),
-    volume: sc.audio_volume != null ? sc.audio_volume : 1, label: `${video ? "V" : "S"}${at + 1} audio` };
+    volume: sc.audio_volume != null ? sc.audio_volume : 1, label: `${video ? "V" : "S"}${sceneNo(p, sceneId)} audio` };
   p.audio_tracks = [...(p.audio_tracks || []), lane];
   sc.audio_volume = 0;
   return lane;

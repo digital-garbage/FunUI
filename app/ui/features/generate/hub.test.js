@@ -679,11 +679,27 @@ test("the page counts the scenes that still wait, and says so when it was loaded
     assert.deepEqual(seen, [[2, 1], [1, 1], [0, 0]]);
     assert.deepEqual([app.runner.waiting(), kept.size], [0, 0]);
     assert.deepEqual([turns, app.runner.turn()], [[{ scene: 1, left: 2 }, { scene: 2, left: 1 }, { scene: 3, left: 0 }], null]);
-    kept.set("funui.generate-waiting", JSON.stringify({ pid: "P", n: 2 }));
-    rig("idle");
-    assert.match(document.body.textContent, /2 scenes that waited were not started/);
+    kept.set("funui.generate-waiting", JSON.stringify({ pid: doc.id, units: ["b", "c"] }));
+    const made = [], back = rig("idle", { generate: async (r) => { made.push(r.sceneId); return true; } });
+    back.doc.id = doc.id;
+    back.doc.scenes = [{ id: "a", text: "x" }, { id: "b", text: "y" }, { id: "c", text: "z" }];
+    assert.match(document.body.textContent, /2 scenes were not started/);
     assert.equal(kept.size, 0, "said once");
+    [...document.querySelectorAll("button")].find((b) => b.textContent === "Generate them").click();
+    await new Promise((r) => setTimeout(r, 60));
+    assert.deepEqual(made, ["b", "c"], "only the ones that were not made");
+    assert.doesNotMatch(document.body.textContent, /2 scenes were not started/);
   } finally { Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: was }); }
+});
+
+test("scenes are made in the order the timeline plays them, and named by it", async () => {
+  const made = [], turns = [];
+  const { app, doc } = rig("idle", { generate: async (r) => { made.push(r.sceneId); turns.push(app.runner.turn().scene); return true; } });
+  doc.scenes = [{ id: "a", text: "x" }, { id: "b", text: "y" }, { id: "c", text: "z" }];
+  Object.assign(doc, { timeline_manually_ordered: true, timeline_order: ["a", "c", "b"] });
+  app.actions.find((x) => x.id === "generate-all").run();
+  await new Promise((r) => setTimeout(r, 80));
+  assert.deepEqual([made, turns], [["a", "c", "b"], [1, 2, 3]]);
 });
 
 test("a scene that fails says how many after it were not started; a stopped run says nothing of the kind", async () => {

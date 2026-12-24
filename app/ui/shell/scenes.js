@@ -77,6 +77,9 @@ export function orderedScenes(p) {
   return out;
 }
 
+/** The number a scene goes by everywhere in the app: its place on the timeline, from 1. 0 when it is not in the project. */
+export const sceneNo = (p, id) => orderedScenes(p).findIndex((s) => s.id === id) + 1;
+
 /** What the timeline plays, in order, with where each part starts: scenes and the pauses between. -> [{ kind, id, scene?, start, dur }] */
 export function segments(p) {
   const flat = [];

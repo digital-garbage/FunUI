@@ -41,10 +41,11 @@
 .cx-nle-clip[data-rating="disliked"] { border-color: var(--danger); }
 .cx-nle-clip-audio, .cx-nle-clip-overlay { padding-block: 0; justify-content: center; border-color: color-mix(in srgb, var(--teal) 40%, var(--line)); }
 /* a low lane: the name stands in one line with the marks and the buttons */
-.cx-nle-clip-overlay { flex-direction: row; align-items: center; justify-content: flex-start; gap: var(--sp-2); }
-.cx-nle-clip-overlay .cx-nle-clip-head { display: contents; }
-.cx-nle-clip-overlay .cx-nle-clip-title { order: 1; min-inline-size: 0; flex: 1 1 auto; color: var(--text); }
-.cx-nle-clip-overlay .cx-nle-clip-actions { order: 2; flex: none; }
+.cx-nle-clip-overlay, .cx-nle-clip-audio { flex-direction: row; align-items: center; justify-content: flex-start; gap: var(--sp-2); }
+.cx-nle-clip-overlay .cx-nle-clip-head, .cx-nle-clip-audio .cx-nle-clip-head { display: contents; }
+.cx-nle-clip-overlay .cx-nle-clip-title, .cx-nle-clip-audio .cx-nle-clip-title { order: 1; min-inline-size: 0; flex: 1 1 auto; color: var(--text); }
+.cx-nle-clip-overlay .cx-nle-clip-actions, .cx-nle-clip-audio .cx-nle-clip-actions { order: 2; flex: none; margin-inline-start: 0; }
+.cx-nle-clip-audio .cx-nle-clip-title { flex: 0 1 auto; }        /* a sound is often longer than the cut: its button stands after the name, not at an end nobody sees */
 .cx-nle-clip-head { container: nle-head / inline-size; display: flex; align-items: center; gap: var(--sp-2); min-inline-size: 0; font-size: var(--fs-7); color: var(--muted); }
 /* A short clip has no room for all of it: the tags after the length give way first, then the button goes as a whole (the bin above the timeline removes too). */
 .cx-nle-clip-tag { flex: none; white-space: nowrap; font-variant-numeric: tabular-nums; }

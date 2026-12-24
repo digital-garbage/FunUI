@@ -1,7 +1,7 @@
 // "Scene N · Rate…": say how a render turned out. FunUI's taste learns from it on the next Generate.
 import { composer as c } from "../../composer/composer.js";
 import { inPlace } from "../../shell/place.js";
-import { genUnitId, isGenerative, unitRoot } from "../../shell/scenes.js";
+import { genUnitId, isGenerative, orderedScenes, sceneNo, unitRoot } from "../../shell/scenes.js";
 import { addComment, learnClock } from "../composer/chat.js";
 import { needsKey } from "../../shell/rating_keys.js";
 import { ASPECTS, detailedRating, faultsOf, CHOICES, FORGET, nameOf, tasteOf } from "./choices.js";
@@ -20,7 +20,7 @@ export function notTaught(r, ps) {
 }
 
 /** The project's scenes as menu entries, numbered as the timeline numbers them. */
-export const sceneItems = (open) => (open ? open.scenes : []).map((s, i) => ({ id: s.id, label: `Scene ${i + 1}`, hint: (s.text || "").slice(0, 24) }));
+export const sceneItems = (open) => (open ? orderedScenes(open) : []).map((s, i) => ({ id: s.id, label: `Scene ${i + 1}`, hint: (s.text || "").slice(0, 24) }));
 
 function detailedForm(previous, scene, target, app) {
   const locate = c.button.sm({ label: "Mark details…", onClick: async () => {
@@ -122,9 +122,9 @@ export default {
       return learner || Boolean(slot && (slot.inputs || {}).enabled && (slot.inputs || {}).to_chat && (slot.inputs || {}).pass_rating);
     };
     const draw = () => {
-      const t = target(), open = p.project, focus = open ? open.scenes.findIndex((s) => s.id === sel.focus) : -1;
+      const t = target(), open = p.project, focus = open ? sceneNo(open, sel.focus) : 0;
       if (!t) return put();
-      const picker = c.button.sm({ label: `Scene ${focus + 1} ▾`, tone: "ghost", title: "Pick another scene: the same as picking its clip on the timeline", onClick: () => {
+      const picker = c.button.sm({ label: `Scene ${focus} ▾`, tone: "ghost", title: "Pick another scene: the same as picking its clip on the timeline", onClick: () => {
         const items = sceneItems(p.project);
         c.menu.dropdown({ anchor: picker, items, onPick: (id) => sel.pick(id) });
       } });

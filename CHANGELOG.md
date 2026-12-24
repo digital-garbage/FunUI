@@ -22,6 +22,10 @@ What is new in each version, in plain words. Newest first.
 - LoRA training: a LoRA of your own whose name ends in "_preview" is never removed or written over. A paused training carries on with the learning rate and optimizer that are set now, and says at once when the rank or algorithm has changed. With **Save a copy every** set, a training that was cut off carries on from the last copy.
 - While an add-on is being installed or torch is being switched, Update, Roll back, Switch branch, Quit and Stop backend are refused with the reason, so an install is never cut in half.
 - An add-on that could not be installed says why, and installs also work with an older pip.
+- Generate makes the scenes in the order the timeline plays them, also after you moved clips by hand, so a scene that goes on from the one before it always has it. Scene numbers follow the timeline everywhere.
+- Scenes whose turn never came, because the page was loaded again or another project was open, stay listed in a notice with a button that makes only those.
+- A picked model file that is gone from the backend is named, and marked in Settings. A full disk during a render is said in plain words.
+- Adding clips or sounds from the media bin shows pictures, has a search, and numbers what you pick in playing order.
 - Closing the terminal of a backend, or a dropped SSH session, pauses a LoRA training as Ctrl+C does, so it can be carried on. A backend started with `nohup` keeps running.
 - A training setting the backend would refuse is said before the set is sent.
 - A run is refused, and the setting named, when the connected backend runs older code that does not have it.

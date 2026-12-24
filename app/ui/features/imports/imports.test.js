@@ -22,9 +22,9 @@ test("several videos picked together are all added, in the order they were picke
   const { doc, app, stop } = stand([]);
   app.addMenu[0].items()[0].run();
   await wait();
-  const boxes = [...document.querySelectorAll('.cx-modal input[type="checkbox"]')], add = [...document.querySelectorAll(".cx-modal button")].find((b) => b.textContent === "Add");
-  assert.equal(add.disabled, true);
-  boxes[1].click(); boxes[0].click();
+  const cells = () => document.querySelectorAll(".cx-modal .cx-cell"), add = [...document.querySelectorAll(".cx-modal button")].find((b) => b.textContent === "Add");
+  assert.equal(cells().length, 2, "videos only, each with its picture");
+  cells()[1].click(); cells()[0].click();
   add.click();
   await wait();
   assert.deepEqual(doc.scenes.slice(1).map((s) => s.source.media_ref), ["v2", "v1"]);

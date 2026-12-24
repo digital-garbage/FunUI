@@ -2,10 +2,11 @@
 import { composer as c } from "../../composer/composer.js";
 import { addVideoClip, addAudioTrack } from "../../shell/imports.js";
 import { binFile } from "../../shell/binvideo.js";
-import { learn } from "../../shell/bin.js";
+import { names } from "../../shell/bin.js";
 import { onMediaDrop } from "../../shell/dnd.js";
 import { addScene } from "../../shell/edits.js";
 import { isVideoClip, isSubclip } from "../../shell/scenes.js";
+import { pick } from "../inspector/mediapick.js";
 
 export default {
   id: "imports",
@@ -25,14 +26,13 @@ export default {
 
     async function choose(kind) {
       const here = staying();
-      let bin;
-      try { const all = (await app.api.media()).media || []; learn(all); bin = all.filter((m) => m.kind === kind); } catch (err) { return c.toast.warn({ text: `Could not read the media bin: ${err.message}` }); }
-      if (!here()) return;
-      const chosen = [], put = c.button.md({ label: "Add", tone: "primary", disabled: true, onClick: async () => { win.close("done"); for (const id of chosen) await add(bin.find((m) => m.id === id), here); } });
-      const win = c.modal.generic({ title: kind === "video" ? "Add video clips" : "Add audio tracks", size: "sm", actions: bin.length ? [c.button.md({ label: "Cancel", tone: "ghost", onClick: () => win.close("cancelled") }), put] : undefined, body: c.region.stack({ gap: "sm", children: [
-        c.hint.default({ text: kind === "video" ? "Pick one or more, in the order they should play. Video clips play as they are and are skipped by Generate." : "Pick one or more. Each gets a track of its own that starts at the playhead." }),
-        bin.length ? c.checklist.default({ label: "Media", items: bin.map((m) => ({ value: m.id, label: m.name })), values: [], onChange: (v) => { chosen.splice(0, chosen.length, ...v); put.setDisabled(!chosen.length); } })
-          : c.hint.default({ text: `The media bin has no ${kind} yet: drop one onto the Assets panel first.` })] }) });
+      let chosen;
+      try {
+        chosen = await pick(app.api, { title: kind === "video" ? "Add video clips" : "Add audio tracks", kinds: [kind], multiple: true, done: "Add", byName: true,
+          hint: kind === "video" ? "Pick one or more, in the order they should play. Video clips play as they are and are skipped by Generate." : "Pick one or more. Each gets a track of its own that starts at the playhead." });
+      } catch (err) { return c.toast.warn({ text: `Could not read the media bin: ${err.message}` }); }
+      if (!chosen || !here()) return;
+      for (const id of chosen) await add({ id, kind, name: names.get(id) || "" }, here);
     }
 
     async function add(asset, here = staying()) {

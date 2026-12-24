@@ -1,7 +1,7 @@
 // The helper: ask the model to act on the project. It sees a sheet of the scenes and proposes changes; each one is a card with Allow and
 // Disallow, and an allowed change is made here, in the open project (so it can be undone like any other edit).
 import { composer as c } from "../../composer/composer.js";
-import { effFps, effFrames, genUnitId, isVideoClip, ownerOf, planSeconds, snapFrames } from "../../shell/scenes.js";
+import { effFps, effFrames, genUnitId, isVideoClip, orderedScenes, ownerOf, planSeconds, sceneNo, snapFrames } from "../../shell/scenes.js";
 import { familyOf, gridOf } from "../../shell/frame_grid.js";
 import { addScene, split } from "../../shell/edits.js";
 import { applyStory, applyUnsplitStory, shownStory, storyRoots } from "../../shell/story.js";
@@ -82,7 +82,7 @@ const offersNegative = (ps) => ((ps && ps.slots && ps.slots()) || []).some((s) =
 /** The project as the model reads it: one line per scene, numbered from 1, with its length and prompt. */
 export function sheetOf(project, negative = true) {
   if (!project) return "";
-  const fps = Number(project.frame_rate) || 25, units = (project.scenes || []).map(genUnitId), lines = (project.scenes || []).map((s, i) => isVideoClip(s) ? `Scene ${i + 1} (${planSeconds(s, project).toFixed(2)} s${s.excluded ? ", left out" : ""}): a video clip from the media bin. It has no prompt, and its length is set on the timeline.` : `Scene ${i + 1} (${(effFrames(s, project) / effFps(s, project)).toFixed(2)} s${s.excluded ? ", left out" : ""}${refsOf(ownerOf(project, s), project.fixed_references)}${typeof s.anchor === "string" ? `, own prefix: ${s.anchor.trim() || "(none)"}` : ""}${units.filter((u) => u === units[i]).length > 1 ? `, one clip with scenes ${units.map((u, j) => (u === units[i] ? j + 1 : 0)).filter(Boolean).join(" and ")}` : ""}): ${(s.text || "").trim() || "(empty)"}`);
+  const fps = Number(project.frame_rate) || 25, scenes = orderedScenes(project), units = scenes.map(genUnitId), lines = scenes.map((s, i) => isVideoClip(s) ? `Scene ${i + 1} (${planSeconds(s, project).toFixed(2)} s${s.excluded ? ", left out" : ""}): a video clip from the media bin. It has no prompt, and its length is set on the timeline.` : `Scene ${i + 1} (${(effFrames(s, project) / effFps(s, project)).toFixed(2)} s${s.excluded ? ", left out" : ""}${refsOf(ownerOf(project, s), project.fixed_references)}${typeof s.anchor === "string" ? `, own prefix: ${s.anchor.trim() || "(none)"}` : ""}${units.filter((u) => u === units[i]).length > 1 ? `, one clip with scenes ${units.map((u, j) => (u === units[i] ? j + 1 : 0)).filter(Boolean).join(" and ")}` : ""}): ${(s.text || "").trim() || "(empty)"}`);
   const vars = (project.variables || []).filter((v) => v.name).map((v) => `$${v.name} = ${v.value}`);
   return [`Anchor (also called prefix, put in front of every scene prompt): ${(project.anchor || "").trim() || "(empty)"}`, `Postfix (${project.postfix_enabled === false ? "switched off" : "on"}): ${(project.postfix || "").trim() || "(empty)"}`, `Negative prompt: ${negative ? (project.negative || "").trim() || "(empty)" : "(the model in use does not read one)"}`,
     `Variables: ${vars.length ? "" : "(none)"}`, ...vars, `Default clip length: ${((project.num_frames_per_scene || 97) / fps).toFixed(2)} seconds at ${fps} fps.`, ...lines].join("\n");
@@ -122,7 +122,7 @@ export function actionFailed(result) {
 
 const NUMBERING = new Set(["add_scene", "cut_scene", "set_story"]);          // the changes after which scenes have other numbers
 /** The scenes as the model has to count them from now on, for the answer to a change that moved the numbers. */
-const numbering = (project) => `The scenes are numbered like this now: ${(project.scenes || []).map((s, i) => { const t = isVideoClip(s) ? "a video clip" : (ownerOf(project, s).text || "").replace(/\s+/g, " ").trim(); const signs = [...t];          // whole signs: half an emoji is no text the model could read
+const numbering = (project) => `The scenes are numbered like this now: ${orderedScenes(project).map((s, i) => { const t = isVideoClip(s) ? "a video clip" : (ownerOf(project, s).text || "").replace(/\s+/g, " ").trim(); const signs = [...t];          // whole signs: half an emoji is no text the model could read
   return `${i + 1} = ${signs.length > 50 ? `${signs.slice(0, 50).join("")}…` : t || "(empty)"}`; }).join("; ")}.`;
 
 /** How a new Story goes into the scenes: at the cut words, or whole into the first scene when there are none. */
@@ -139,7 +139,7 @@ export async function aboutAction(project, ev, api, known = null) {
   if (ev.tool === "edit_scene") {
     const at = sceneAt(pr, known, a.scene), sc = pr.scenes[at];
     if (!sc) return [];
-    return [...(at + 1 !== Number(a.scene) ? [`The scenes have moved since: this is scene ${at + 1} now.`] : []), ...(typeof a.text === "string" && a.text.trim() && !isVideoClip(sc) ? [`The prompt of scene ${at + 1} now: ${(ownerOf(pr, sc).text || "").trim() || "(empty)"}`] : [])];
+    return [...(sceneNo(pr, sc.id) !== Number(a.scene) ? [`The scenes have moved since: this is scene ${sceneNo(pr, sc.id)} now.`] : []), ...(typeof a.text === "string" && a.text.trim() && !isVideoClip(sc) ? [`The prompt of scene ${sceneNo(pr, sc.id)} now: ${(ownerOf(pr, sc).text || "").trim() || "(empty)"}`] : [])];
   }
   if (ev.tool === "set_story" && api) {
     const plan = await storyPlan(api, String(a.text || "")), copy = JSON.parse(JSON.stringify(pr));
@@ -152,7 +152,9 @@ export async function aboutAction(project, ev, api, known = null) {
 }
 
 /** The place in the plan of the scene the model calls number `k`. `known`: the ids in the order the model was told, so a scene moved or removed meanwhile is never mistaken for another. */
-const sceneAt = (pr, known, k) => (known ? (pr.scenes || []).findIndex((s) => s.id === known[Number(k) - 1]) : Number(k) - 1);
+const sceneAt = (pr, known, k) => { const id = (known || numbered(pr))[Number(k) - 1]; return (pr.scenes || []).findIndex((s) => s.id === id); };
+/** The scenes' ids in the order they are numbered in, which is the timeline's. */
+const numbered = (pr) => orderedScenes(pr || {}).map((s) => s.id);
 
 export function applyAction(project, ev, ps, api, app, known = null) {
   if (ev.tool === "change_many") {            // one question, many changes: each is made as if it had been asked alone, in order
@@ -167,13 +169,13 @@ export function applyAction(project, ev, ps, api, app, known = null) {
     })();
   }
   const a = ev.args || {}, n = (project.project.scenes || []).length, place = (k) => sceneAt(project.project, known, k);
-  const isClip = (at) => isVideoClip(project.project.scenes[at]);
+  const isClip = (at) => isVideoClip(project.project.scenes[at]), no = (at) => sceneNo(project.project, project.project.scenes[at].id);
   const grid = gridOf(ps && ps.slots && ps.slots()) || undefined;       // lengths the model makes
   const secs = (pr, sc, s) => snapFrames(s * effFps(sc, pr), "round", grid);
   if (ev.tool === "edit_scene") {
     const at = place(a.scene);
     if (!(at >= 0 && at < n)) return "no such scene";
-    if (isClip(at)) return `not changed: scene ${at + 1} is a video clip. It has no prompt, and its length is set by its edges on the timeline`;
+    if (isClip(at)) return `not changed: scene ${no(at)} is a video clip. It has no prompt, and its length is set by its edges on the timeline`;
     project.edit((pr) => {
       const sc = pr.scenes[at];
       const own = ownerOf(pr, sc);        // a cut's prompt and prefix are the whole uncut scene's
@@ -183,7 +185,7 @@ export function applyAction(project, ev, ps, api, app, known = null) {
       if (typeof a.seconds === "number" && a.seconds > 0) { sc.frames = secs(pr, sc, a.seconds); sc.frames_mode = "custom"; }
       return true;
     });
-    return `Scene ${at + 1} changed`;
+    return `Scene ${no(at)} changed`;
   }
   if (ev.tool === "add_scene") {
     project.edit((pr) => {
@@ -209,10 +211,10 @@ export function applyAction(project, ev, ps, api, app, known = null) {
   if (ev.tool === "copy_reference") {
     const to = place(a.scene), from = place(a.from_scene);
     if (!(to >= 0 && to < n && from >= 0 && from < n && to !== from)) return "no such scene";
-    if (isClip(to)) return `not changed: scene ${to + 1} is a video clip, it uses no references`;
+    if (isClip(to)) return `not changed: scene ${no(to)} is a video clip, it uses no references`;
     project.edit((pr) => { const src = ownerOf(pr, pr.scenes[from]), dst = ownerOf(pr, pr.scenes[to]); dst.references = [...(src.references || [])]; if (src.source_image) dst.source_image = src.source_image; else delete dst.source_image; return true; });
     if (app && app.selection) app.selection.pick(project.project.scenes[to].id);        // the media bin shows the references of the picked scene
-    return `Scene ${to + 1} uses the references of scene ${from + 1}`;
+    return `Scene ${no(to)} uses the references of scene ${no(from)}`;
   }
   if (ev.tool === "run_action" && app) {
     const act = (app.actions || []).find((x) => x.id === a.action);
@@ -244,14 +246,14 @@ export function applyAction(project, ev, ps, api, app, known = null) {
       }
       return given > 0;
     });
-    return given ? `${given} scene${given === 1 ? "" : "s"} got the references of scene ${from + 1}` : "every scene already has them";
+    return given ? `${given} scene${given === 1 ? "" : "s"} got the references of scene ${no(from)}` : "every scene already has them";
   }
   if (ev.tool === "cut_scene") {
     const at = place(a.scene);
     if (!(at >= 0 && at < n)) return "no such scene";
     let did = false;
     project.edit((pr) => { const sc = pr.scenes[at]; did = Boolean(split(pr, sc.id, typeof a.at_seconds === "number" ? Math.round(a.at_seconds * effFps(sc, pr)) : undefined)); return did; });
-    return did ? `Scene ${at + 1} cut in two` : "that scene cannot be cut there";
+    return did ? `Scene ${no(at)} cut in two` : "that scene cannot be cut there";
   }
   if (ev.tool === "set_cut_words" && api) {
     return Promise.resolve(api.saveStoryMarkers(a.words)).then(() => `Cut words: ${a.words.join(", ")}`, (e) => `Cut words not saved: ${(e && e.message) || e}`);
@@ -423,7 +425,7 @@ export function openHelper(app, origin) {
     const message = draft.trim(), inp = inputs(), eng = engineOf(inp);
     if (!message) return;
     if (!eng) { c.toast.warn({ text: "The helper needs an engine model: set one in Composer > Enhance." }); return; }
-    const turn = { you: message, thinking: "", live: "", reply: "", status: "", done: [], t0: Date.now(), t1: 0, open: false, seed: Math.floor(Math.random() * PHRASES.length), stopped: false, abort: new AbortController(), pid: p.project.id, known: (p.project.scenes || []).map((s) => s.id) };
+    const turn = { you: message, thinking: "", live: "", reply: "", status: "", done: [], t0: Date.now(), t1: 0, open: false, seed: Math.floor(Math.random() * PHRASES.length), stopped: false, abort: new AbortController(), pid: p.project.id, known: numbered(p.project) };
     turns().forEach((t) => { t.open = false; t.planOpen = false; t.kept = null; });            // a new message never leaves a thought open
     turns().filter((t) => !t.t1).forEach(stopTurn);                        // new input stops what is still working; the server then reads the old message together with this one
     log.set(p.project.id, [...turns(), turn]); draft = ""; box.setValue(""); active += 1; busy = true; pin = true; paint(true);
@@ -486,7 +488,7 @@ export function openHelper(app, origin) {
         paint();
         const failed = yes && actionFailed(result);
         let told;
-        if (yes && !failed && NUMBERING.has(ev.tool)) { turn.known = p.project.scenes.map((s) => s.id); told = { text: numbering(p.project), scenes: turn.known.length }; }
+        if (yes && !failed && NUMBERING.has(ev.tool)) { turn.known = numbered(p.project); told = { text: numbering(p.project), scenes: turn.known.length }; }
         const sent = answer !== null ? await app.api.enhancerEditDecision(ev.id, yes, failed || (!yes && (answer === true || turn.stopped)) ? String(result) : "", told).catch(() => null) : null;
         if (answer !== null && !sent) { turn.done.push(yes ? "The answer could not be sent to the Helper, so it does not know whether the change was made." : "The answer could not be sent to the Helper."); paint(); }
         if (sent && sent.ok === false && yes && !failed) { turn.done.push("The Helper had already stopped waiting for that answer, but the change was made."); paint(); }        // the model is told what really happened (no answer at all: the server says so itself)
@@ -511,7 +513,7 @@ export function openHelper(app, origin) {
     try {
       r = await app.api.enhancerChatAttach(`helper:${p.project.id}`, (ev) => {
         if (ev.kind === "begin") {
-          turn = { you: String(ev.message || ""), thinking: "", live: "", reply: "", status: "", done: [], t0: Date.now() - (Number(ev.seconds) || 0) * 1000, pid: p.project.id, known: (p.project.scenes || []).map((s) => s.id), t1: 0, open: false, seed: Math.floor(Math.random() * PHRASES.length), stopped: false, abort: new AbortController() };
+          turn = { you: String(ev.message || ""), thinking: "", live: "", reply: "", status: "", done: [], t0: Date.now() - (Number(ev.seconds) || 0) * 1000, pid: p.project.id, known: numbered(p.project), t1: 0, open: false, seed: Math.floor(Math.random() * PHRASES.length), stopped: false, abort: new AbortController() };
           log.set(p.project.id, [...turns(), turn]); active += 1; busy = true; pin = true;
           if (!tick) tick = setInterval(paint, 1000);
           heard = hear(turn);

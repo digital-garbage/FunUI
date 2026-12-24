@@ -1386,6 +1386,14 @@ def test_a_picked_file_the_backend_has_not_read_yet_is_waited_for_not_called_mis
     assert not any("none is picked" in r for r in answer["incomplete"])
 
 
+def test_a_picked_file_that_is_gone_from_the_backend_is_named():
+    has = dict(CAPS, models=[{"name": "sd15.safetensors", "kind": "checkpoint", "sha256": "a" * 64}])
+    slots = stations.slots_for("sd15", has)
+    gone = dict(CAPS, models=[{"name": "other.safetensors", "kind": "checkpoint", "sha256": "b" * 64}])
+    said = stations.plan(slots, gone)["incomplete"]
+    assert any("sd15.safetensors is not on the backend any more" in r for r in said) and not any("none is picked" in r for r in said)
+
+
 def test_h3_unavailable_controls_follow_real_compiler_requirements_even_offline():
     families = catalog.family_decls()
     for caps in ({}, {"families": families}):

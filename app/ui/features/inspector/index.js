@@ -1,6 +1,6 @@
 // The Properties zone: Project and Scene tabs, titled for what they show.
 import { composer as c } from "../../composer/composer.js";
-import { effFrames, effFps, genUnitId } from "../../shell/scenes.js";
+import { effFrames, effFps, genUnitId, sceneNo } from "../../shell/scenes.js";
 import { sceneRows } from "./scene.js";
 import { rememberFolds } from "./fold.js";
 import { foldMemory } from "../../shell/folds.js";
@@ -25,7 +25,7 @@ export default {
       const sc = p.selected;
       if (tab === "project" || !sc) return app.title && app.title("inspector", tab === "project" ? "Project" : "Scene");
       const unit = p.scenes.filter((s) => genUnitId(s) === genUnitId(sc));
-      app.title && app.title("inspector", `Scene · ${p.scenes.indexOf(sc) + 1}${unit.length > 1 ? ` · cut ${unit.indexOf(sc) + 1}/${unit.length}` : ""}`);
+      app.title && app.title("inspector", `Scene · ${sceneNo(p.project, sc.id)}${unit.length > 1 ? ` · cut ${unit.indexOf(sc) + 1}/${unit.length}` : ""}`);
     };
     const sections = app.sceneSections || [];       // extra rows other features put under the scene's own: { rows(scene, project), key(scene, project) }
     // The scene's text is in the key, so an edit made elsewhere (the Story box) is shown -- but not while this panel's

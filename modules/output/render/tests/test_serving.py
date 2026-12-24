@@ -400,7 +400,7 @@ def test_a_failed_ffmpeg_leaves_no_half_made_file_and_never_takes_the_source(tmp
         return subprocess.CompletedProcess(cmd, 1, "", "No space left on device")
     monkeypatch.setattr(files.subprocess, "run", broken)
     monkeypatch.setattr(files, "_damaged", lambda cmd: "")
-    with pytest.raises(files.ClipError, match="No space left"):
+    with pytest.raises(files.ClipError, match=f"disk that holds {tmp_path} is full .No space left"):
         files.run(["ffmpeg", "-y", "-i", str(src), str(out)])
     assert not out.exists()
     with pytest.raises(files.ClipError):

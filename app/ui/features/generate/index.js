@@ -1,6 +1,6 @@
 // Generate / Selected / Stop: queue generated units one after another and put each result on its clips.
 import { composer as c } from "../../composer/composer.js";
-import { isGenerative, isVideoClip, genUnitId, isSubclip, unitOf, unitRoot, effFps, effFrames } from "../../shell/scenes.js";
+import { isGenerative, isVideoClip, genUnitId, isSubclip, unitOf, unitRoot, effFps, effFrames, orderedScenes, sceneNo } from "../../shell/scenes.js";
 import { dropMedia } from "../../shell/edits.js";
 import { partsOf, pickTake, renderFor, takesOf } from "../../shell/takes.js";
 import { QUEUED, RUNNING } from "../../shell/run.js";
@@ -15,7 +15,7 @@ import { brief } from "./brief.js";
 import { plainly } from "../../shell/plainly.js";
 
 const MAX_TAKES = 24;
-const WAITING = "funui.generate-waiting";       // {pid, n}: the scenes of a Generate that this page has not started yet
+const WAITING = "funui.generate-waiting";       // {pid, units}: the scenes of a Generate that this page has not started yet
 // `commit`: a real run, so the shortcut revolver moves on to its next replacement
 export const expand = (body) => fetch("/fun/api/prompt/expand", { method: "POST", headers: { "Content-Type": "application/json" },
   body: JSON.stringify({ ...body, commit: true, seed: Math.floor(Math.random() * 2 ** 31) || 1 }) }).then((r) => (r.ok ? r.json() : null));
@@ -108,9 +108,9 @@ export default {
     }
     // The scenes that still wait for their turn live in this page only: the page asks before it closes, and says it when it was closed all the same.
     let waiting = 0;
-    const waits = (pid, n) => {
-      waiting = n;
-      try { if (n) sessionStorage.setItem(WAITING, JSON.stringify({ pid, n })); else sessionStorage.removeItem(WAITING); } catch { /* private mode: only the question before closing */ }
+    const waits = (pid, units) => {
+      waiting = units.length;
+      try { if (units.length) sessionStorage.setItem(WAITING, JSON.stringify({ pid, units: [...new Set(units)] })); else sessionStorage.removeItem(WAITING); } catch { /* private mode: only the question before closing */ }
     };
     app.runner.waiting = () => waiting;
     // A run belongs to the project of its click. While another one is open, the scenes that wait do not start: said at once, with the way back.
@@ -129,10 +129,23 @@ export default {
     };
     let turn = null;                                    // {scene, left}: the scene a run of several is at
     app.runner.turn = () => turn;
+    // Scenes of a Generate that never had their turn: said until it is closed or they are made, with the button that makes exactly these.
+    let owed = null;                                    // {units, note}
+    const notStarted = (pid, units, why, name = "") => {
+      if (owed) owed.note.remove();
+      const n = units.length;
+      const note = c.notice.post({ id: "run-owed", tone: "warn", title: `${name ? `“${name}”: ` : ""}${n === 1 ? "1 scene was" : `${n} scenes were`} not started`, text: why,
+        action: c.button.sm({ label: n === 1 ? "Generate it" : "Generate them", title: "Makes only the scenes that were not started", onClick: async () => {
+          if (!p.project || p.project.id !== pid) { try { await p.open(pid); } catch (err) { tell(`The project could not be opened: ${err.message}`); return; } }
+          if (p.project && p.project.id === pid) runUnits(unitsOf(p.scenes.filter((s) => units.includes(genUnitId(s)))));
+        } }), onClose: () => { owed = null; } });
+      owed = { units, note };
+      note.open(true);
+    };
     const lostTurns = () => {
       let was = null;
       try { was = JSON.parse(sessionStorage.getItem(WAITING) || "null"); sessionStorage.removeItem(WAITING); } catch { /* as above */ }
-      if (was && was.n > 0) c.toast.warn({ text: `The page was closed or loaded again during Generate, so ${was.n === 1 ? "1 scene that waited was" : `${was.n} scenes that waited were`} not started. Pick them and press Generate again.` });
+      if (was && Array.isArray(was.units) && was.units.length) notStarted(was.pid, was.units, "The page was closed or loaded again during Generate.");
     };
     async function runUnits(units, times = 1, once = {}) {
       if (checking) return;                       // the click before this one is still being looked at
@@ -143,8 +156,9 @@ export default {
       if (!may) return;
       if (!p.project || p.project.id !== pid) { tell("Not started: another project was opened."); draw(); return; }
       busy = true; draw();
+      if (owed && owed.units.every((u) => units.includes(u))) owed.note.remove();
       runOf = { id: pid, name: p.project.name || "Untitled" };
-      let made = 0, moved = false;
+      let made = 0, moved = false, undone = [];
       said = false; warned.clear();
       if (failure) failure.remove();
       failed = null;
@@ -180,8 +194,8 @@ export default {
         const queue = Array.from({ length: times }, () => units).flat();
         for (const [i, unit] of queue.entries()) {
           if (stopped) break;
-          waits(pid, queue.length - i - 1);
-          turn = queue.length > 1 ? { scene: snap.scenes.findIndex((s) => genUnitId(s) === unit) + 1, left: queue.length - i - 1 } : null;
+          waits(pid, queue.slice(i + 1)); undone = queue.slice(i);
+          turn = queue.length > 1 ? { scene: orderedScenes(snap).findIndex((s) => genUnitId(s) === unit) + 1, left: queue.length - i - 1 } : null;
           await waitForUpscale();
           if (stopped) break;
           if (!p.project || p.project.id !== pid) { moved = true; waiting += 1; break; }
@@ -209,12 +223,12 @@ export default {
           if (!p.project || p.project.id !== pid) { moved = true; waiting += 1; break; }          // the queue answer can take seconds
           const done = g.waitForTerminal();             // listening before the run starts, so a fast one is not missed
           said = false;
-          current = snap.scenes.findIndex((s) => s.id === root.id) + 1;
+          current = sceneNo(snap, root.id);
           const queued = await g.generate({ sceneId: root.id, projectId: pid, inputs, slots: frozen, made: { frames, seed, rate: modelRate(frozen) || undefined, text: root.text || "", expandedText, parts, trims } });
           current = 0;
           if (!queued) {
             done.cancel();
-            const n = snap.scenes.findIndex((s) => s.id === root.id) + 1;          // which clip: in a run of several, the toast alone does not say
+            const n = sceneNo(snap, root.id);          // which clip: in a run of several, the toast alone does not say
             if (!said) fail(`Scene ${n} was not started`, (g.run.state.error && g.run.state.error.message) || "The run could not be queued. Is a backend connected, and is a run already going?");
             break;
           }
@@ -227,14 +241,14 @@ export default {
           if (end !== g.DONE) {                         // the backend's own words: which module, and why
             const e = g.run.state.error;
             late = { promptId: g.run.state.promptId, keep: (image, id) => record(pid, unit, image, frames, id, root.text || "", expandedText, modelRate(frozen), seed, parts, trims) };
-            fail(`Scene ${snap.scenes.findIndex((s) => s.id === root.id) + 1}: generation failed${e && e.module ? ` in ${modName(e.module)}` : ""}`, brief((e && e.message) || "The log has the backend's message."));
+            fail(`Scene ${sceneNo(snap, root.id)}: generation failed${e && e.module ? ` in ${modName(e.module)}` : ""}`, brief((e && e.message) || "The log has the backend's message."));
             if (e && e.held) tell(`${modName(e.module)} sits out from now on. Turn it back on in Settings > Models & Pipeline.`);
             if (images.length && await record(pid, unit, images[images.length - 1], frames, g.run.state.promptId, root.text || "", expandedText, modelRate(frozen), seed, parts, trims)) tell("The part of the video finished before the failure is on the scene.");
             break;
           }
           if (!images.length) { tell("The backend finished without a result. Try again."); break; }
           const kept = await record(pid, unit, images[images.length - 1], frames, g.run.state.promptId, root.text || "", expandedText, modelRate(frozen), seed, parts, trims);       // the next shot may continue from this one: it must be on the clip first
-          if (kept === false) tell(`Scene ${snap.scenes.findIndex((s) => s.id === root.id) + 1} was removed while it was being made, so its result is not on the timeline. Undo brings the scene back with it. Its file is under Generated in Settings ▸ Generated & Output Files until FunUI starts again.`);
+          if (kept === false) tell(`Scene ${sceneNo(snap, root.id)} was removed while it was being made, so its result is not on the timeline. Undo brings the scene back with it. Its file is under Generated in Settings ▸ Generated & Output Files until FunUI starts again.`);
           snap.scene_renders = structuredClone(p.project.scene_renders || {});                       // ...and in what the next shot reads
         }
         if (waiting && !stopped && !ended) {                // the loop was left early: the scenes after it are not made, and that is said
@@ -243,11 +257,11 @@ export default {
           else if (moved) {                                 // stays until it is read: the person is busy in the other project
             said = true;
             putAside();
-            c.notice.post({ id: "run-ended-aside", tone: "warn", title: `“${runOf.name}”: ${waiting === 1 ? "1 scene was" : `${waiting} scenes were`} not started`, text: "Another project was open when their turn came. Open it again, pick them and press Generate." }).open(true);
+            notStarted(pid, [...new Set(undone)], "Another project was open when their turn came.", runOf.name);
           } else tell(rest);
         }
         if (!made && !stopped && !said) tell(p.project && p.project.scenes.length ? "Nothing to generate: every scene is left out or a video clip." : "Nothing to generate yet: add a scene with “＋ Add” above the timeline and write its prompt.");
-      } finally { waits(pid, 0); turn = null; runOf = null; putAside(); busy = false; draw(); }
+      } finally { waits(pid, []); turn = null; runOf = null; putAside(); busy = false; draw(); }
     }
     app.runner.units = (units, times) => runUnits(units, times);
     /** Quick A/B: the picked scene(s) once more with every enhancement off and the seed each one's clip was made with, so the two clips differ only by the enhancements. Nothing stays changed. */
@@ -272,7 +286,7 @@ export default {
       }));
       // The clip as the model made it, where it is still among the takes: an upscale or interpolation afterwards is not what is compared.
       const rawOf = (b) => { if (untouched(b.media)) return b.media; const t = ((p.project.scene_variants || {})[b.scene] || []).find((x) => x.media && b.render.promptId && x.promptId === b.render.promptId && untouched(x.media)); return t ? t.media : b.media; };
-      if (pairs.length) showCompare({ pairs: pairs.map(([b, a]) => ({ was: b, scene: p.project.scenes.findIndex((s) => s.id === b.scene) + 1, before: rawOf(b), worked: !untouched(rawOf(b)), swapped: rawOf(b) !== b.media, after: a.media, seed: b.seed, changed: remade(b.render, a.render) })), back });
+      if (pairs.length) showCompare({ pairs: pairs.map(([b, a]) => ({ was: b, scene: sceneNo(p.project, b.scene), before: rawOf(b), worked: !untouched(rawOf(b)), swapped: rawOf(b) !== b.media, after: a.media, seed: b.seed, changed: remade(b.render, a.render) })), back });
       else if (g.run.state.phase === g.DONE) tell("Quick A/B: with the enhancements off the model made the very same video, so there is nothing to compare.");
     };
     /** One run for the Training window: the pipeline as it is, the LoRA module set to try only `lora`, the picked scene (else the first one) and the project's own settings.
@@ -312,7 +326,8 @@ export default {
       } finally { busy = false; draw(); }
     };
     const pickedScenes = () => { const ids = new Set(app.selection.ids); const hit = p.scenes.filter((s) => ids.has(s.id)); return hit.length ? hit : p.selected ? [p.selected] : []; };       // every picked clip, else the one in focus
-    const unitsOf = (scenes) => [...new Set(scenes.map(genUnitId))];
+    /** What is made of these scenes, in the order the timeline plays them: a scene can go on from the clip before it only when that one is made first. */
+    const unitsOf = (scenes) => { const ids = new Set(scenes.map((s) => s.id)); return [...new Set(orderedScenes(p.project || {}).filter((s) => ids.has(s.id)).map(genUnitId))]; };
 
     const put = inPlace(host);
     let drawn = "";

@@ -19,9 +19,10 @@ export function namesOf(ids, api, again) {
 }
 
 /** -> the chosen ids in the order picked, or null when the window was closed. `multiple` false gives at most one. */
-export async function pick(api, { title, kinds, multiple, current = [] }) {
+export async function pick(api, { title, kinds, multiple, current = [], hint = "", done: word = "Done", byName = false }) {
   asked = false;
   const found = (await look(api)).filter((m) => kinds.includes(m.kind));
+  if (byName) found.sort((a, b) => String(a.name).localeCompare(String(b.name), undefined, { numeric: true }));          // clip 2 before clip 10: the order they were filmed in, as a rule
   if (!found.length) { c.toast.warn({ text: `Nothing to pick: the media bin has no ${kinds.join(" or ")} yet.` }); return null; }
   let chosen = multiple ? current.filter((id) => names.has(id)) : [], text = "";
   const thumb = (m) => (m.kind === "audio" ? undefined : `/fun/api/media/${encodeURIComponent(m.id)}/thumb`);
@@ -41,7 +42,7 @@ export async function pick(api, { title, kinds, multiple, current = [] }) {
         show();
       } });
     const search = c.search.md({ label: "Search", placeholder: "Search by name, format or tag", onInput: (typed) => { text = typed; show(); } });
-    win = c.modal.generic({ title, size: "lg", body: c.region.stack({ gap: "sm", children: [search, gallery] }), closeOnOutside: !multiple, onClose: (why) => finish(why === "done" ? chosen : null) });
-    if (multiple) win.setFooter({ actions: [c.button.sm({ label: "Done", tone: "primary", onClick: () => win.close("done") })] });
+    win = c.modal.generic({ title, size: "lg", body: c.region.stack({ gap: "sm", children: [...(hint ? [c.hint.default({ text: hint })] : []), search, gallery] }), closeOnOutside: !multiple, onClose: (why) => finish(why === "done" ? chosen : null) });
+    if (multiple) win.setFooter({ actions: [c.button.sm({ label: word, tone: "primary", onClick: () => win.close("done") })] });
   });
 }

@@ -15,12 +15,13 @@ export const widgetControl = (w, current, set) => {
   const label = w.name, disabled = Boolean(w.disabled);
   if (w.type === "COMBO") {
     const choices = [...(w.choices || [])], unset = current == null || current === "";
+    const gone = !unset && choices.length > 0 && !choices.includes(current);
     if (!unset && !choices.includes(current)) choices.unshift(current);       // a file gone from disk still shows, so saving something else cannot swap it out
     // Nothing chosen shows as nothing chosen: showing the first file would look picked while the run has none
     // (and with one file there is nothing to change to, so it could never be picked).
     // A list that holds "" offers it as a choice of its own ("no file here", an optional slot): picking it clears the slot.
     const blank = choices.includes("");
-    const options = [...(unset && !blank ? [{ value: "", label: " -  choose  - " }] : []), ...choices.map((v) => ({ value: v, label: v === "" ? " -  none  - " : (w.labels && w.labels[String(v)]) || String(v) }))];
+    const options = [...(unset && !blank ? [{ value: "", label: " -  choose  - " }] : []), ...choices.map((v) => ({ value: v, label: v === "" ? " -  none  - " : `${(w.labels && w.labels[String(v)]) || String(v)}${gone && v === current ? " (not found)" : ""}` }))];
     return choices.length ? c.select.md({ label, disabled, value: unset ? "" : current, options, onChange: (v) => { if (v !== "" || blank) set(choices.find((x) => String(x) === String(v)) ?? v); } })       // the choice itself: a select gives back text, and the engine needs 8, not "8"
       : c.hint.default({ text: "No choices available - nothing found in the models folder." });
   }

@@ -2,6 +2,7 @@
 // and a window for each lane's volume, start, split and removal.
 import { composer as c } from "../../composer/composer.js";
 import { moveLane, trimLane, removeTrack, settle, splitTrack } from "../../shell/audio.js";
+import { segments } from "../../shell/scenes.js";
 
 const ID = "t:";
 
@@ -31,8 +32,10 @@ export default {
       if (!t) return;
       const separated = t.kind === "separated";
       let volume = t.volume != null ? t.volume : 1, start = t.start_sec || 0;
+      const end = segments(p.project).at(-1), past = separated ? 0 : start + (t.pinned_dur ?? t.source_dur ?? 0) - (end ? end.start + end.dur : 0);
       const body = c.region.stack({ gap: "sm", children: [
         c.hint.default({ text: separated ? "This clip's own sound. It follows its clip; slide or trim it on the timeline." : "A sound over the cut. Slide and trim it on the timeline." }),
+        past > 0.05 ? c.hint.default({ text: `The video ends ${past.toFixed(1)} s before this sound does: a render leaves the rest of it out.` }) : null,
         c.field.default({ label: "Volume", hint: "1 = as recorded. Above 1 makes the rendered sound louder; the monitor plays at most 1.", control: c.slider.readout({ label: "Volume", value: volume, min: 0, max: 2, step: 0.05, precision: 2, onCommit: (v) => { volume = v; } }) }),
         separated ? null : c.field.default({ label: "Starts at (s)", control: c.number.md({ label: "Starts at", value: start, min: 0, step: 0.1, precision: 2, onChange: (v) => { start = v; } }) }),
       ].filter(Boolean) });

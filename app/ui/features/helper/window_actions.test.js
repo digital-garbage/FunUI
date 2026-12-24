@@ -220,8 +220,16 @@ test("a scene added on a timeline ordered by hand plays after the scene it was a
   const p = three();
   Object.assign(p.project, { timeline_manually_ordered: true, timeline_order: ["c", "a", "b"] });
   applyAction(p, { tool: "add_scene", args: { text: "new", after: 3 } });
-  const made = p.project.scenes.at(-1).id;
-  assert.deepEqual(p.project.timeline_order, ["c", made, "a", "b"]);
+  const made = p.project.scenes.find((s) => s.text === "new").id;
+  assert.deepEqual(p.project.timeline_order, ["c", "a", "b", made], "scene 3 is the third on the timeline");
+});
+
+test("on a timeline ordered by hand the scenes are numbered as they play", () => {
+  const p = three();
+  Object.assign(p.project, { timeline_manually_ordered: true, timeline_order: ["c", "a", "b"] });
+  assert.equal(applyAction(p, { tool: "edit_scene", args: { scene: 1, text: "first of all" } }), "Scene 1 changed");
+  assert.equal(p.project.scenes.find((s) => s.id === "c").text, "first of all");
+  assert.match(sheetOf(p.project), /Scene 1 \([^)]*\): first of all/);
 });
 
 test("a video clip is told as one with its own length, and is not changed as if it had a prompt", () => {
