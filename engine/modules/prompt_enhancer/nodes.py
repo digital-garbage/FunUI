@@ -159,6 +159,8 @@ def _chat_reply(conversation, message, *, stop, notes="", prompts=None, comments
         stop.check()
         out = _ask(text)
         stop.check()                                                  # the writing was cut short by the Stop: what it wrote so far is not an answer
+        if helper and not out[0] and out[1].startswith("generation failed"):
+            raise Failed(out[1])                                      # the model broke: no further round is asked, and nothing may read as done
         return out
     _ask = lambda text: en.converse(clip, text, convo={"summary": state["summary"], "turns": list(state["turns"])}, notes=notes, prompts=prompts, macros=macros, helper_text=told(), system_extra=en.pick(prompts, "edit_prompt" if clip.tools else "edit_text_prompt") if editing else "",
                                            max_length=max_length, thinking=thinking, **sampling)
@@ -278,6 +280,10 @@ def _chat_reply(conversation, message, *, stop, notes="", prompts=None, comments
     return {"ok": ok, "reply": reply, "status": status + note, "remember": add, "forget": drop, "compacted": did}
 
 
+class Failed(Exception):
+    """The language model broke while it worked on a Helper request."""
+
+
 class Interrupted(Exception):
     """The person stopped the helper, or sent a new message while it was still working."""
 
@@ -325,6 +331,12 @@ def clear_chat(conversation) -> bool:
     return had
 
 
+def _unanswered(key, message, why):
+    """Keep a request that has no answer in its conversation: the next one may lean on it."""
+    state = CONVOS.setdefault(key, {"summary": "", "turns": collections.deque(maxlen=en.CONVO_KEEP), "seen": set()})
+    state["turns"].append({"request": str(message).strip(), "reply": why, "kind": "chat"})
+
+
 def chat_reply(conversation, message, *, on_event=None, **kw):
     """One chat or helper request. A new request of a conversation that is still working stops that one first and then runs, so the model
     reads what it was asked before and the new message together; the stopped request stays in the conversation as unanswered."""
@@ -346,9 +358,13 @@ def chat_reply(conversation, message, *, on_event=None, **kw):
         try:
             return _chat_reply(conversation, message, stop=stop, on_event=tap if on_event else None, **kw)
         except Interrupted:
-            state = CONVOS.setdefault(key, {"summary": "", "turns": collections.deque(maxlen=en.CONVO_KEEP), "seen": set()})
-            state["turns"].append({"request": str(message).strip(), "reply": "(the user stopped this request before it was answered)", "kind": "chat"})
+            if kw.get("helper"):                                    # a message of the Chat tab goes back to its box, so the model is not told of it either
+                _unanswered(key, message, "(the user stopped this request before it was answered)")
             return {"ok": False, "reply": "", "status": "stopped", "stopped": True, "remember": [], "forget": [], "compacted": False}
+        except Failed as exc:
+            log.warning("FunUI Prompt enhancer", f"a Helper request was not finished: {exc}")
+            _unanswered(key, message, f"(this request ended before it was answered: {exc})")
+            return {"ok": False, "reply": "", "status": str(exc), "remember": [], "forget": [], "compacted": False}
         finally:
             eng.ASKING.stop = None
             eng.ASKING.budget = 0

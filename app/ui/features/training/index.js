@@ -5,7 +5,7 @@ import { dataStep } from "./data.js";
 import { applyTagging, tagsStep } from "./tags.js";
 import { footNote, monitor, notice, settingsOf, trainStep } from "./train.js";
 import { resultsStep } from "./results.js";
-import { makeSession, srcKey } from "./state.js";
+import { makeSession, nameOfItem, runIsOpen, srcKey } from "./state.js";
 import { scrollParent } from "../../shell/chatkit.js";
 
 const VIDEO = /\.(mp4|webm|mov|mkv)$/i;
@@ -82,7 +82,7 @@ export default {
       const s = item.src;
       const src = s.kind === "bin" ? `/fun/api/media/${encodeURIComponent(s.id)}/file` : `/view?filename=${encodeURIComponent(s.filename)}&subfolder=${encodeURIComponent(s.subfolder || "")}&type=${encodeURIComponent(s.type || "output")}`;
       const viewer = c.viewer.media({ src, kind: item.media_kind === "video" ? "video" : "image" });
-      const m = c.modal.generic({ title: item.name || "Preview", body: viewer, onClose: () => viewer.destroy && viewer.destroy() });
+      const m = c.modal.generic({ title: nameOfItem(item), body: viewer, onClose: () => viewer.destroy && viewer.destroy() });
       return m;
     };
 
@@ -93,7 +93,7 @@ export default {
       train: () => trainStep({ app, session, go, ui }),
       results: () => resultsStep({ app, ui }),
     };
-    function go(tab) { if (tab !== "data" && tab !== "results" && !((session.doc || {}).items || []).length) tab = "data"; const moved = tab !== ui.tab; ui.tab = tab; if (tab === "results") loadRuns(); draw(); if (moved) toTop(); }
+    function go(tab) { if (tab !== "data" && tab !== "results" && !(tab === "train" && runIsOpen(ui.run)) && !((session.doc || {}).items || []).length) tab = "data"; const moved = tab !== ui.tab; ui.tab = tab; if (tab === "results") loadRuns(); draw(); if (moved) toTop(); }
     const toTop = () => { const sc = win && scrollParent(body.node); if (sc) sc.scrollTop = 0; };          // a step begins at its title
     function draw() {
       if (!win) return;
@@ -104,7 +104,7 @@ export default {
       const results = (ui.tab === "data" || ui.tab === "train") ? c.button.sm({ label: "See results", tone: "ghost", title: "Earlier runs, the live graph and downloads", onClick: () => go("results") }) : null;
       const back = ui.tab === "results" ? c.button.sm({ label: "Back to training", tone: "ghost", onClick: () => go("train") })      // a run carries on while another set is made or tags are fixed
         : at ? c.button.sm({ label: "Back", tone: "ghost", onClick: () => go(order[at - 1]) }) : null;
-      const skip = ui.tab === "data" ? c.button.sm({ label: "Skip to training", tone: "ghost", disabled: !ready, title: ready ? "" : "Add pictures or clips to the set first", onClick: () => go("train") }) : null;
+      const skip = ui.tab === "data" ? c.button.sm({ label: "Skip to training", tone: "ghost", disabled: !ready && !runIsOpen(ui.run), title: ready || runIsOpen(ui.run) ? "" : "Add pictures or clips to the set first", onClick: () => go("train") }) : null;
       const next = ui.tab === "data" ? c.button.sm({ label: "Next: tags", tone: "primary", disabled: !ready, title: ready ? "" : "Add pictures or clips to the set first", onClick: () => go("tags") })
         : ui.tab === "tags" ? c.button.sm({ label: "Next: train", tone: "primary", disabled: !ready, onClick: () => go("train") }) : null;
       const elsewhere = ui.tab === "results" ? [c.button.sm({ label: "Prepare a set", tone: "ghost", title: "Make or fill a set; a training going on carries on", onClick: () => go("data") }),

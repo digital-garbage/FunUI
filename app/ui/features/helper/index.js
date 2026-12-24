@@ -14,13 +14,24 @@ export default {
     const button = c.button.sm({ icon: "sparkles", label: "Helper", tone: "neutral", title: "Ask the model to change the project", onClick: () => openHelper(app, button) });
     // The window may be closed or the page in the background: the button and the tab title say that the Helper works or waits for an answer.
     const title = app.dom.title();
+    // After a reload the request goes on on the server, and only the window follows it: until that is opened, the server is asked how it stands.
+    let far = { running: false, questions: 0 }, timer = 0, gone = false;
+    const ask = async () => {
+      clearTimeout(timer);
+      const open = app.project.project, id = open && open.id;
+      far = { running: false, questions: 0 };
+      if (id && helperState.working === 0 && app.project.pref("helper", false) === true && app.api.enhancerChatState) far = await app.api.enhancerChatState(`helper:${id}`).catch(() => far) || far;
+      if (gone || (app.project.project || {}).id !== id) return;
+      state(helperState);
+      if (far.running && helperState.working === 0) timer = setTimeout(ask, 3000);
+    };
     const state = (s) => {
-      const waiting = s.waiting > 0;
-      button.setLabel(waiting ? "Helper: answer needed" : s.working > 0 ? "Helper: working…" : "Helper");
+      const waiting = s.waiting > 0 || (s.working === 0 && far.questions > 0);
+      button.setLabel(waiting ? "Helper: answer needed" : s.working > 0 || far.running ? "Helper: working…" : "Helper");
       if (button.node.setAttribute) button.node.setAttribute("title", waiting ? "The Helper is waiting for your answer" : "Ask the model to change the project");
       app.dom.title(waiting ? `● Helper asks - ${title}` : title);
     };
-    const offState = helperState.on(state);
+    const offState = helperState.on((s) => { if (s.working > 0) far = { running: false, questions: 0 }; state(s); });
     const show = () => { button.node.hidden = app.project.pref("helper", false) !== true; };
     button.node.dataset.row = "helper";       // the Composer button keeps this one beside Sampler, after the status and the current task
     const section = () => { const page = c.region.stack({ gap: "sm" }); const draw = () => page.set([
@@ -34,8 +45,9 @@ export default {
       c.banner.warn({ text: RISK })]); draw(); return page; };
     show();
     host.append(button.node);
-    const off = app.on(show);
+    const off = app.on((what) => { show(); if (what === "open" || what === "backend") ask(); });
+    ask();
     app.editorSettings.push(section);                   // last, so a setup that failed above leaves nothing behind
-    return () => { off(); offState(); app.editorSettings.splice(app.editorSettings.indexOf(section) >>> 0, 1); button.destroy(); };
+    return () => { gone = true; clearTimeout(timer); off(); offState(); app.editorSettings.splice(app.editorSettings.indexOf(section) >>> 0, 1); button.destroy(); };
   },
 };

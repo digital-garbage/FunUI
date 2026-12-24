@@ -136,9 +136,11 @@ export const api = {
   enhancerEngineUnload: () => call("POST", "/api/m/conditioning_prompt_enhancer/engine/unload", {}),
   /** The chat answer as it forms: `onEvent` hears {kind: status | thinking | answer | call} pieces; resolves the final result. */
   enhancerChatStream: (body, onEvent) => streamEvents("/api/m/conditioning_prompt_enhancer/chat_stream", body, onEvent),
-  /** Follow the helper request of a conversation that is still running, after the page was refreshed: `onEvent` hears {kind: begin, ...} and then everything written so far and after; resolves its result, or null when nothing runs. */
+  /** {running, questions}: whether a request of a conversation is being answered, and how many questions it waits with. */
+  enhancerChatState: (conversation) => call("GET", `/api/m/conditioning_prompt_enhancer/chat_state?conversation=${encodeURIComponent(conversation)}`),
+  /** Follow the request of a conversation that is still running, after the page was refreshed: `onEvent` hears {kind: begin, ...} and then everything written so far and after; resolves its result, or null when nothing runs. */
   enhancerChatAttach: (conversation, onEvent) => streamEvents(`/api/m/conditioning_prompt_enhancer/chat_attach?conversation=${encodeURIComponent(conversation)}`, undefined, onEvent),
-  /** Stop what the helper is doing for a conversation (the stream of that request ends with a "stopped" result). */
+  /** Stop what the model is doing for a conversation (the stream of that request ends with a "stopped" result). */
   enhancerChatStop: (conversation) => call("POST", "/api/m/conditioning_prompt_enhancer/chat_stop", { conversation }),
   /** Forget a helper conversation on the server: its saved turns, its finished request, anything still running. */
   enhancerChatClear: (conversation) => call("POST", "/api/m/conditioning_prompt_enhancer/chat_clear", { conversation }),

@@ -44,6 +44,53 @@ def test_a_text_that_looks_like_a_number_stays_a_text():
     assert actions.check({"module": "m", "setting": "steps", "value": "12"}) == (None, 12)
 
 
+class Broken:
+    """A model that changes one scene and then breaks, or breaks at once."""
+    device, chat_template = "cpu", "tools <think></think> <tool_call></tool_call>"
+
+    def __init__(self, works=0):
+        self.tok, self.works, self.rounds = self, works, 0
+
+    def get_vocab(self):
+        return {}
+
+    def serve(self, *a, **k):
+        pass
+
+    def sees(self):
+        return False
+
+    def stream(self, messages, **kw):
+        self.rounds += 1
+        if self.rounds > self.works:
+            raise RuntimeError("CUDA out of memory")
+        yield {"kind": "end", "calls": [{"name": "edit_scene", "args": {"scene": 1, "text": "x", "reason": "r"}}], "tps": 1}
+
+
+@pytest.mark.parametrize("works", [0, 1])
+def test_a_helper_request_whose_model_breaks_says_so_and_never_done(monkeypatch, works):
+    monkeypatch.setattr(history, "save", lambda *a: None)
+    model, warned = Broken(works), []
+    monkeypatch.setattr(nodes, "ENGINE", model)
+    monkeypatch.setattr(nodes.log, "warning", lambda source, text: warned.append(text))
+    nodes.CONVOS.pop("broke", None)
+    got = nodes.chat_reply("broke", "make scene 1 about owls", engine_model="m", helper={"scenes": 2, "sheet": "s"},
+                           on_event=lambda ev: ev.get("kind") == "action_request" and threading.Timer(0.05, lambda: rules.decide(ev["id"], True)).start())
+    assert not got["ok"] and not got["reply"] and "CUDA out of memory" in got["status"]
+    assert model.rounds == works + 1 and len(warned) == 1 and "out of memory" in warned[0]
+    assert [t["request"] for t in nodes.CONVOS["broke"]["turns"]] == ["make scene 1 about owls"] and "out of memory" in nodes.CONVOS["broke"]["turns"][0]["reply"]
+
+
+@pytest.mark.parametrize("helper", [None, {"scenes": 1, "sheet": "s"}])
+def test_a_stopped_chat_message_leaves_nothing_the_page_does_not_show(monkeypatch, helper):
+    monkeypatch.setattr(history, "save", lambda *a: None)
+    monkeypatch.setattr(nodes, "ENGINE", Broken())
+    monkeypatch.setattr(nodes.en, "converse", lambda *a, **k: nodes.stop_chat("quiet") and ("half", "ok", [], [], ""))
+    nodes.CONVOS.pop("quiet", None)
+    assert nodes.chat_reply("quiet", "a long question", engine_model="m", helper=helper)["stopped"]
+    assert len(nodes.CONVOS["quiet"]["turns"]) == (1 if helper else 0)
+
+
 @pytest.mark.parametrize("blocks", [False, True])
 def test_stop_on_the_first_card_brings_no_second_one(monkeypatch, blocks):
     monkeypatch.setattr(history, "save", lambda *a: None)

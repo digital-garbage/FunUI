@@ -28,8 +28,11 @@ export function stepTimes(times) {
 }
 
 export function trainStep({ app, session, go, ui }) {
-  const doc = session.doc;
-  if (!doc) return c.emptyState.default({ title: "No set open", hint: "Pick or make a training set in the Data step.", action: c.button.sm({ label: "Back to data", tone: "primary", onClick: () => go("data") }) });
+  const doc = session.doc, live = c.region.stack({ gap: "md", children: [notice(ui, go)].filter(Boolean) });      // redrawn on its own while a run goes on: the settings stay as they are
+  ui.monitorBox = live;
+  live.node.hidden = !notice(ui, go);          // nothing to say yet: no gap for it either
+  ui.controls = () => footControls(ui, ((session.doc || {}).items || []).length);          // shown in the window's footer, with the run's state beside them, whatever set is open
+  if (!doc) return c.region.stack({ gap: "lg", children: [live, c.emptyState.default({ title: "No set open", hint: "Pick or make a training set in the Data step.", action: c.button.sm({ label: "Back to data", tone: "primary", onClick: () => go("data") }) })] });
   const v = settingsOf(doc);
   const set = (key) => (value) => { session.edit((d) => { d.settings = { ...(d.settings || {}), [key]: value }; }); };
   const num = (key, label, hint, { under, ...o } = {}) => c.field.default({ label, hint, under, control: c.number.md({ label, value: v[key], onChange: set(key), ...o }) });
@@ -55,10 +58,6 @@ export function trainStep({ app, session, go, ui }) {
     num("swap_blocks", "Blocks kept in system memory", "Block swap: this many transformer blocks wait in system memory and come to the card one layer at a time. Slower; each block frees about 0.75 GiB (H3 has 50). 0 keeps the whole model on the card.", { min: 0, max: 128, step: 1 }),
   ] }) });
 
-  const live = c.region.stack({ gap: "md", children: [notice(ui, go)].filter(Boolean) });      // redrawn on its own while a run goes on: the settings above stay as they are
-  ui.monitorBox = live;
-  ui.controls = () => footControls(ui, used.length);          // shown in the window's footer, with the run's state beside them
-  live.node.hidden = !notice(ui, go);          // nothing to say yet: no gap for it either
   return c.region.stack({ gap: "lg", children: [
     live,
     c.hint.default({ text: used.length ? `${used.length} item${used.length > 1 ? "s" : ""} will be learned from (${caption} with tags). ${used.length - caption ? "Items without a caption are learned from with only the prefix and postfix." : ""}`.trim()

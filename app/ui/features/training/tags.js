@@ -1,6 +1,6 @@
 // Step 2, Tags: every item with its caption beside its picture, bulk edits, a tag cloud, and automatic tagging.
 import { composer as c } from "../../composer/composer.js";
-import { LABEL_TONES, LABEL_WORDS, clipWords, srcKey, stillOf } from "./state.js";
+import { LABEL_TONES, LABEL_WORDS, clipWords, nameOfItem, srcKey, stillOf } from "./state.js";
 import { addTags, bulk, frequency, joinTags, splitTags } from "./captions.js";
 
 const PAGE = 48;
@@ -31,7 +31,7 @@ export function tagsStep({ app, session, go, ui, peek }) {
   sync();
 
   const cards = list.slice(0, ui.limit).map((item) => {
-    const card = c.captioned.cell({ title: item.name || item.src.filename || item.src.id, src: stillOf(item), kind: item.media_kind, caption: item.caption,
+    const card = c.captioned.cell({ title: nameOfItem(item), src: stillOf(item), kind: item.media_kind, caption: item.caption,
       badge: [LABEL_WORDS[item.label], clipWords(ui.clips[srcKey(item.src)])].filter(Boolean).join(" · "), tone: LABEL_TONES[item.label], selected: sel.has(item.id),
       onChange: (text) => session.edit(() => { item.caption = text; }),
       onSelect: (on) => { if (on) sel.add(item.id); else sel.delete(item.id); sync(); },
@@ -119,7 +119,8 @@ function autoTag({ app, session, ui }) {
   const remove = c.button.sm({ label: "Delete download", tone: "ghost", onClick: async () => { try { await app.api.trainRemoveTagger(row.id); } catch (err) { c.toast.warn({ text: err.message }); } ui.pollTaggers(); } });
   remove.node.hidden = state !== "ready";
   const custom = c.button.sm({ label: "Use another model", tone: "ghost", title: "Any Hugging Face repo with model.onnx and selected_tags.csv, like owner/name", onClick: async () => {
-    const answer = await c.modal.prompt({ title: "Another tagger", label: "Hugging Face repo (owner/name)", placeholder: "SmilingWolf/wd-eva02-large-tagger-v3", confirmLabel: "Add" }).result;
+    const answer = await c.modal.prompt({ title: "Another tagger", label: "Hugging Face repo (owner/name)", placeholder: "SmilingWolf/wd-eva02-large-tagger-v3", confirmLabel: "Add",
+      validate: (text) => (/^[\w.-]+\/[\w.-]+$/.test(text.trim()) ? null : "Write it as owner/name, like the example.") }).result;
     if (!answer) return;
     t.id = String(answer).trim();
     try { await app.api.trainDownloadTagger(t.id); } catch (err) { c.toast.warn({ text: err.message }); }

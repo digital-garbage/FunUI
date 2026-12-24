@@ -4,7 +4,7 @@ import { applyStory, applyUnsplitStory, clash, clearStory, joinStory, shownStory
 import { shortcuts } from "./shortcuts.js";
 import { cuts } from "./cuts.js";
 import { enhance } from "./enhance.js";
-import { chat, chatHook } from "./chat.js";
+import { chat, chatHook, pickUpChat } from "./chat.js";
 import { files } from "./files.js";
 import { pickShortcut, variablesPanel } from "./storytools.js";
 
@@ -132,6 +132,9 @@ export default {
           if (hit.length) c.toast.warn({ text: "The conversation was getting long: the earlier turns were summarised for the enhancer." });
         }).catch(() => {});
     }) : () => {};
-    return () => { offRun(); if (keepLast) keepLast.disconnect(); cleanup(); app.inputHooks.splice(app.inputHooks.indexOf(chatHook) >>> 0, 1); };
+    const pickUp = () => { if (!app.hasModule || app.hasModule(TAB_MODULE.chat)) pickUpChat(app); };          // an answer that was being written when the page was loaded again
+    const offChat = app.on((what) => { if (what === "open" || what === "backend") pickUp(); });
+    pickUp();
+    return () => { offRun(); offChat(); if (keepLast) keepLast.disconnect(); cleanup(); app.inputHooks.splice(app.inputHooks.indexOf(chatHook) >>> 0, 1); };
   },
 };

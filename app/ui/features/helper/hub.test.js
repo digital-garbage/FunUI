@@ -41,3 +41,28 @@ test("without the prompt enhancer module the feature is hidden", async () => {
     assert.equal(hidden.length, 1);
   } finally { teardownDom(); }
 });
+
+test("after a reload the button and the page title say that the Helper waits for an answer, before its window is opened", async () => {
+  setupDom();
+  try {
+    const { helperState } = await import("./window.js");
+    const host = document.createElement("div"), titles = [], asked = [];
+    document.body.append(host);
+    let hear = null, now = { running: true, questions: 1 };
+    const app = { project: { project: null, pref: () => true, setPref() {} }, on: (fn) => { hear = fn; return () => {}; }, editorSettings: [], api: { enhancerChatState: async (ck) => { asked.push(ck); return now; } }, dom: { title: (t) => { if (t) titles.push(t); return "FunUI"; } } };
+    const off = feature.setup({ host, app }), wait = () => new Promise((r) => setTimeout(r, 5));
+    assert.deepEqual(asked, []);
+    app.project.project = { id: "p" };
+    hear("open"); await wait();
+    assert.deepEqual([asked, host.textContent, titles.pop()], [["helper:p"], "Helper: answer needed", "● Helper asks - FunUI"]);
+    now = { running: true, questions: 0 };
+    hear("backend"); await wait();
+    assert.equal(host.textContent, "Helper: working…");
+    helperState.set({ working: 1 }); helperState.set({ working: 0 });          // the window followed it to its end
+    assert.equal(host.textContent, "Helper");
+    now = { running: false, questions: 0 };
+    hear("open"); await wait();
+    assert.equal(host.textContent, "Helper");
+    off();
+  } finally { teardownDom(); }
+});

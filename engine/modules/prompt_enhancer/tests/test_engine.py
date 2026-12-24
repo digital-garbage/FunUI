@@ -1174,7 +1174,7 @@ def test_the_stop_button_ends_a_working_request_and_a_new_message_interrupts_and
         return "ok", "ok", [], [], ""
     monkeypatch.setattr(nodes.en, "converse", fake)
     results = {}
-    first = threading.Thread(target=lambda: results.setdefault("a", nodes.chat_reply("h:s", "first", engine_model="tiny", max_length=8, do_sample=False)))
+    first = threading.Thread(target=lambda: results.setdefault("a", nodes.chat_reply("h:s", "first", engine_model="tiny", max_length=8, do_sample=False, helper={"sheet": "x", "scenes": 1})))
     first.start()
     assert started.wait(5)
     assert nodes.stop_chat("h:s") is True
@@ -1186,10 +1186,10 @@ def test_the_stop_button_ends_a_working_request_and_a_new_message_interrupts_and
     # a new message while one is still working: that one is stopped, and the new one reads it together with the new message
     seen.clear()
     started.clear(), release.clear()
-    second = threading.Thread(target=lambda: results.setdefault("b", nodes.chat_reply("h:s", "second", engine_model="tiny", max_length=8, do_sample=False)))
+    second = threading.Thread(target=lambda: results.setdefault("b", nodes.chat_reply("h:s", "second", engine_model="tiny", max_length=8, do_sample=False, helper={"sheet": "x", "scenes": 1})))
     second.start()
     assert started.wait(5)
-    third = threading.Thread(target=lambda: results.setdefault("c", nodes.chat_reply("h:s", "third", engine_model="tiny", max_length=8, do_sample=False)))
+    third = threading.Thread(target=lambda: results.setdefault("c", nodes.chat_reply("h:s", "third", engine_model="tiny", max_length=8, do_sample=False, helper={"sheet": "x", "scenes": 1})))
     third.start()
     release.set()
     second.join(5), third.join(5)

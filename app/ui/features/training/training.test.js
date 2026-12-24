@@ -850,3 +850,56 @@ test("the Training window leaves the field being typed in when the page closes",
   assert.equal(left, 1);
   field.remove(); off();
 });
+
+test("a training can be paused and stopped while an empty set is open, and with no set at all; deleting its set says what that costs", async () => {
+  for (const sets of [[{ name: "empty", count: 0 }], []]) {
+    const f = fake();
+    f.api.trainSets = async () => ({ sets });
+    f.api.trainSet = async (name) => ({ name, trigger: "", settings: {}, items: [] });
+    f.api.trainRun = async () => ({ run: "r1", set: "empty", state: "training", step: 2, total: 9, loss: [0.4], loss_from: 0, message: "" });
+    f.api.trainDeleteSet = async () => ({ deleted: true });
+    const { button, off } = await open(f);
+    button.click(); await wait(80);
+    click("See results").click(); await wait();
+    click("Prepare a set").click(); await wait();
+    if (sets.length) {
+      click("Delete set").click(); await wait();
+      const ask = [...document.querySelectorAll('[role="dialog"]')].pop();
+      assert.match(ask.textContent, /without it, that training cannot carry on/);
+      click("Cancel", ask).click(); await wait();
+    }
+    click("Skip to training").click(); await wait();
+    assert.deepEqual([click("Pause").disabled, click("Stop").disabled], [false, false]);
+    click("Stop").click(); await wait();
+    assert.ok(f.calls.some((x) => x[0] === "stop") || /Stop/.test([...document.querySelectorAll('[role="dialog"]')].pop().textContent));
+    off(); document.querySelectorAll('[role="dialog"]').forEach((n) => n.remove());
+  }
+});
+
+test("a set name that is not allowed is said while it can still be changed", async () => {
+  const f = fake(), made = [];
+  f.api.trainCreateSet = async (name) => { made.push(name); return { name, items: [], settings: {} }; };
+  const { button, off } = await open(f);
+  button.click(); await wait(80);
+  click("New set").click(); await wait();
+  const ask = [...document.querySelectorAll('[role="dialog"]')].pop(), input = ask.querySelector("input");
+  assert.match(ask.textContent, /up to 60/);
+  for (const [name, says] of [["my/style", /Use letters/], ["x".repeat(61), /Use letters/], ["cats", /already/]]) {
+    input.value = name; click("Create", ask).click(); await wait(5);
+    assert.match(ask.querySelector(".cx-field-error").textContent, says);
+    assert.equal(input.value, name);
+  }
+  assert.deepEqual(made, []);
+  click("Cancel", ask).click(); await wait();
+  off();
+});
+
+test("a rated result is called by its project and its prompt, never by the code its file is named with", async () => {
+  const { nameOfItem, nameOfResult } = await import("./state.js"), { ratedEntry } = await import("./data.js");
+  const code = `${"ab12".repeat(16)}.mp4`;
+  assert.equal(ratedEntry({ media: { filename: code }, label: "liked", project_name: "Trip", prompt_text: "a boat on a lake" }).name, "Trip: a boat on a lake");
+  assert.equal(nameOfResult("Trip", "word ".repeat(20)).length < 60, true);
+  assert.equal(nameOfItem({ name: code, src: {}, caption: "a boat" }), "a boat");
+  assert.equal(nameOfItem({ name: "", src: { kind: "output", filename: code }, caption: "" }), "Result");
+  assert.equal(nameOfItem({ name: "cat.png", src: {} }), "cat.png");
+});

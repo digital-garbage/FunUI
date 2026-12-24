@@ -76,6 +76,92 @@ function typedOf(app) {
 const drafts = new Map();          // project id -> what is typed and not sent yet: it outlives a change of tab, a closed Composer and another project
 const talks = new Map();           // project id -> the message being answered now ({message, live}): it outlives them too
 const tabs = new Set();            // the Chat tabs on screen: whichever is open shows how an answer goes on and ends
+const looking = new Set();         // project ids that are being asked about an answer still being written
+const blank = (message) => ({ message, thinking: "", answer: "", status: "" });
+const soon = (f) => (typeof requestAnimationFrame === "function" ? requestAnimationFrame(f) : setTimeout(f, 0));
+const conversationOf = (p) => `${p.project.id}:${Number(p.pref("enhance_chat_epoch", 0)) || 0}`;
+const slotIn = (app) => ((app.pipeline && app.pipeline.slots()) || []).find((x) => x.node === NODE);
+
+/** The model proposes a change to one of its own rules: the person decides, an allowed text is saved into the project. */
+async function proposal(app, ev, sentIn) {
+  const p = app.project, answer = await askEdit(ev);
+  if (answer === null) return;                                  // no answer in time: the server tells the model so itself
+  let why = "";
+  try {
+    const sl = slotIn(app);
+    if (answer && (p.project && p.project.id) !== sentIn) {          // the rule belongs to the project the message was sent from
+      why = "another project was opened"; c.toast.warn({ text: "The change was not made: another project was opened meanwhile." });
+    } else if (answer && !sl) why = "the Prompt enhancer is not in the pipeline any more";
+    else if (answer) {
+      await app.pipeline.save({ inputs: { [sl.id]: { [ev.field]: ev.new } } });
+      const bad = ((app.pipeline.saveNotes && app.pipeline.saveNotes()) || []).find((n) => /^could not save/i.test(String(n)));       // save() reports a failure as a note, it does not throw
+      const refusal = ((app.pipeline.writeRefusals && app.pipeline.writeRefusals()) || [])[0];
+      if (bad) why = String(bad); else if (refusal) why = String(refusal);
+    }
+  } catch (err) { why = String((err && err.message) || "saving failed"); }       // the model is told what really happened, never left waiting
+  await app.api.enhancerEditDecision(ev.id, answer, why).catch(() => c.toast.warn({ text: "The answer could not be sent to the model, so it does not know whether the change was made." }));
+}
+
+/** What a request tells the page while it is written. */
+function hear(app, pid, now) {
+  let queued = false;
+  const show = () => { if (queued) return; queued = true; soon(() => { queued = false; tabs.forEach((t) => t.grow()); }); };
+  return (ev) => {
+    const live = now.live;
+    if (!live) return;
+    if (ev.kind === "begin") Object.assign(live, blank(live.message)); else if (ev.kind === "discard") { live.thinking = dropEnd(live.thinking, ev.thinking); live.answer = dropEnd(live.answer, ev.answer); } else if (ev.kind === "thinking") live.thinking += ev.text; else if (ev.kind === "answer") live.answer += ev.text; else if (ev.kind === "status") live.status = ev.text; else if (ev.kind === "end" && ev.tps) live.tps = ev.tps;
+    else if (ev.kind === "edit_request") { now.asked = now.asked || new Set(); if (!now.asked.has(ev.id)) { now.asked.add(ev.id); proposal(app, ev, pid); } }          // a question shown again after a dropped connection is not asked twice
+    show();
+  };
+}
+
+/** One message from its sending to its end, wherever the page is by then: a dropped connection is followed again, and a message without an answer goes back to its box. */
+async function answered(app, pid, ck, now, ask) {
+  const p = app.project, back = () => { const rest = drafts.get(pid) || ""; drafts.set(pid, [now.message, rest].filter((x) => x.trim()).join("\n\n")); };
+  try {
+    let r = null;
+    for (let tries = 0, get = ask; ;) {
+      try { r = await get(); break; } catch (err) {
+        if (err.status || now.stopped || !now.live || !app.api.enhancerChatAttach || tries >= 5) throw err;          // only the connection dropped: the model may still be writing
+        tries += 1; now.live.status = "Reconnecting…"; tabs.forEach((t) => t.grow());
+        await new Promise((ok) => setTimeout(ok, 1000 * tries));
+        get = () => app.api.enhancerChatAttach(ck, hear(app, pid, now));
+      }
+    }
+    if (r === null) throw new Error("the answer was lost with the connection (the backend may have restarted)");
+    if (r && !r.ok) throw new Error(r.status || "the model could not answer");
+    if (r && r.compacted) c.toast.warn({ text: "The conversation was getting long: the earlier turns were summarised." });
+    if (r && ((r.remember || []).length || (r.forget || []).length) && (p.project && p.project.id) === pid) {
+      const sent = String(now.notes || "").split("\n").map((x) => x.trim()).filter(Boolean);          // the model counted the notes it was sent, and they may have changed since
+      p.setPref("enhance_notes", applyNotes(p.pref("enhance_notes", ""), r.remember, (r.forget || []).map((x) => sent[Number(String(x).replace(/^#|\.$/g, "")) - 1] || x)));
+    }
+  } catch (err) {
+    back();
+    if (now.stopped) c.toast.info({ text: "Stopped. Your message is back in its box." }); else c.toast.warn({ text: `No reply: ${(err && err.message) || err}` });
+  }
+  talks.delete(pid);
+  tabs.forEach((t) => t.end());
+}
+
+/** After a reload an answer may still be being written: follow it to its end, so nothing the model was told is missing on the screen. */
+export async function pickUpChat(app) {
+  const p = app.project, pid = p.project && p.project.id;
+  if (!pid || talks.has(pid) || looking.has(pid) || !app.api.enhancerChatAttach) return;
+  looking.add(pid);
+  const ck = conversationOf(p);
+  let now = null, follow = null, r = null, err = null;
+  try {
+    r = await app.api.enhancerChatAttach(ck, (ev) => {
+      if (ev.kind === "begin" && !now && !talks.has(pid)) {
+        now = { message: String(ev.message || ""), notes: ev.notes, live: blank(String(ev.message || "")) };
+        talks.set(pid, now); follow = hear(app, pid, now); looking.delete(pid);
+      }
+      if (follow) follow(ev);
+    });
+  } catch (e) { err = e; }
+  looking.delete(pid);
+  if (now) await answered(app, pid, ck, now, async () => { if (err) throw err; return r; });
+}
 const firstOf = (r) => Object.values(r.rewrites || {})[0];
 
 // Every message has a chat id that only rises: the enhancer numbers its runs by its clock, and a comment takes the next number after everything it has seen,
@@ -103,21 +189,23 @@ export function chat(app, own) {
   const draft = () => drafts.get((p.project || {}).id) || "", setDraft = (v, id = (p.project || {}).id) => { if (v) drafts.set(id, v); else drafts.delete(id); };
   const talk = () => talks.get((p.project || {}).id) || null, liveNow = () => (talk() || {}).live || null;
   // forced: a person typing the next message must still see this answer arrive
-  const tab = { grow: () => { if (liveNow()) draw(true); }, end: () => { refocus = app.dom.typingIn(page.node, "TEXTAREA"); stick = true; look(true); } };
+  const said = c.region.stack({ gap: "sm" });
+  let answering = "";          // the message whose answer the page was drawn for: while it grows only the conversation is drawn again, so Stop stays under the pointer
+  const tab = { grow: () => { if (liveNow()) draw(true, true); }, end: () => { refocus = app.dom.typingIn(page.node, "TEXTAREA"); stick = true; look(true); } };
   tabs.add(tab);
   own(() => { alive = false; tabs.delete(tab); clearTimeout(tick); });
   const rounds = () => { const r = p.pref("enhance_chat", []); return Array.isArray(r) ? r : []; };
   const first = firstOf;
   // The conversation opens at its end (newest message and the message box); "Top ^" goes back to the start.
   const scrollTo = (end) => { const sp = scrollParent(page.node); if (sp) sp.scrollTop = end ? sp.scrollHeight : 0; };
-  const later = (f) => (typeof requestAnimationFrame === "function" ? requestAnimationFrame(f) : setTimeout(f, 0));
+  const later = soon;
   // While the model writes, the view follows it down, unless the person scrolled up to read.
-  function draw(force) {
+  function draw(force, grows) {
     const sp = scrollParent(page.node), end = !sp || sp.scrollHeight - sp.scrollTop - sp.clientHeight < 160;
-    paint(force);
+    paint(force, grows);
     if ((liveNow() || writing) && end) later(() => scrollTo(true));
   }
-  function paint(force) {
+  function paint(force, grows) {
     if (!alive) return;
     const live = liveNow(), replying = Boolean(talk());
     const here = ((app.pipeline && app.pipeline.slots()) || []).some((s) => s.node === NODE);
@@ -130,9 +218,9 @@ export function chat(app, own) {
     const you = (text) => c.bubble.you({ text, who: "You" });
     // A comment can be taken back on its own: every kept one goes along with each prompt.
     const drop = (x) => { const now = rounds(), at = now.findIndex((y) => JSON.stringify(y) === JSON.stringify(x)); if (at < 0) return; p.setPref("enhance_chat", now.filter((_, i) => i !== at)); draw(true); };
-    const said = (x) => c.bubble.you({ text: x.comment, who: "You", onRemove: () => drop(x), removeTitle: "Remove this comment: it no longer goes with your prompts" });
+    const comments = (x) => c.bubble.you({ text: x.comment, who: "You", onRemove: () => drop(x), removeTitle: "Remove this comment: it no longer goes with your prompts" });
     const model = (text) => c.bubble.model({ text, who: "Model" });
-    const ck = `${p.project.id}:${Number(p.pref("enhance_chat_epoch", 0)) || 0}`, convo = all.filter((r) => r.conversation === ck && r.ok);
+    const ck = conversationOf(p), convo = all.filter((r) => r.conversation === ck && r.ok);
     // "Average output speed: N tokens/s", under what the model wrote (the run's status line carries it).
     const pace = (x) => { const m = /([\d.]+) tokens\/s/.exec(String((x && x.status) || x || "")); return m && Number(m[1]) > 0 ? [c.hint.default({ text: `Average output speed: ${m[1]} tokens/sec` })] : []; };
     const thought = (r) => (r.thinking ? [c.bubble.model({ text: r.thinking, who: "Model (thinking)" })] : []);
@@ -140,12 +228,12 @@ export function chat(app, own) {
     let bubbles;
     if (convo.length) {                      // "Send everything into chat": the whole conversation in the order of the chat ids
       const asked = new Set(convo.map((r) => r.prompt_id)), stamped = (x) => Number.isFinite(x.chat_id);
-      const under = (r) => list.filter((x) => !stamped(x) && x.run === r.prompt_id).map(said);      // comments from before they had an id: under the rewrite they were about
+      const under = (r) => list.filter((x) => !stamped(x) && x.run === r.prompt_id).map(comments);      // comments from before they had an id: under the rewrite they were about
       const rows = [...convo.map((r, i) => ({ at: Number.isFinite(r.chat_id) ? r.chat_id : -1 + i / (convo.length + 1), bubbles: [you(r.asked ?? r.before), ...thought(r), model(r.answered ?? r.after), ...pace(r), ...noted(r), ...(r.compacted ? [c.hint.default({ text: "The earlier conversation was summarised here to fit the context window." }), ...(r.summary ? [c.collapsible.default({ label: "Summary the model now works from", body: c.text.sm({ text: r.summary }) })] : [])] : []), ...under(r)] })),
-        ...list.filter(stamped).map((x) => ({ at: x.chat_id, bubbles: [said(x)] }))].sort((a, b) => a.at - b.at);
-      bubbles = [...rows.flatMap((x) => x.bubbles), ...list.filter((x) => !stamped(x) && !asked.has(x.run)).map(said)];
+        ...list.filter(stamped).map((x) => ({ at: x.chat_id, bubbles: [comments(x)] }))].sort((a, b) => a.at - b.at);
+      bubbles = [...rows.flatMap((x) => x.bubbles), ...list.filter((x) => !stamped(x) && !asked.has(x.run)).map(comments)];
     } else {
-      bubbles = [...list.flatMap((r) => [first(r) ? model(first(r)) : null, said(r)]),
+      bubbles = [...list.flatMap((r) => [first(r) ? model(first(r)) : null, comments(r)]),
         ...(ok ? [c.hint.default({ text: `Last rewrite of: ${String(last.asked ?? last.before ?? "").slice(0, 80)}` }), ...thought(last), model(last.answered ?? last.after), ...pace(last)] : []),
         ...(!list.length && !ok ? [c.hint.default({ text: "Generate once with the enhancer on, then comment here." })] : [])];
     }
@@ -154,6 +242,9 @@ export function chat(app, own) {
     // A rewrite that is running inside a generation: what the model has written so far, as it forms.
     if (writing && !live) bubbles.push(c.hint.default({ text: `Writing: ${writing.label}` }), ...(writing.thinking ? [c.bubble.model({ text: writing.thinking, who: "Model (thinking)" })] : []), writing.answer ? model(writing.answer) : c.hint.default({ text: writing.status || "The model is writing…" }));
     bubbles = bubbles.filter(Boolean);
+    const about = replying ? `${p.project.id}|${talk().message}` : "";
+    if (grows && about && about === answering) return said.set(bubbles);
+    answering = "";
     const lastEntry = convo.length && convo[convo.length - 1], cx = lastEntry && lastEntry.context, cxFor = lastEntry && lastEntry.kind === "chat" ? "last chat reply" : "last rewrite";
     if (cx) bubbles.push(c.hint.default({ text: `Context (${cxFor}): about ${cx.used.toLocaleString("en-US")} of ${cx.window.toLocaleString("en-US")} tokens (${Math.round(100 * cx.used / cx.window)}%). ${cx.compact ? `Summarised at ${Math.round(100 * COMPACT_AT)}%.` : "Summarising is off."}` }));      // as of the last request
     const notesBox = c.collapsible.default({ label: `Notes (${String(p.pref("enhance_notes", "") || "").split("\n").filter((x) => x.trim()).length})`,
@@ -161,61 +252,36 @@ export function chat(app, own) {
         c.textarea.md({ label: "Notes", rows: 4, value: String(p.pref("enhance_notes", "") || ""), placeholder: "e.g. warm light, no rain", onCommit: (v) => { p.setPref("enhance_notes", v.trim()); draw(true); } })] }) });
     const box = c.textarea.md({ label: "Message", rows: 2, value: draft(), placeholder: "Ask something, or leave a comment: warmer light, no rain", onInput: (v) => setDraft(v) });
     // A comment waits and goes with the next prompt; a message gets an answer now (needs a conversation and an encoder of its own).
-    const slot = ((app.pipeline && app.pipeline.slots()) || []).find((x) => x.node === NODE), inp = (slot && slot.inputs) || {};
+    const slot = slotIn(app), inp = (slot && slot.inputs) || {};
     const tail = convo.length ? convo[convo.length - 1] : last;
     const comment = () => { if (addComment(app, draft(), last, tail)) { setDraft(""); draw(true); } };
     const eng = engineOf(inp), canChat = inp.to_chat === true && Boolean(inp.encoder_file || eng);
-    // The model proposes a change to one of its own rules: the person decides, an allowed text is saved into the project.
-    const proposal = async (ev, sl, sentIn) => {
-      const answer = await askEdit(ev);
-      if (answer === null) return;                                  // no answer in time: the server tells the model so itself
-      let why = "";
-      try {
-        if (answer && (p.project && p.project.id) !== sentIn) {          // the rule belongs to the project the message was sent from
-          why = "another project was opened"; c.toast.warn({ text: "The change was not made: another project was opened meanwhile." });
-        } else if (answer && !(sl && app.pipeline)) why = "the Prompt enhancer is not in the pipeline any more";
-        else if (answer && sl && app.pipeline) {
-          await app.pipeline.save({ inputs: { [sl.id]: { [ev.field]: ev.new } } });
-          const bad = ((app.pipeline.saveNotes && app.pipeline.saveNotes()) || []).find((n) => /^could not save/i.test(String(n)));       // save() reports a failure as a note, it does not throw
-          const refusal = ((app.pipeline.writeRefusals && app.pipeline.writeRefusals()) || [])[0];
-          if (bad) why = String(bad); else if (refusal) why = String(refusal);
-        }
-      } catch (err) { why = String((err && err.message) || "saving failed"); }       // the model is told what really happened, never left waiting
-      await app.api.enhancerEditDecision(ev.id, answer, why).catch(() => c.toast.warn({ text: "The answer could not be sent to the model, so it does not know whether the change was made." }));
+    const halt = () => {
+      const now = talk();
+      if (!now || now.stopped) return;
+      now.stopped = true; draw(true);
+      Promise.resolve().then(() => app.api.enhancerChatStop(ck)).catch((err) => { now.stopped = false; draw(true); c.toast.warn({ text: `Could not stop it: ${err.message}` }); });
     };
     const shown = () => (p.project.scenes || []).find((s) => s.id === app.selection.focus && isGenerative(s)) || (p.project.scenes || []).find(isGenerative);
     const say = async () => {
       const message = draft().trim(), sentIn = p.project && p.project.id;
       if (!message || talks.has(sentIn)) return;
-      const now = { message, live: null };
+      const notes = String(p.pref("enhance_notes", "") || ""), now = { message, notes, live: null };
       talks.set(sentIn, now); setDraft(""); draw(true);
       const pick = ["temperature", "top_p", "top_k", "min_p", "repetition_penalty", "presence_penalty", "max_length", "compact", "context_tokens", "thinking", "thinking_chat", "greedy", "seed", "encoder_file", "engine_model", "self_edit", "precision", "prefix_cache", "lookup_tokens", "compile_decode", "chat_prompt", "notes_prompt", "compact_prompt", "edit_prompt", "edit_text_prompt"];
-      try {
-        const body = { conversation: ck, message, comments: list.map((x) => x.comment), notes: String(p.pref("enhance_notes", "") || ""), video_length: unitLength(p.project, shown()), aspect_ratio: aspectOf(p.project, shown(), app.pipeline && app.pipeline.slots()), ...Object.fromEntries(pick.filter((k) => inp[k] !== undefined).map((k) => [k, inp[k]])), ...(eng ? { engine_model: eng } : {}) };
+      const body = { conversation: ck, message, comments: list.map((x) => x.comment), notes, video_length: unitLength(p.project, shown()), aspect_ratio: aspectOf(p.project, shown(), app.pipeline && app.pipeline.slots()), ...Object.fromEntries(pick.filter((k) => inp[k] !== undefined).map((k) => [k, inp[k]])), ...(eng ? { engine_model: eng } : {}) };
+      await answered(app, sentIn, ck, now, async () => {
         if (eng && inp.self_edit) body.rules = await rulesOf(app, inp);      // the rules the model may read and propose changes to
-        let r;
-        if (eng) {          // the engine writes it in front of you, piece by piece
-          const live = now.live = { message, thinking: "", answer: "", status: "" };
-          let queued = false;
-          const show = () => { if (queued) return; queued = true; later(() => { queued = false; tabs.forEach((t) => t.grow()); }); };
-          try {
-            r = await app.api.enhancerChatStream(body, (ev) => {
-              if (ev.kind === "discard") { live.thinking = dropEnd(live.thinking, ev.thinking); live.answer = dropEnd(live.answer, ev.answer); } else if (ev.kind === "thinking") live.thinking += ev.text; else if (ev.kind === "answer") live.answer += ev.text; else if (ev.kind === "status") live.status = ev.text; else if (ev.kind === "end" && ev.tps) live.tps = ev.tps;
-              else if (ev.kind === "edit_request") proposal(ev, slot, sentIn);
-              show();
-            });
-          } finally { now.live = null; }
-          if (r && !r.ok) throw new Error(r.status || "the model could not answer");
-        } else r = await app.api.enhancerChat(body);
-        if (r && r.compacted) c.toast.warn({ text: "The conversation was getting long: the earlier turns were summarised." });
-        if (r && ((r.remember || []).length || (r.forget || []).length) && (p.project && p.project.id) === sentIn) p.setPref("enhance_notes", applyNotes(p.pref("enhance_notes", ""), r.remember, r.forget));
-      } catch (e) { setDraft([message, drafts.get(sentIn) || ""].filter((x) => x.trim()).join("\n\n"), sentIn); c.toast.warn({ text: `No reply: ${(e && e.message) || e}` }); }
-      talks.delete(sentIn);
-      tabs.forEach((t) => t.end());
+        if (!eng) return app.api.enhancerChat(body);
+        now.live = blank(message);          // the engine writes it in front of you, piece by piece
+        return app.api.enhancerChatStream(body, hear(app, sentIn, now));
+      });
     };
+    said.set(bubbles);
+    answering = about;
     page.set([c.label.section({ text: "Chat" }), c.hint.default({ text: "Send gets an answer now. Comment is kept and goes with the next prompt as part of one message. Both need \"Send everything into chat\" (Enhance tab): with it off the enhancer gets each prompt alone, and what was said here stays out. Reset starts over." }),
-      c.region.stack({ gap: "sm", children: bubbles }), notesBox, box,
-      c.toolbar.default({ items: [c.button.sm({ label: "Send", tone: "primary", busy: Boolean(replying), disabled: !canChat || replying, title: replying ? "The model is answering" : canChat ? "Send a message and get an answer now" : "Needs \"Send everything into chat\" and an Engine model in the Enhance tab", onClick: say }), c.button.sm({ label: "Comment", disabled: inp.to_chat !== true, title: inp.to_chat === true ? "Kept for the next Generate: it goes with that prompt as part of one message" : "Needs \"Send everything into chat\" in the Enhance tab", onClick: comment })], trailing: [c.button.sm({ label: "Refresh", tone: "ghost", title: "Reload the conversation from the enhancer", onClick: () => { stick = true; look().then(() => draw(true)); } }), c.button.sm({ label: "Top ^", tone: "ghost", title: "Back to the start of the conversation", onClick: () => scrollTo(false) }), c.button.sm({ label: "Reset", tone: "ghost", title: "Forget the conversation and the comments, and start over", disabled: !list.length && !convo.length, onClick: async () => { const pid = p.project && p.project.id; if (!(await c.modal.dialogue({ title: "Reset the chat?", message: "The conversation and every comment kept for the next Generate are forgotten.", tone: "danger", confirmLabel: "Reset" }).result) || !p.project || p.project.id !== pid) return; p.setPref("enhance_chat", []); p.setPref("enhance_chat_epoch", (Number(p.pref("enhance_chat_epoch", 0)) || 0) + 1); draw(true); } })] })]);
+      said, notesBox, box,
+      c.toolbar.default({ items: [c.button.sm({ label: "Send", minChars: 9, tone: "primary", busy: Boolean(replying), disabled: !canChat || replying, title: replying ? "The model is answering" : canChat ? "Send a message and get an answer now" : "Needs \"Send everything into chat\" and an Engine model in the Enhance tab", onClick: say }), c.button.sm({ label: "Stop", tone: "ghost", disabled: !replying || Boolean(talk().stopped), title: replying ? "Stop this answer. Your message goes back to its box" : "Nothing is being answered", onClick: halt }), c.button.sm({ label: "Comment", disabled: inp.to_chat !== true, title: inp.to_chat === true ? "Kept for the next Generate: it goes with that prompt as part of one message" : "Needs \"Send everything into chat\" in the Enhance tab", onClick: comment })], trailing: [c.button.sm({ label: "Refresh", tone: "ghost", title: "Reload the conversation from the enhancer", onClick: () => { stick = true; look().then(() => draw(true)); } }), c.button.sm({ label: "Top ^", tone: "ghost", title: "Back to the start of the conversation", onClick: () => scrollTo(false) }), c.button.sm({ label: "Reset", tone: "ghost", title: "Forget the conversation and the comments, and start over", disabled: !list.length && !convo.length, onClick: async () => { const pid = p.project && p.project.id; if (!(await c.modal.dialogue({ title: "Reset the chat?", message: "The conversation and every comment kept for the next Generate are forgotten.", tone: "danger", confirmLabel: "Reset" }).result) || !p.project || p.project.id !== pid) return; halt(); p.setPref("enhance_chat", []); p.setPref("enhance_chat_epoch", (Number(p.pref("enhance_chat_epoch", 0)) || 0) + 1); draw(true); } })] })]);
     if (refocus) { refocus = false; const t = box.node.tagName === "TEXTAREA" ? box.node : box.node.querySelector("textarea"); if (t) { t.focus(); if (t.setSelectionRange) t.setSelectionRange(t.value.length, t.value.length); } }        // the caret returns to the message being typed
   }
   const look = (force) => app.api.enhancerRuns().then((r) => { learnClock(r); all = r.runs || []; last = all.filter((x) => x.kind !== "chat").slice(-1)[0] || null; draw(force); if (stick) { stick = false; later(() => scrollTo(true)); } }).catch(() => { if (force) draw(true); });
@@ -229,5 +295,6 @@ export function chat(app, own) {
   if (app.pipeline && app.pipeline.subscribe) own(app.pipeline.subscribe(() => draw()));      // a pipeline that gains or loses the enhancer
   draw(true);
   look();
+  pickUpChat(app);
   return page;
 }

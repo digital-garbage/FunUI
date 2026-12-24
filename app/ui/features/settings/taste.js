@@ -44,7 +44,8 @@ export const taste = (app) => function mount() {
     } catch (err) { tell(err.message); }
   };
   async function bring([file]) {
-    const name = await c.modal.prompt({ title: "Import refinement key", label: "Name", value: file.name.replace(/\.zip$/i, ""), confirmLabel: "Import" }).result;
+    const name = await c.modal.prompt({ title: "Import refinement key", label: "Name", value: file.name.replace(/\.zip$/i, ""), confirmLabel: "Import",
+      validate: (text) => (/^[A-Za-z0-9][A-Za-z0-9 _.-]{0,63}$/.test(text.trim()) && !/(\.|\.json)$/i.test(text.trim()) ? null : "Use letters, digits, spaces, dots, - and _, up to 64, beginning with a letter or digit and not ending in a dot or .json.") }).result;
     if (!name || !name.trim()) return;
     try {
       let r = await app.api.importTasteKey(name.trim(), file, false);

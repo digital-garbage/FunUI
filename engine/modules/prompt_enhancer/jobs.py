@@ -1,4 +1,4 @@
-"""A Helper request that outlives the page that asked it. The request runs on the server; what it writes is kept as it comes, so a page that was
+"""A Helper or Chat request that outlives the page that asked it. The request runs on the server; what it writes is kept as it comes, so a page that was
 refreshed (or opened later) can attach, see everything so far and follow the rest. A question still waiting for the person (Allow / Disallow) is
 shown again on attaching; one already answered is not."""
 import threading
@@ -12,8 +12,8 @@ JOBS: dict = {}
 
 
 class Job:
-    def __init__(self, conversation, message):
-        self.conversation, self.message, self.started = str(conversation), str(message), time.time()
+    def __init__(self, conversation, message, notes=""):
+        self.conversation, self.message, self.notes, self.started = str(conversation), str(message), str(notes or ""), time.time()
         self.events, self.done, self.seen = [], False, False
         self.lock = threading.Lock()
         self.subs = []                      # (loop, asyncio.Queue) of the pages that are following it
@@ -55,6 +55,12 @@ class Job:
                 self.subs.append((loop, queue))
         return backlog
 
+    def questions(self) -> int:
+        """How many of its questions wait for an answer now."""
+        from . import rules
+        with self.lock:
+            return sum(e.get("kind") in ("action_request", "edit_request") and e.get("id") in rules._DECISIONS for e in self.events)
+
     def detach(self, loop, queue):
         with self.lock:
             self.subs = [s for s in self.subs if s[1] is not queue]
@@ -64,16 +70,23 @@ class Busy(RuntimeError):
     """The conversation already has a request running."""
 
 
-def start(conversation, message) -> Job:
+def start(conversation, message, notes="") -> Job:
     running = JOBS.get(str(conversation))
     if running is not None and not running.done:
         raise Busy("This conversation is still answering the last request. Wait for it, or stop it first.")
-    job = Job(conversation, message)
+    job = Job(conversation, message, notes)
     now = time.time()
     for key in [k for k, j in JOBS.items() if j.done and (j.seen or now - j.started > KEEP_SECONDS)][:max(0, len(JOBS) - MAX_JOBS + 1)]:
         JOBS.pop(key, None)
     JOBS[str(conversation)] = job
     return job
+
+
+def state(conversation) -> dict:
+    """Whether a request of this conversation is running, and how many of its questions wait for an answer: what a page can show without following it."""
+    job = JOBS.get(str(conversation or "").strip())
+    going = job is not None and not job.done
+    return {"running": going, "questions": job.questions() if going else 0}
 
 
 def waiting(conversation):

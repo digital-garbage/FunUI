@@ -371,7 +371,7 @@ def test_the_readout_routes_are_provided_and_answer():
         def json_response(d):
             return d
     mod._routes(T(), "/m", W)
-    assert set(table) == {"/m/defaults", "/m/runs", "/m/chat", "/m/chat_stream", "/m/engine", "/m/engine/load", "/m/engine/download", "/m/engine/allow_install", "/m/engine/unload", "/m/engine/files", "/m/engine/live", "/m/engine/models", "/m/engine/delete", "/m/encoders", "/m/edit_decision", "/m/briefing_answer", "/m/chat_stop", "/m/chat_attach", "/m/chat_clear"}
+    assert set(table) == {"/m/defaults", "/m/runs", "/m/chat", "/m/chat_stream", "/m/engine", "/m/engine/load", "/m/engine/download", "/m/engine/allow_install", "/m/engine/unload", "/m/engine/files", "/m/engine/live", "/m/engine/models", "/m/engine/delete", "/m/encoders", "/m/edit_decision", "/m/briefing_answer", "/m/chat_stop", "/m/chat_attach", "/m/chat_state", "/m/chat_clear"}
 
 
 def test_a_picked_encoder_that_will_not_load_keeps_the_prompt_and_says_why(monkeypatch):

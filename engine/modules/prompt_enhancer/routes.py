@@ -107,25 +107,19 @@ def _routes(table, base, web):
         args = chat_args(body)
         from . import jobs
         loop, queue = asyncio.get_running_loop(), asyncio.Queue()
-        job = None
-        if isinstance(body.get("helper"), dict):                                   # a helper request outlives the page that asked it
-            for attempt in range(40):
-                try:
-                    job = jobs.start(body["conversation"], body["message"])
-                    break
-                except jobs.Busy as exc:
-                    # A new message sent while the helper still works interrupts it: the old request is told to stop and ends within moments.
-                    if attempt == 0:
-                        from . import nodes
-                        nodes.stop_chat(body["conversation"])
-                    if attempt == 39:
-                        return web.json_response({"ok": False, "reply": "", "status": str(exc)}, status=409)
-                    await asyncio.sleep(0.25)
-        if job is not None:
-            job.attach(loop, queue)
-            push = job.push
-        else:
-            push = lambda ev: loop.call_soon_threadsafe(queue.put_nowait, ev)       # noqa: E731
+        for attempt in range(40):                                                  # the request outlives the page that asked it
+            try:
+                job = jobs.start(body["conversation"], body["message"], args["notes"])
+                break
+            except jobs.Busy as exc:
+                # A new message sent while the model still works interrupts it: the old request is told to stop and ends within moments.
+                if attempt == 0:
+                    nodes.stop_chat(body["conversation"])
+                if attempt == 39:
+                    return web.json_response({"ok": False, "reply": "", "status": str(exc)}, status=409)
+                await asyncio.sleep(0.25)
+        job.attach(loop, queue)
+        push = job.push
 
         def work():
             try:
@@ -147,11 +141,7 @@ def _routes(table, base, web):
                     done.set()
             except Exception as exc:                                # noqa: BLE001 -- the stream must end with a result
                 result = {"ok": False, "reply": "", "status": str(exc)}
-            if job is not None:
-                job.finish(result)
-            else:
-                push({"kind": "result", "result": result})
-                push(None)
+            job.finish(result)
         loop.run_in_executor(None, work)
         resp = web.StreamResponse(headers={"Content-Type": "text/event-stream", "Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
         await resp.prepare(req)
@@ -161,23 +151,20 @@ def _routes(table, base, web):
                 if ev is None:
                     break
                 await resp.write(b"data: " + json.dumps(ev).encode() + b"\n\n")
-                if job is not None and ev.get("kind") == "result":
+                if ev.get("kind") == "result":
                     job.seen = True
         except (ConnectionResetError, asyncio.CancelledError) as gone:
-            if job is not None:
-                job.detach(loop, queue)                              # the helper goes on without the page; the next page attaches to it
-                if isinstance(gone, ConnectionResetError):
-                    return resp                                      # not an error: the page left
-                raise
-            nodes.stop_chat(body.get("conversation"))                # the page went away: stop this conversation and no other
+            job.detach(loop, queue)                                  # the request goes on without the page; the next page attaches to it
+            if isinstance(gone, ConnectionResetError):
+                return resp                                          # not an error: the page left
             raise
         await resp.write_eof()
         return resp
 
     @table.get(base + "/chat_attach")
     async def _chat_attach(req):
-        """Follow a helper request that is still running (or finished while no page was looking): `?conversation=`. Server-sent events, the same as chat_stream,
-        starting with {"kind": "begin", "message", "seconds"} and everything written so far. {"running": false} when there is nothing to follow."""
+        """Follow a request that is still running (or finished while no page was looking): `?conversation=`. Server-sent events, the same as chat_stream,
+        starting with {"kind": "begin", "message", "notes", "seconds"} and everything written so far. {"running": false} when there is nothing to follow."""
         import asyncio
         import json
         from . import jobs
@@ -190,7 +177,7 @@ def _routes(table, base, web):
         await resp.prepare(req)
         send = lambda ev: resp.write(b"data: " + json.dumps(ev).encode() + b"\n\n")      # noqa: E731
         try:
-            await send({"kind": "begin", "message": job.message, "seconds": int(time.time() - job.started)})
+            await send({"kind": "begin", "message": job.message, "notes": job.notes, "seconds": int(time.time() - job.started)})
             for ev in backlog:
                 await send(ev)
                 if ev.get("kind") == "result":
@@ -215,9 +202,15 @@ def _routes(table, base, web):
         await resp.write_eof()
         return resp
 
+    @table.get(base + "/chat_state")
+    async def _chat_state(req):
+        """Whether a request of `?conversation=` is running, and how many questions it waits with: {"running", "questions"}."""
+        from . import jobs
+        return web.json_response(jobs.state(req.rel_url.query.get("conversation")))
+
     @table.post(base + "/chat_stop")
     async def _chat_stop(req):
-        """Stop what the helper is doing for a conversation: {"conversation"}. The stream of that request ends with a "stopped" result."""
+        """Stop what the model is doing for a conversation: {"conversation"}. The stream of that request ends with a "stopped" result."""
         from . import nodes
         try:
             body = await req.json()
