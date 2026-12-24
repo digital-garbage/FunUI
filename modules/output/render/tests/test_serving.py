@@ -373,3 +373,19 @@ def test_a_bin_video_is_named_by_its_id_and_window():
     from modules.output.render import serving
     assert serving.bin_clip({"bin": "abc", "dur": "2", "src_in": "1.5"}) == {"bin_media_ref": "abc", "filename": "abc", "subfolder": "", "type": "bin", "in": 1.5, "dur": 2.0}
     assert serving.bin_clip({"bin": "abc"}) is None and serving.bin_clip({"dur": "2"}) is None
+
+
+@needs_ffmpeg
+def test_a_bin_video_no_browser_plays_is_served_as_a_copy_that_does(comfy, server, tmp_path, monkeypatch):
+    from core import config, media
+    monkeypatch.setattr(config, "MEDIA_DIR", tmp_path / "media")
+    out = tmp_path / "cam.avi"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=duration=1:size=64x48:rate=25", "-c:v", "mpeg4", str(out)], check=True)
+    mid = media.save_upload("cam.avi", out.read_bytes())["id"]
+    status, headers, body = get(server, f"{BASE}/result?bin={mid}&play=1")
+    assert status == 200 and headers["Content-Type"] == "video/mp4" and body[4:8] == b"ftyp"
+    copy = tmp_path / "copy.mp4"
+    copy.write_bytes(body)
+    assert files.plays_in_browsers(str(copy), files.signature(str(copy))) and abs(files.duration(str(copy)) - 1) < 0.1
+    for gone in ("0123456789ab", "../../x"):
+        assert get(server, f"{BASE}/result?bin={gone}&play=1")[0] == 404

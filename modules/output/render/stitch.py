@@ -82,7 +82,7 @@ def build_filter(clips: list[dict], tracks: list[dict] | None = None, *, keep_or
             try:
                 vf = effects.clip_filters(c.get("fx") or {}, cw, ch, fps, dur)
             except ValueError as exc:
-                raise RenderError(f"Clip {i + 1}: {exc}") from exc
+                raise RenderError(f"{_called(i, c)}: {exc}") from exc
             # One timebase for every clip: xfade refuses to join a concat result to a 1/fps stream.
             # `dur` of picture (hold the last frame if the file runs a little short, cut if
             # whole-frame rounding ran long), so seam offsets and the sound stay on one clock.
@@ -409,7 +409,7 @@ def render(project, clips: list[dict], real_fps: bool = False, sound_only: bool 
             have, want = files.duration(p), _f(c.get("dur"))
             have = None if have is None else have - _f(c.get("in"))
             if have is not None and want > 0 and have < want - max(0.5, 0.1 * want):
-                raise RenderError(f"Clip {i + 1} has {max(have, 0):.1f}s of picture where the timeline "
+                raise RenderError(f"{_called(i, c)} has {max(have, 0):.1f}s of picture where the timeline "
                                   f"expects {want:.1f}s: {_mend(c)}, then render.")
         blank_canvas = None
     else:
@@ -497,6 +497,11 @@ def render(project, clips: list[dict], real_fps: bool = False, sound_only: bool 
             "clips": len(clips) or 1, "warnings": warnings}
 
 
+def _called(i: int, clip: dict) -> str:
+    """A clip by the name the app shows for it. Its place in the list counts only the clips that render, so the app says which scene it is."""
+    return f"Scene {int(clip['scene_no'])}" if _f(clip.get("scene_no")) >= 1 else f"Clip {i + 1}"
+
+
 def _mend(clip: dict, first: str = "g") -> str:
     """What to do about a clip shorter than its place: one from the media bin cannot be generated."""
     return f"{'M' if first == 'G' else 'm'}ake the clip shorter on the timeline" if clip.get("bin_media_ref") else f"{first}enerate it again"
@@ -527,7 +532,7 @@ def concat(clips: list[dict]) -> dict:
             got, want = files.duration(out), _f(c.get("dur"))
             if got is not None and (got <= 0 or (want > 0 and got < want - max(0.5, 0.1 * want))):
                 raise files.ClipError(
-                    f"Clip {i + 1} has {got:.1f}s of picture where the timeline expects {want:.1f}s: "
+                    f"{_called(i, c)} has {got:.1f}s of picture where the timeline expects {want:.1f}s: "
                     f"its render is shorter than the window cut from it (or the window starts past "
                     f"its end). {_mend(c, 'G')}, then export.")
             lengths.append(want or got or 0.0)

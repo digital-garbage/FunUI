@@ -3,6 +3,7 @@
 import { composer as c } from "../../composer/composer.js";
 import { segments, totalSeconds, isVideoClip, isPicture } from "../../shell/scenes.js";
 import { viewUrl } from "../../shell/run.js";
+import { binFile, binVideo, wantCopy } from "../../shell/binvideo.js";
 
 const pad = (n) => String(Math.floor(n)).padStart(2, "0");
 export const timecode = (sec, fps) => { const s = Math.max(0, sec), w = Math.floor(s); return [pad(w / 3600), pad((w % 3600) / 60), pad(w % 60), pad((s - w) * (fps || 25))].join(":"); };
@@ -26,7 +27,7 @@ export function sourceOf(sc, open, dur) {
     const q = new URLSearchParams({ bin: sc.source.media_ref, src_in: String(sc.source_in || 0), dur: String(dur) });
     return { url: `/fun/api/m/render/projects/${encodeURIComponent(open.id)}/preview-segment/${encodeURIComponent(sc.id)}?${q}`, from: 0 };
   }
-  if (isVideoClip(sc)) return sc.source && sc.source.media_ref ? { url: `/fun/api/media/${encodeURIComponent(sc.source.media_ref)}/file`, from: sc.source_in || 0 } : null;
+  if (isVideoClip(sc)) return sc.source && sc.source.media_ref ? { url: binVideo(sc.source.media_ref), from: sc.source_in || 0 } : null;
   const r = (open.scene_renders || {})[sc.id];
   if (!(r && r.media)) return null;
   // `v` names the run that made the file: a file name alone can come to mean another video (an emptied folder starts numbering again),
@@ -64,7 +65,7 @@ export default {
     let retry = { key: "", n: 0 }, retryTimer = null;
     // A clip that fails to load (its file still on its way, the server busy cutting it) is asked for again a few times before it is given up.
     const viewer = c.viewer.media({ kind: "video", empty: "", controls: false, loop: false, onError: () => {
-      if (live || !shown) return;
+      if (live || !shown || asCopy()) return;
       if (retry.n >= 5) { retryButton.setLabel("Retry preview"); retryButton.node.hidden = false; c.toast.warn({ text: "Preview could not be loaded. Try again when the video is ready." }); return; }
       retryButton.node.hidden = false; retryButton.setLabel("Preparing preview…");
       const key = shown, src = video() && video().src;
@@ -75,6 +76,14 @@ export default {
       clearTimeout(retryTimer);
       retryTimer = setTimeout(() => { if (shown !== key) return; retry = { key, n: retry.key === key ? retry.n + 1 : 1 }; shown = ""; sync(); }, 1000 * 2 ** Math.min(retry.n, 3));
     } });
+    /** A bin video this browser cannot show plays from a copy the app makes. -> whether that is on its way now. */
+    function asCopy() {
+      const sc = seg && seg.scene, id = sc && isVideoClip(sc) && sc.source ? sc.source.media_ref : "";
+      if (!id || shown !== binFile(id) || !wantCopy(id)) return false;
+      shown = ""; sync();
+      retryButton.setLabel("Preparing preview…"); retryButton.node.hidden = false;
+      return true;
+    }
     const retryButton = c.button.sm({ label: "Retry preview", onClick: () => { retry = { key: "", n: 0 }; retryButton.node.hidden = true; shown = ""; sync(); } });
     retryButton.node.hidden = true;
     const empty = c.emptyState.default({ icon: "clapper", title: "No video yet", hint: "Generate a video or add it from Media bin" });
@@ -110,6 +119,7 @@ export default {
       if (v) v.addEventListener(src && src.picture ? "load" : "loadedmetadata", () => { if (v === viewer.element) app.say("preview.frame"); });          // its size is known now
       if (v) v.addEventListener(src && src.picture ? "load" : "loadeddata", () => { retryButton.node.hidden = true; retryButton.setLabel("Retry preview"); });
       if (!v || v.tagName !== "VIDEO") return;           // a picture has no clock of its own: the playhead's does the timing
+      v.addEventListener("loadedmetadata", () => { if (v === viewer.element && !v.videoWidth) asCopy(); });          // its sound plays, its pictures cannot
       v.addEventListener("loadedmetadata", () => { if (v === viewer.element && from && from >= v.duration) c.toast.warn({ text: "This clip starts past the end of its video. Generate it again." }); });
       const each = (_now, at) => { if (v !== viewer.element) return; framed = performance.now(); onTime(v); lastOf(at); v.requestVideoFrameCallback(each); };
       if (v.requestVideoFrameCallback) v.requestVideoFrameCallback(each);          // the playhead moves together with a new picture: extra redraws between two pictures cost the video frames

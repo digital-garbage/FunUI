@@ -21,7 +21,7 @@ import os
 import time
 from collections import OrderedDict
 
-from ..._core import log, projects, video_pipe
+from ..._core import log, media, projects, video_pipe
 from . import effects, files
 
 try:
@@ -160,9 +160,13 @@ def saved_name(identity, ext="") -> str:
 
 
 async def result(request) -> "web.StreamResponse":
-    """GET/HEAD a render by (filename, subfolder, type), seekable and Range-served. `play`: for the monitor, in a format every browser plays."""
+    """GET/HEAD a render by (filename, subfolder, type), or a video of the media bin by its id (`bin`), seekable and Range-served.
+    `play`: for the monitor, in a format every browser plays."""
     q = request.query
-    path = files.comfy_path(q.get("filename", ""), q.get("subfolder", ""), q.get("type", "output"))
+    if q.get("bin"):
+        path = str((media.path_for(q["bin"]) if media.is_id(q["bin"]) else None) or "")
+    else:
+        path = files.comfy_path(q.get("filename", ""), q.get("subfolder", ""), q.get("type", "output"))
     if not path or not os.path.isfile(path):
         raise web.HTTPNotFound()
     if request.method == "HEAD":
@@ -175,6 +179,7 @@ async def result(request) -> "web.StreamResponse":
     name = saved_name(path)
     if ctype.startswith("video/"):
         path = await (for_player if q.get("play") else playable)(path)
+        ctype = mimetypes.guess_type(path)[0] or ctype                 # a copy made for the monitor is an MP4, whatever the file was
     return web.FileResponse(path, headers={"Content-Type": ctype, **cache_headers(q, 3600),
                                            "Content-Disposition": f'inline; filename="{name}"'})
 

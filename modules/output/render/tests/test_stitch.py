@@ -343,6 +343,8 @@ def test_export_of_a_window_past_the_end_says_so_and_leaves_nothing(comfy):
         stitch.concat([{"filename": "a.mp4", "in": 5, "dur": 1.0}])
     with pytest.raises(stitch.RenderError, match="Clip 1"):
         stitch.concat([{"filename": "a.mp4", "in": 0, "dur": 3.0}])
+    with pytest.raises(stitch.RenderError, match="Scene 4 has"):              # the scenes before it have nothing to render: the app says which one this is
+        stitch.concat([{"filename": "a.mp4", "in": 0, "dur": 3.0, "scene_no": 4}])
     assert not os.listdir(comfy.temp)
 
 

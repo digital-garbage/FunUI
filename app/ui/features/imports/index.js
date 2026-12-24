@@ -1,6 +1,7 @@
 // "＋ From bin" on the timeline toolbar: a video from the media bin as a clip of its own, or a sound as an audio track at the playhead.
 import { composer as c } from "../../composer/composer.js";
 import { addVideoClip, addAudioTrack } from "../../shell/imports.js";
+import { binFile } from "../../shell/binvideo.js";
 import { learn } from "../../shell/bin.js";
 import { onMediaDrop } from "../../shell/dnd.js";
 import { addScene } from "../../shell/edits.js";
@@ -12,7 +13,12 @@ export default {
   needs: ["project", "api", "playhead", "dom"],
   setup({ host, app }) {
     const p = app.project;
-    const lengthOf = (asset) => app.dom.length(asset.kind, `/fun/api/media/${encodeURIComponent(asset.id)}/file`);       // null when the browser cannot say
+    /** How long the file is; the app looks into a file this browser cannot read. null when nothing can tell. */
+    const lengthOf = async (asset) => {
+      const own = await app.dom.length(asset.kind, binFile(asset.id));
+      if (own != null) return own;
+      try { return (await app.api.mediaSeconds(asset.id)).seconds; } catch { return null; }
+    };
 
     /** -> asks whether the project open now is still the one that was open when this was called: an answer that comes later belongs to that one alone. */
     const staying = () => { const id = p.project && p.project.id; return () => Boolean(p.project) && p.project.id === id; };

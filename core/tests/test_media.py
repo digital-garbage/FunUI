@@ -523,8 +523,19 @@ def test_a_separated_sound_goes_once_no_project_names_it(store, tmp_path, monkey
             os.utime(media.path_for(mid), (1, 1))
     (folder / "a.json").write_text(f'{{"audio_tracks": [{{"pinned_bin_ref": "{ids["used"]}"}}]}}')
     (folder / "b.json.bad").write_text(f'{{"audio_tracks": [{{"pinned_bin_ref": "{ids["damaged"]}"')
-    assert media.forget_unused_sounds() == 1
-    assert [name for name, mid in ids.items() if media.path_for(mid)] == ["used", "damaged", "fresh", "mine"]
+    left = lambda: [name for name, mid in ids.items() if media.path_for(mid)]          # noqa: E731
+    now = media.time.time()
+    assert media.forget_unused_sounds() == 0 and "unused" in left(), "its day starts when no project names it, however old the file is"
+    monkeypatch.setattr(media.time, "time", lambda: now + media.SOUND_REST / 2)
+    assert media.forget_unused_sounds() == 0
+    (folder / "c.json").write_text(f'{{"audio_tracks": [{{"pinned_bin_ref": "{ids["unused"]}"}}]}}')          # Undo
+    assert media.forget_unused_sounds() == 0
+    (folder / "c.json").unlink()
+    os.utime(media.path_for(ids["fresh"]), (now + media.SOUND_REST, now + media.SOUND_REST))
+    monkeypatch.setattr(media.time, "time", lambda: now + media.SOUND_REST * 1.4)
+    assert media.forget_unused_sounds() == 0 and "unused" in left(), "named again meanwhile: another day"
+    monkeypatch.setattr(media.time, "time", lambda: now + media.SOUND_REST * 2.5)
+    assert media.forget_unused_sounds() == 1 and left() == ["used", "damaged", "fresh", "mine"]
 
 
 def test_a_turned_photo_is_listed_with_the_size_it_is_shown_with(store):
@@ -618,3 +629,15 @@ def test_tags_are_kept_clean_and_over_http(server):
     assert body["media"]["name"] == "p.png"
     assert len(media.set_tags(mid, [str(n) for n in range(99)])["tags"]) == media.MAX_TAGS
     assert media.set_tags(mid, "no list")["tags"] == [] and media.set_tags("aaaaaaaaaaaa", ["a"]) is None
+
+
+def test_the_length_of_a_file_is_known_where_the_browser_cannot_read_it(store):
+    import shutil
+    import subprocess
+    if not shutil.which("ffmpeg"):
+        pytest.skip("no ffmpeg")
+    store.mkdir(parents=True, exist_ok=True)
+    out = store.parent / "cam.avi"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=duration=2:size=64x48:rate=25", "-c:v", "mpeg4", str(out)], check=True)
+    assert abs(media.seconds(media.save_upload("cam.avi", out.read_bytes())["id"]) - 2) < 0.1
+    assert media.seconds(media.save_upload("broken.avi", b"nothing")["id"]) is None and media.seconds("0123456789ab") is None

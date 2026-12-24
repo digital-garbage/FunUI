@@ -86,3 +86,13 @@ test("files picked together all stay in the project they were picked for", async
   assert.equal(other.scenes.length, 1);
   stop();
 });
+
+test("a video the browser cannot read gets its length from the app", async () => {
+  const { doc, app, stop } = stand([]);
+  app.dom.length = async () => null;
+  app.api.mediaSeconds = async (id) => ({ seconds: id === "v1" ? 3 : null });
+  drop(null, { id: "v1", kind: "video" });
+  await wait();
+  assert.equal(doc.scenes[1].source_dur, 3);
+  stop();
+});

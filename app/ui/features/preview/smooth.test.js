@@ -101,3 +101,27 @@ test("a clip without a video of its own is played through, not jumped over", () 
     assert.equal(app.playhead.at, 2, "the second clip starts at its own beginning");
   } finally { stop(); delete Video.requestVideoFrameCallback; host.remove(); }
 });
+
+test("a bin video this browser cannot show is played from the app's copy, on the timeline and when looked at from the bin", async () => {
+  const peek = (await import("./peek.js")).default, copy = (id) => `/fun/api/m/render/result?bin=${id}&play=1`;
+  const app = makeApp(); app.keys = { bind: () => () => {} };
+  app.project = { project: { ...project, scenes: [{ id: "a", source: { type: "video", media_ref: "avi1" } }, { id: "b", source: { type: "video", media_ref: "ok1" } }] }, edit: () => {} };
+  const host = document.createElement("div"), over = document.createElement("div"); document.body.append(host, over);
+  const stop = preview.setup({ host, app }), stopPeek = peek.setup({ host: over, app });
+  try {
+    const src = (at) => at.querySelector("video").getAttribute("src").split("#")[0];
+    assert.equal(src(host), "/fun/api/media/avi1/file");
+    host.querySelector("video").dispatchEvent(new window.Event("error"));
+    assert.equal(src(host), copy("avi1"));
+    assert.ok([...host.querySelectorAll("button")].some((b) => b.textContent === "Preparing preview…" && !b.hidden), "it says that the picture is on its way");
+    host.querySelector("video").dispatchEvent(new window.Event("loadeddata"));
+    assert.ok(![...host.querySelectorAll("button")].some((b) => b.textContent.includes("preview") && !b.hidden));
+
+    app.mediaPeek = { item: { id: "avi2", kind: "video" } }; app.say("media.peek");
+    assert.equal(src(over), "/fun/api/media/avi2/file");
+    over.querySelector("video").dispatchEvent(new window.Event("loadedmetadata"));          // only its sound could be read: no picture size
+    assert.equal(src(over), copy("avi2"));
+    over.querySelector("video").dispatchEvent(new window.Event("error"));
+    assert.equal(src(over), copy("avi2"), "the copy is asked for once");
+  } finally { stop(); stopPeek(); host.remove(); over.remove(); }
+});

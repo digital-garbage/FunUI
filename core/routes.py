@@ -318,6 +318,12 @@ def register(routes, prefix=None):
             # "Save video as" names the file from this; the route itself ends in /file
             "Content-Disposition": f"inline; filename*=UTF-8''{quote(name)}"})
 
+    @routes.get(P + "/api/media/{mid}/seconds")
+    async def _media_seconds(req):
+        if media.path_for(req.match_info["mid"]) is None:
+            return web.json_response({"problems": ["no such media"]}, status=404)
+        return web.json_response({"seconds": await asyncio.to_thread(media.seconds, req.match_info["mid"])})
+
     # Composer ▸ Files: FunUI's own library files on disk, to see and delete. Only these names: no path reaches here.
     library = lambda: {f.name: f for f in (config.SHORTCUTS_FILE, config.SHORTCUT_CATEGORIES_FILE, config.REVOLVER_FILE, config.MARKERS_FILE)}
 

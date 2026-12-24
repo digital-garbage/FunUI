@@ -270,6 +270,7 @@ export const api = {
   gitBackendSwitch: () => call("POST", "/api/git/backend/switch", {}),
   gitStatus: () => call("GET", "/api/git/status?remote=0"),
   media: () => call("GET", "/api/media"),
+  mediaSeconds: (id) => call("GET", `/api/media/${encodeURIComponent(id)}/seconds`),
   mediaSyncRun: () => call("POST", "/api/media/sync/run"),
   mediaSync: () => call("GET", "/api/media/sync"),          // where each bin file is: only here, on both, only on the backend
   renameMedia: (id, name) => call("PATCH", `/api/media/${encodeURIComponent(id)}`, { name }),

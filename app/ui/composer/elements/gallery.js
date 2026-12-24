@@ -469,7 +469,7 @@ define("viewer", "media", ({ src, kind = "image", empty = "Nothing yet", onError
  * A layer over its parent that shows one file (a picture, a clip with controls, a sound with controls) and a close button.
  * `show({ src, kind })` opens it, `close()` shuts it and gives the connection back. The parent is whatever it is appended to.
  */
-define("viewer", "cover", ({ onClose, label = "Close preview" } = {}) => {
+define("viewer", "cover", ({ onClose, onError, label = "Close preview" } = {}) => {
   const layer = el("div", { cls: "cx-viewer-cover" });
   layer.hidden = true;
   let media = null;
@@ -493,6 +493,9 @@ define("viewer", "cover", ({ onClose, label = "Close preview" } = {}) => {
       if (!src) { layer.hidden = true; return; }
       const tag = kind === "image" ? "img" : kind === "audio" ? "audio" : "video";
       media = el(tag, { cls: ["cx-viewer-cover-media", `cx-viewer-cover-${tag}`], attrs: { src, controls: tag === "img" ? undefined : "", autoplay: tag === "img" ? undefined : "", alt: tag === "img" ? "" : undefined } });
+      const mine = media, failed = () => { if (onError && media === mine) onError(kind); };
+      media.addEventListener("error", failed);
+      if (tag === "video") media.addEventListener("loadedmetadata", () => { if (!mine.videoWidth) failed(); });          // its sound plays, its pictures cannot
       layer.replaceChildren(media, x.node);
       layer.hidden = false;
     },

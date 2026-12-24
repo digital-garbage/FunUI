@@ -7,6 +7,7 @@ import { footNote, monitor, notice, settingsOf, trainStep } from "./train.js";
 import { resultsStep } from "./results.js";
 import { makeSession, nameOfItem, runIsOpen, srcKey } from "./state.js";
 import { scrollParent } from "../../shell/chatkit.js";
+import { binFile, binVideo, wantCopy } from "../../shell/binvideo.js";
 
 const VIDEO = /\.(mp4|webm|mov|mkv)$/i;
 
@@ -80,8 +81,8 @@ export default {
 
     const peek = (item) => {
       const s = item.src;
-      const src = s.kind === "bin" ? `/fun/api/media/${encodeURIComponent(s.id)}/file` : `/view?filename=${encodeURIComponent(s.filename)}&subfolder=${encodeURIComponent(s.subfolder || "")}&type=${encodeURIComponent(s.type || "output")}`;
-      const viewer = c.viewer.media({ src, kind: item.media_kind === "video" ? "video" : "image" });
+      const film = item.media_kind === "video", src = s.kind === "bin" ? (film ? binVideo : binFile)(s.id) : `/view?filename=${encodeURIComponent(s.filename)}&subfolder=${encodeURIComponent(s.subfolder || "")}&type=${encodeURIComponent(s.type || "output")}`;
+      const viewer = c.viewer.media({ src, kind: film ? "video" : "image", onError: () => { if (film && s.kind === "bin" && wantCopy(s.id)) viewer.setSource(binVideo(s.id), "video"); } });
       const m = c.modal.generic({ title: nameOfItem(item), body: viewer, onClose: () => viewer.destroy && viewer.destroy() });
       return m;
     };

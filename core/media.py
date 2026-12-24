@@ -355,6 +355,22 @@ def extract_audio(source: dict) -> dict | None:
         return save_upload(f"{path.stem[:MAX_NAME - 10]} audio.m4a", data, limit=None, mid=mid, apart=True)
 
 
+def seconds(mid: str) -> float | None:
+    """How long a video or a sound of the bin is, for a browser that cannot read the file itself. None when nothing can tell."""
+    path = path_for(mid)
+    if path is None:
+        return None
+    try:
+        import av
+        with av.open(str(path)) as container:
+            stream = next(iter(container.streams.video or container.streams.audio), None)
+            if stream is not None and stream.duration and stream.time_base:
+                return float(stream.duration * stream.time_base)
+            return container.duration / av.time_base if container.duration else None
+    except Exception:  # noqa: BLE001 -- an unreadable file simply has no known length
+        return None
+
+
 def _sound_again(mid: str) -> dict | None:
     """The sound already separated from this video, counted as fresh again."""
     kept = path_for(mid)
@@ -381,29 +397,45 @@ def to_bin(mid: str, name="") -> dict | None:
     return None
 
 
-#: A sound no project names is kept this long, so Undo in an open window still finds it.
+#: A sound no project names is kept this long after it was last seen in one, so Undo in an open window still finds it.
 SOUND_REST = 24 * 3600
 
 
 def forget_unused_sounds() -> int:
-    """Remove every separated sound that no saved project names any more. A project that cannot be read may still need its
-    sounds, so nothing is removed then. -> how many were removed."""
-    old = []
+    """Remove every separated sound that no saved project has named for a day (`unused`: since when). A project that cannot be read may still
+    need its sounds, so nothing is removed then. -> how many were removed."""
+    old = {}
     for it in _load_index():
         try:
-            if it.get("apart") and time.time() - (config.MEDIA_DIR / it["filename"]).stat().st_mtime > SOUND_REST:
-                old.append(it["id"])
+            made = (config.MEDIA_DIR / it["filename"]).stat().st_mtime
+            if it.get("apart") and time.time() - made > SOUND_REST:
+                old[it["id"]] = made
         except (OSError, KeyError):
             continue
     if not old:
         return 0
+    unused = list(old)
     try:
         for path in Path(config.PROJECTS_DIR).glob("*.json*"):         # damaged copies (.bad) count too
             text = path.read_text(encoding="utf-8", errors="replace")
-            old = [mid for mid in old if mid not in text]
+            unused = [mid for mid in unused if mid not in text]
     except OSError:
         return 0
-    return sum(delete(mid) for mid in old)
+    now, over = time.time(), []
+    with _LOCK:
+        items, changed = _load_index(), False
+        for it in items:
+            if it.get("id") not in old:
+                continue
+            if it["id"] not in unused:
+                changed = it.pop("unused", None) is not None or changed
+            elif not isinstance(it.get("unused"), (int, float)) or it["unused"] < old[it["id"]]:          # separated again since
+                it["unused"], changed = now, True
+            elif now - it["unused"] > SOUND_REST:
+                over.append(it["id"])
+        if changed:
+            _save_index(items)
+    return sum(delete(mid) for mid in over)
 
 
 def save_scratch(orig_name: str, data: bytes, folder) -> dict:

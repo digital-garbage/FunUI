@@ -94,6 +94,8 @@ What is new in each version, in plain words. Newest first.
 - **Blocks kept in system memory** lets a card train a model that does not fit on it whole.
 - A Streaming run with **Cut opening** no longer keeps a stray frame in front, its progress bar counts the steps that really run, and the H3 corrector follows the words of each chunk. With **Two stages** it reads the noise levels of the stage that is running.
 - When the card runs out of memory while the int8 weights are being made, the next run loads the model again and works.
+- Videos of the media bin that a browser cannot show (AVI, ProRes, H.265 clips of a phone) play in the Preview from a copy and get their real length on the timeline.
+- A separated sound is kept for a day after the last project let go of it, so Undo finds it. A message about a clip that cannot be rendered names its scene.
 - Previews during a LoRA training always use the LoRA, also while its module or every enhancement is switched off, and share one seed, so they show what the training changed. They wait for a generation of yours as long as it takes, and Stop no longer ends that generation. A training carries on with the set it began with, whichever set is open.
 - The Helper keeps to the scene it means when scenes are moved or added meanwhile. Its card shows the prompt it would replace and the scenes a new story would remove. A shortcut it saves again keeps its category and stays off when it was off, and it knows model files by their names.
 - The Log also shows what the app itself reported (**App**), such as a project file that could not be read; it opens there by itself while no backend is connected.
