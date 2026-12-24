@@ -144,6 +144,22 @@ def test_stop_keeps_what_is_finished(monkeypatch, tmp_path):
     assert any(k == "note" and "stopped after 2 of 5 chunks" in d for k, d in saved)
 
 
+def test_stop_before_any_frame_is_left_is_a_plain_cancel(monkeypatch):
+    """Cut opening took the whole first chunk: there is no video yet to keep."""
+    Ctx, pushed, saved = setup(monkeypatch, cancel_after=2)
+    c = Ctx()
+    c.stations = types.SimpleNamespace(has=lambda *names: True, busy=lambda *names: True)
+    plain_join = c.join
+
+    def join(station, values=None, **kw):
+        plain_join(station, values=values, **kw)
+        if station == "post":
+            values["pictures"], values["sound"] = values["pictures"][:0], values["sound"][..., :0]
+    c.join = join
+    with pytest.raises(Cancelled):
+        server.run(manifest(85), c)
+
+
 def test_stop_before_any_chunk_is_a_plain_cancel(monkeypatch):
     Ctx, pushed, saved = setup(monkeypatch, cancel_after=0)
     with pytest.raises(Cancelled):
@@ -766,8 +782,8 @@ def test_an_adapter_that_writes_the_pictures_itself_gives_each_chunk_its_own(mon
 def test_rereading_a_finished_chunk_writes_no_pictures():
     state = types.SimpleNamespace(dwd=True)
     with stream._only_reading(state):
-        assert state.dwd is False
-    assert state.dwd is True
+        assert state.dwd is False and state.reading is True
+    assert state.dwd is True and state.reading is False
 
 
 def test_steps_per_chunk_waits_for_a_clip_that_two_stages_does_not_split():

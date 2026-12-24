@@ -67,12 +67,12 @@ def sample(run) -> None:
 
     def model_call(call, x, sigma, *rest):
         out = call(x, sigma, *rest)
-        if state.probing or seen["off"]:
+        if state.probing or state.reading or seen["off"]:
             return out
         text = run.values.get("chunk_prompt")                      # a streamed chunk may be sampled with words of its own
         if text is None:
             text = run.values.get("prompt")
-        nxt = interval(sigma, state.sigmas)
+        nxt = interval(sigma, state.sigmas if state.stage_sigmas is None else state.stage_sigmas)
         if text is None or nxt is None or text.shape[-1] != net.config.text_dim:
             seen["off"] = True
             run.note("off this run: no step schedule, or the prompt's text states do not fit this corrector")

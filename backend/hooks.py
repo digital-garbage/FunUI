@@ -46,6 +46,8 @@ class RunState:
     pinned: bool = False             # a module forces which words the model reads for this call (Step merging's simultaneous actions): nothing else swaps them
     probing: bool = False            # an extra model call a measuring feature makes on its own: other measurements and nudges stand aside
     sigmas: Any = None               # the run's final noise levels, after every schedule hook
+    stage_sigmas: Any = None         # the noise levels of the stage that runs now (Two stages gives each stage its own); None where a model has no stages
+    reading: bool = False            # a finished chunk is read again for Streaming's cache: the answer is thrown away, so this is not a step of the clip
     dwd: bool = False                # a module makes the picture itself, from the last step: the VAE decode must find `pixels`
     pixels: Any = None               # [F, H, W, 3] in 0..1 a module made from the last step in place of the VAE decode (DWD pi-H3)
     block_map: Any = None            # the saved block map of this model (Block map), for features that act block by block

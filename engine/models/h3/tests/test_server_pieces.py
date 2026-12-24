@@ -279,6 +279,17 @@ def test_the_stage_timing_line_names_each_stage_and_the_seconds_per_step():
     assert line == ("encoding the prompt: 2.0 s; sampling 8 steps: 16.0 s (2.00 s per step); decoding picture and sound: 3.0 s; saving 121 frames: 1.5 s")
 
 
+def test_the_timing_line_drops_the_details_of_the_log_lines_and_counts_the_steps_of_the_stages():
+    import types
+    ctx = types.SimpleNamespace(stage_marks=[])
+    for text in ("setting up the run's modules (attention, adapters, schedule)", "placing the weights (host memory: this process 41 GiB, 60 GiB free)",
+                 "sampling in stages at 960x544, 121 frames"):
+        server._say(ctx, text)
+    server._restate(ctx, "sampling 5 steps at 960x544")
+    ctx.stage_marks = [(text, 10.0 * i) for i, (text, _at) in enumerate(ctx.stage_marks)]
+    assert server.timing_line(ctx.stage_marks, 30.0) == ("setting up the run's modules: 10.0 s; placing the weights: 10.0 s; sampling 5 steps: 10.0 s (2.00 s per step)")
+
+
 def test_every_saved_video_says_what_its_colours_mean():
     from shared.video import COLOURS
     for codec in server.CODECS:

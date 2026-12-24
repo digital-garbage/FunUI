@@ -387,6 +387,7 @@ class H3:
         def run_stage(shp, x, sig, step_fn, step_hooks, payload=payload, on_call=None):
             if state is not None:
                 state.payload = payload  # Resized pins and references give this stage its own block row layout.
+                state.stage_sigmas = sig
             step_hooks = {**step_hooks, "sampling": ms, "seed": seed}          # fresh-noise samplers draw from the job's seed
             held, masks = motion_context.for_stage(motion, shp, x, scale) if motion is not None else (None, {})
             if held is not None:
@@ -829,12 +830,20 @@ def _say(ctx, text: str, compact: str = "") -> None:
         marks.append((text, time.perf_counter()))
 
 
+def _restate(ctx, text: str) -> None:
+    """Other words for the stage that just ended, once it is known what it really did (Two stages plans its own step count)."""
+    marks = getattr(ctx, "stage_marks", None)
+    if isinstance(marks, list) and marks:
+        marks[-1] = (text, marks[-1][1])
+
+
 def timing_line(marks, end) -> str:
     """"encoding the prompt 0.8 s, sampling 26 steps ... 52.3 s (2.0 s per step), ..." from the stage marks: each stage lasts until the next one began."""
     parts = []
     for i, (text, began) in enumerate(marks):
         took = (marks[i + 1][1] if i + 1 < len(marks) else end) - began
-        label = text.split(" at ")[0].split(",")[0]
+        label = re.sub(r"\s*\([^()]*,[^()]*\)", "", text)                   # a list or the host's memory in brackets is for the log line only
+        label = re.split(r" at |, |: ", label)[0]
         steps = re.match(r"sampling (\d+) steps", text)
         parts.append(f"{label}: {took:.1f} s" + (f" ({took / int(steps.group(1)):.2f} s per step)" if steps and int(steps.group(1)) else ""))
     return "; ".join(parts)
@@ -906,9 +915,19 @@ def _report_cards(model, ctx) -> None:
     cards.steps, cards.seconds = 0, 0.0
 
 
+@contextlib.contextmanager
+def changing_weights(ctx, key):
+    """Layers are changed in place inside. A failure may leave some of them half made, so the model is loaded again on the next attempt."""
+    try:
+        yield
+    except Exception:
+        ctx.cache.discard(key)
+        raise
+
+
 def _place_lora_weights(ctx, key, name, state):
     hooks = ctx.hooks
-    try:
+    with changing_weights(ctx, key):
         part = getattr(ctx.memory, "parts", {}).get(name)
         if part is not None and part.on_device and not part.users:
             # A run that was stopped or failed leaves the part on the card. Its home copies are taken again below, and would be the card's.
@@ -924,10 +943,6 @@ def _place_lora_weights(ctx, key, name, state):
             ctx.memory.release(name)
         began = time.perf_counter()
         folded = hooks.merge_in(ctx.device, True, state, part)
-    except Exception:
-        # A failed merge may already have changed some layers. Reload the model on the next attempt.
-        ctx.cache.discard(key)
-        raise
     if folded < 0:
         _say(ctx, f"LoRA merge from the last run kept ({-folded} layers)")
     elif folded:
@@ -1222,7 +1237,8 @@ def _run(manifest, ctx) -> dict:
                     layer.store_on = ctx.device
     _place_lora_weights(ctx, key, names["h3.dit"], state)
     began = time.perf_counter()
-    lazy = finish_lazy(model.denoiser, ctx.device, ctx.memory.parts.get(names["h3.dit"]), unpack) if hasattr(model, "denoiser") else 0
+    with changing_weights(ctx, key):
+        lazy = finish_lazy(model.denoiser, ctx.device, ctx.memory.parts.get(names["h3.dit"]), unpack) if hasattr(model, "denoiser") else 0
     if hasattr(model, "denoiser") and packed_note(model.denoiser):
         ctx.note("MiniMax H3", packed_note(model.denoiser))
     if lazy:
@@ -1234,7 +1250,8 @@ def _run(manifest, ctx) -> dict:
         ctx.note("MiniMax H3", f"fp4 first stage: {drafts} of {total} int8 layers hold their fp4 copy"
                  + ("" if drafts and getattr(model.denoiser, "fp4_draft", False) else "; the first stage runs on the plain int8 path"))
     if settle:
-        ctx.memory.settle(names["h3.dit"])
+        with changing_weights(ctx, key):
+            ctx.memory.settle(names["h3.dit"])
         _say(ctx, f"the denoiser lives on the card ({ctx.memory.parts[names['h3.dit']].bytes / 2**30:.0f} GiB), with no copy in host memory{_host('host memory')}")
     if streaming is not None and stages_in is not None and getattr(stages_in, "steppe", None) is not None:
         raise ValueError("Two stages with the Steppe upscaler does not work with Streaming. Turn one off.")
@@ -1245,7 +1262,7 @@ def _run(manifest, ctx) -> dict:
             before=before, after=after, chunks=chunks, keyframes=keyframes, refs=refs, refs_first=refs_first,
             sample_values=sample_values, seed=manifest["seed"], length=length, fps=FPS, config=streaming, prompt=spoken,
             encode=lambda text: _encode_timed(ctx, model, names, text, precision, images_in, ref_items), motion=motion, keep_clean=bool(manifest.get("keep_clean"))))
-    _say(ctx, f"sampling {hooks.state.steps} steps at {width}x{height}, {length} frames", compact="Sampling")
+    _say(ctx, ("sampling in stages" if stages_in is not None else f"sampling {hooks.state.steps} steps") + f" at {width}x{height}, {length} frames", compact="Sampling")
     cards = getattr(getattr(model, "denoiser", None), "cards", None)
     if cards is not None:
         cards.plan_for(denoise_working(shapes))                         # how much room each card keeps for its share of the step
@@ -1259,6 +1276,7 @@ def _run(manifest, ctx) -> dict:
                                      stepper_wrap=sample_values["stepper_wrap"], sampling=sample_values["sampling"],
                                      cancel=ctx.check_cancel, **({"motion": motion} if motion is not None else {}),
                                      **({"refs": refs} if refs else {}), **({"refs_first": refs_first} if refs_first else {}))
+    _restate(ctx, f"sampling {hooks.state.steps} steps at {width}x{height}")
     ctx.check_cancel()
     ctx.memory.release(names["h3.dit"])
     steppe_frames = False

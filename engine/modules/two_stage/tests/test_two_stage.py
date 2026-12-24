@@ -399,3 +399,20 @@ def test_a_clip_that_is_not_split_takes_the_step_count_streaming_set():
     m.denoise(cond, shapes, 1, torch.linspace(1, 0, 5), steppers.euler, hooks.stepper(), torch.device("cpu"), wrap=hooks.wrap, state=hooks.state,
               run_hooks=hooks, stages=stages, note=notes.append)
     assert len(m.denoiser.calls) == 2 and any("Two stages not used this time" in n for n in notes)
+
+
+@pytest.mark.parametrize("settings", [None, {"steps": 2, "refine_steps": 2, "size": 0.5}, {"steps": 2, "refine_steps": 2, "size": 0.5, "finish_first": True}])
+def test_every_step_can_read_the_noise_level_it_really_ends_at(settings):
+    """`stage_sigmas` is what the sampler of the stage was given: a hook that needs the end of its step (H3 corrector) looks there."""
+    from backend.hooks import RunHooks
+    from engine.modules.corrector.server import interval
+    m, hooks, told, ends = h3_model(), RunHooks(), [], []
+    hooks.add("model_call", lambda call, x, sigma, *rest: (told.append(interval(sigma, hooks.state.stage_sigmas)), call(x, sigma, *rest))[1])
+
+    def watched(model, x, sigmas, *args, **kw):
+        ends.extend(float(s) for s in sigmas[1:])
+        return steppers.euler(model, x, sigmas, *args, **kw)
+    m.denoise(types.SimpleNamespace(embeds=torch.zeros(1, 4, 8), token_tags=torch.zeros(1, 4, dtype=torch.long)),
+              [torch.Size([1, 24, 2, 8, 12]), torch.Size([1, 32, 2, 5])], 1, hooks.schedule(torch.linspace(1, 0, 9)), watched, hooks.stepper(),
+              torch.device("cpu"), wrap=hooks.wrap, state=hooks.state, run_hooks=hooks, stages=None if settings is None else Stages(settings, print), note=print)
+    assert told == pytest.approx(ends) and told[-1] == 0.0

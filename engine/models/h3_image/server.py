@@ -17,7 +17,7 @@ from backend import gguf_weights
 from backend.quant import install_quantized
 from engine.models.h3 import dit
 from engine.models.h3 import sampling as S
-from engine.models.h3.server import (TEXT_PRECISIONS, TEXT_WORKING, WORKING_BASE, _cast_and_load, _say, finish_lazy, int8_denoiser, load_text_encoder,
+from engine.models.h3.server import (TEXT_PRECISIONS, TEXT_WORKING, WORKING_BASE, _cast_and_load, _say, changing_weights, finish_lazy, int8_denoiser, load_text_encoder,
                                      load_video_vae, mxfp8_denoiser, fp8_denoiser, packed_note, room_unpacked)
 
 CANVAS_MULTIPLE = 32
@@ -266,7 +266,8 @@ def run(manifest, ctx) -> dict:
     working = WORKING_BASE + tokens * WORKING_PER_TOKEN
     if names["h3i.dit"] in getattr(ctx.memory, "parts", {}):                    # a packed (3 to 6 bit) file: unpacked once where the card has the room
         ctx.memory.release(names["h3i.dit"])
-        finish_lazy(model.denoiser, ctx.device, ctx.memory.parts[names["h3i.dit"]], room_unpacked(ctx.memory, names["h3i.dit"], model.denoiser, working))
+        with changing_weights(ctx, key):
+            finish_lazy(model.denoiser, ctx.device, ctx.memory.parts[names["h3i.dit"]], room_unpacked(ctx.memory, names["h3i.dit"], model.denoiser, working))
         if packed_note(model.denoiser):
             ctx.note("MiniMax H3-Image", packed_note(model.denoiser))
     with ctx.memory.use(names["h3i.dit"], working_bytes=working):

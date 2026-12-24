@@ -406,7 +406,7 @@ def run(env: Env) -> dict:
                 _push(ctx, video, heard, rate, n * cf, S, sent_parts)
                 phase["send"] += time.perf_counter() - t_send
                 pushed += 1
-        if not done:
+        if not done or (stopped and not video.frames):               # nothing finished, or the opening cut took all of it so far
             raise Cancelled()
         sound = torch.cat(heard, dim=-1)                              # every chunk's sound was decoded once, as it was made: no second pass over all of it
         wav = S.wav_bytes(sound, rate)
@@ -455,12 +455,13 @@ def run(env: Env) -> dict:
 
 @contextlib.contextmanager
 def _only_reading(state):
-    """A finished chunk is read again for the cache: an adapter that writes the pictures itself has none to write here."""
-    was, state.dwd = getattr(state, "dwd", False), False
+    """A finished chunk is read again for the cache: an adapter that writes the pictures itself has none to write here, and the modules that
+    count or change a step leave this one alone."""
+    was, state.dwd, state.reading = getattr(state, "dwd", False), False, True
     try:
         yield
     finally:
-        state.dwd = was
+        state.dwd, state.reading = was, False
 
 
 def _commit(env, cache, done, nxt, history, anchor, lat_h, lat_w, a_len, S, cond, lat_n=CHUNK_LATENTS, cf=CHUNK_FRAMES, sound="all", first_in=True, tail=0):

@@ -23,7 +23,7 @@ def sample(run) -> None:
 
     def repeat(inner, i, x):
         once = inner(x)
-        if state.probing or not in_window(state.step, state.steps, steps):
+        if state.probing or state.reading or not in_window(state.step, state.steps, steps):
             return once
         span = B.video_rows(state.payload) if video_only else None
         if video_only and span is None:

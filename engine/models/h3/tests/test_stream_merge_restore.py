@@ -94,3 +94,29 @@ def test_a_picture_of_another_shape_is_said_to_be_stretched(tmp_path):
     assert len(_pictures(media("same.png", "turned.jpg"), ctx, 160, 90)) == 2 and not notes
     _pictures(media("same.png", "tall.png"), ctx, 160, 90)
     assert len(notes) == 1 and "last frame is 80x120" in notes[0]
+
+
+def test_a_model_whose_layers_could_not_all_be_made_is_loaded_again():
+    """The card runs out in the middle of making the int8 layers: the half-made model is not kept for the next run."""
+    import pytest
+    from engine.models.h3.server import changing_weights, finish_lazy
+    net = torch.nn.Module()
+    net.blocks = torch.nn.ModuleList(torch.nn.Linear(256, 256, bias=False) for _ in range(3))
+    quant.to_int8_rot(net, ["blocks.0", "blocks.1", "blocks.2"], 256, lazy=True)
+    cache = ModelCache(Memory(device="cpu"))
+    name = cache.add("h3", net, {"dit": net}, stream={"dit": "blocks"})["dit"]
+    ctx = types.SimpleNamespace(cache=cache)
+    real, made = quant.Int8RotLinear.build_from_source, []
+
+    def full(self, *a):
+        made.append(self)
+        if len(made) == 2:
+            raise torch.OutOfMemoryError("no room")
+        return real(self, *a)
+    quant.Int8RotLinear.build_from_source = full
+    try:
+        with pytest.raises(torch.OutOfMemoryError), changing_weights(ctx, "h3"):
+            finish_lazy(net, None, cache.memory.parts[name])
+    finally:
+        quant.Int8RotLinear.build_from_source = real
+    assert "h3" not in cache.items and name not in cache.memory.parts
