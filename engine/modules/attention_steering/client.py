@@ -162,7 +162,7 @@ def candidates(history, said, prompt, clips, seed, full=False, groups=None):
         result = []
         for group in [history, *groups]:
             for kind, phrase in group:
-                if phrase not in seen and len(phrase) <= 120:
+                if phrase not in seen and len(phrase) <= own_ideas.MAX_CHARS:
                     seen.add(phrase)
                     result.append([kind, phrase])
         return result
@@ -230,7 +230,8 @@ def prepare(run):
     if offered or rewritten:
         ideas["own"] = offered
         actions = {phrases.key(p) for k, p in offered if k == "action"}
-        ideas["order"] = idea_votes.orders(rows, local, actions, own_ideas.order(run.taste))
+        sentences = {phrases.key(p) for k, p in offered if k == "action" and p.endswith(".")}
+        ideas["order"] = idea_votes.orders(rows, local, actions, own_ideas.order(run.taste), sentences)
         ideas["mixes"], ideas["around"] = idea_votes.mixes(rows, local), idea_votes.around(rows, offered)
         ideas["together"] = idea_votes.together(rows, own_ideas.scenes(run.taste),
                                                 [] if own_ideas.about_children(run.prompt) else replacements, offered, full)

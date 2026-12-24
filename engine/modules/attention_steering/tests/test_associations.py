@@ -894,3 +894,94 @@ def test_shortcut_paths_reach_h3_and_rating_record(monkeypatch, tmp_path):
     assert received.embeds.shape[1] == received.token_tags.numel() == run.values["idea_rows"][-1][1]
     assert torch.equal(received.embeds, run.values["steered_prompt"])
     assert not received.embeds[:, :2].any() and received.embeds[:, 2:].any()
+
+
+def test_prompt_cues_reach_actions_and_weather_before_any_chain(reader, monkeypatch, tmp_path):
+    from client import taste
+    from core import shortcuts
+    from engine.modules.attention_steering import client
+
+    monkeypatch.setattr(taste, "ROOT", tmp_path / "taste")
+    texts = ["Two people are standing. They are hugging each other.", "An umbrella. Soundscape: rain.",
+             "They are standing. They are waving.", "She opens a book. Soundscape: music."]
+    monkeypatch.setattr(shortcuts, "listing", lambda: [shortcuts.Shortcut(replacements=texts)])
+    prompt = "They are standing under an umbrella."
+    request = SimpleNamespace(taste=taste.Handle("test"), prompt=prompt, cond=None, note=lambda _: None,
+                              settings={"ideas_only": True, "full_dictionary": True})
+    plan = client.prepare(request)[0]["ideas"]
+    held = associations.memory(*reader)
+    held._forget()
+    with torch.no_grad():
+        pool = held.know(*reader, list(map(tuple, plan["own"])))
+    groups = [[phrases.key(plan["own"][i][1]) for i in scene] for scene in plan["together"]]
+    links = {k: torch.zeros(len(m)) for k, m in held.members.items()}
+
+    def draws(text, scenes):
+        return [{held.names[i] for i, *_ in associations.draw(links, held, text, {}, seed, pool, together=scenes)}
+                for seed in range(120)]
+
+    results = draws(prompt, groups)
+    baseline = draws(prompt, [])
+    def hits(rows, word):
+        return sum(any(word in p for p in row) for row in rows)
+    for word in ("hugging", "waving", "rain"):
+        assert hits(results, word) > hits(baseline, word) + 35
+    assert any(all(any(w in p for p in row) for w in ("hugging", "waving", "rain")) for row in results)
+    assert not any({"is standing", "two people are standing.", "an umbrella"} & row for row in results)
+    assert not hits(draws(prompt + " No rain.", groups), "rain")
+    assert not hits(draws(prompt + " No hugging.", groups), "hugging")
+    held._forget()
+
+
+def test_sentence_is_one_idea_from_shortcut_to_conditioning_and_rating(reader, monkeypatch):
+    from core import shortcuts
+
+    sentence = ("A woman carefully opens a wooden box on the kitchen table and takes a folded map "
+                "from a small pocket inside the beautifully decorated lid.")
+    monkeypatch.setattr(shortcuts, "listing", lambda: [shortcuts.Shortcut(replacements=[sentence])])
+    groups, _ = own_ideas.shortcut_groups()
+    full = ["action", sentence.lower()]
+    assert full in groups[0] and len(sentence) > 120
+    run = run_for(reader, "Still.", learned={"ideas": {"own": [full]}})
+    assert associations.add(run) == [phrases.key(full[1])]
+    assert idea_votes.ideas_of({"rows": run.captures}) == [(phrases.key(full[1]), "action")]
+    start = run.values["prompt"].shape[1]
+    end = start + len(reader[1].encode_text(" " + full[1]))
+    assert run.values["idea_rows"] == [(start, end)]
+    assert run.values["steered_prompt"].shape[1] == end
+    associations.memory(*reader)._forget()
+
+
+def test_all_24_ideas_keep_region_credit_and_older_clips_still_work():
+    from engine.modules.attention_steering import correction
+    assert idea_votes.ROOM == 24
+    q, k = torch.zeros(2, 1, 1, 40, 4)
+    q[0, 0, 29, 0] = k[0, 0, 23, 0] = 2.
+    saved = {}
+    correction.looked_at(q, k, (0, 24), (24, 40), (1, 8, 8), [(i, i + 1) for i in range(24)], saved)
+    seen = saved["ideas_at_v1"].numpy()
+    for size in (16, 24):
+        ideas = [(i + 1, "action") for i in range(size)]
+        row = {"marks": {"cell": 5}, "rows": {"ideas_v2": idea_votes.record(ideas, size).numpy(),
+                                              "ideas_at_v1": seen[-size:]}}
+        assert idea_votes.ideas_of(row) == ideas
+        assert idea_votes._there(row, size)[-1] > 1
+
+
+def test_24_complete_sentences_reach_the_reader_and_keep_separate_slots(reader, monkeypatch):
+    # Take every optional draw to exercise the ceiling independently of probability.
+    monkeypatch.setattr(random.Random, "random", lambda self: 0.)
+    actions = ("opens doors, paints flowers, folds paper, ties ribbons, waters plants, reads books, "
+               "catches balls, waves flags, stacks cups, draws stars, packs bags, cleans windows, "
+               "lights candles, sorts cards, bakes bread, fixes clocks, builds bridges, wraps gifts, "
+               "collects shells, gathers leaves, moves chairs, writes letters, makes tea, picks apples, "
+               "washes dishes").split(", ")
+    own = [["action", f"she {action}."] for action in actions]
+    run = run_for(reader, "Still.", learned={"ideas": {"own": own}})
+    got = associations.add(run)
+    assert len(set(got)) == len(run.values["idea_rows"]) == 24
+    assert list(run.captures["order_v1"]) == got
+    assert idea_votes.ideas_of({"rows": run.captures}) == [(key, "action") for key in got]
+    assert all(end - start >= 4 for start, end in run.values["idea_rows"])
+    assert run.values["steered_prompt"].shape[1] == run.values["idea_rows"][-1][1]
+    associations.memory(*reader)._forget()

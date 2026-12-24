@@ -15,7 +15,7 @@ BLAME = 1.5                      # what one complaint counts in all
 ROUNDS = 8
 MIXED = 3000                     # pairs sent with a run, the clearest ones
 HINT = .5                        # what the order of actions in prompts counts beside ratings
-ROOM = 16                        # ideas one prompt may get, and kept beside a clip
+ROOM = 24                        # ideas one prompt may get, and kept beside a clip
 AROUND = 200                     # rated clips sent along with the words around their ideas, the latest ones
 TOGETHER = 2000                  # prompts and shortcuts sent along for what they mention together, the latest ones
 LATER = 48                       # those of the later prompts of a streamed clip
@@ -60,7 +60,7 @@ def _there(row, n):
     """How much more each of a clip's n ideas was looked at in the region marked as unwanted than elsewhere. All 1 without a mark."""
     cell = (row.get("marks") or {}).get("cell")
     seen = row["rows"].get("ideas_at_v1")
-    if cell is None or seen is None or seen.shape != (ROOM, 16):
+    if cell is None or seen is None or seen.shape not in ((16, 16), (ROOM, 16)):
         return [1.] * n
     seen = seen[:n].astype(float)
     spread = seen.std(1)
@@ -147,7 +147,7 @@ def collect(rows, local):
             "resting": resting, "clips": clips, "here": here}
 
 
-def orders(rows, local, actions, written):
+def orders(rows, local, actions, written, sentences=()):
     """[[number, number, how well the second action goes after the first, -1 to 1]]. actions: the numbers of all phrases that are actions, written: own_ideas.order.
     The order in prompts is a hint, ratings of clips with that order decide."""
     near, held = {id(r) for r in local}, {}
@@ -157,8 +157,10 @@ def orders(rows, local, actions, written):
             continue
         weight = (1. if id(row) in near else OTHERS) * 2 ** (-age / MEMORY)
         added, said = row["rows"].get("order_v1"), row["rows"].get("said_v1")
-        for keys, part in ((added, 1.), (said, SAID)):
-            found = [] if keys is None else own_ideas.pairs([int(k) for k in keys.ravel() if int(k) in actions])
+        # Sentences extracted alongside their parts are alternatives, not later
+        # actions. Only actual draws teach their position in a sequence.
+        for keys, part, omit in ((added, 1., ()), (said, SAID, sentences)):
+            found = [] if keys is None else own_ideas.pairs([int(k) for k in keys.ravel() if int(k) in actions and int(k) not in omit])
             for pair in found:                                               # one bad order is enough for a complaint, so the orders share it
                 total = held.setdefault(pair, [0., 0.])
                 share = weight * part * (min(1., BLAME / len(found)) if v < 0 else 1.)

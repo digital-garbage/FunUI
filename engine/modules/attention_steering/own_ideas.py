@@ -14,7 +14,8 @@ from . import phrases
 
 log = logging.getLogger(__name__)
 
-LONGEST = 8                      # words in one piece
+LONGEST = 8                      # words in a short fragment
+MAX_CHARS = 384                  # a complete sentence can be longer
 AHEAD = 3                        # how many later actions of a prompt an action is known to come before
 SAME_SCENE = .7                 # two prompts with this share of pieces in common are versions of one
 OFTEN = 3                        # prompts after which an order counts no more, so running one prompt again and again proves nothing
@@ -33,7 +34,7 @@ CAMERA = re.compile(r"\b(?:camera|close-?ups?|shots?|zoom\w*|focus|angle|lens|sl
 SLOW = re.compile(r"\bin (?:extreme )?slow motion\b", re.I)
 TO_CAMERA = re.compile(r"\b(?:to|into|at|towards?|from) the camera\b", re.I)
 LINK = "in on at of to from with without into onto over under above below behind beside near next between through across along around against inside outside toward towards by for off up down out about during past upon one some another".split()
-LEADING = re.compile(r"^(?:(?:the|a|an|this|that|another|both|his|her|their)\s+(?:\w+\s+){0,2}?(?:man|woman|person|boy|girl|dog|cat|child|people|friends|subject|character)s?|he|she|they|it|we|i|you|both|everyone|someone)\b\s*", re.I)
+LEADING = re.compile(r"^(?:(?:the|a|an|this|that|another|both|two|three|his|her|their)\s+(?:\w+\s+){0,2}?(?:man|woman|person|boy|girl|dog|cat|child|people|friends|subject|character)s?|he|she|they|it|we|i|you|both|everyone|someone)\b\s*", re.I)
 ACTOR = re.compile(r"^(?:an?)\s+((?:(?!(?:of|" + "|".join(LINK) + r")\b)[a-z'-]+\s+){1,3}?)(?=[a-z]+[^su\W]s\b)", re.I)          # "a wizard | opens a book"
 PERSON = re.compile(r"(?<![a-z'-])(?!(?:water|river|flower|tower|shower|paper|newspaper|wallpaper|letter|pier|corner|border|computer|printer|counter|center|theater|power|fire|"
                     r"summer|winter|weather|feather|leather|silver|copper|ladder|door|floor|mirror|color|motor|tractor|elevator|escalator|refrigerator|monitor|projector|radiator|chandelier|helicopter|"
@@ -182,6 +183,31 @@ def _things(text, starts):
     return out
 
 
+def _sentence(text, names):
+    """Keep a complete description alongside its pieces. Leave dialogue, names,
+    placeholders, negative instructions and ambiguous fragments out."""
+    text = " ".join(text.split())
+    if not text or len(text) >= MAX_CHARS:
+        return
+    if not re.fullmatch(r"[a-zA-Z][^\W\d_]*(?:[,;]? [^\W\d_'-][^\W\d_'-]*(?:['-][^\W\d_]+)*)+", text):
+        return
+    if any(w[0].isupper() or w in names for w in text.split()[1:]):
+        return
+    if re.search(r"\b(?:no|never|not|without|avoid|exclude|says?|speaks?|asks?|replies|shouts?|whispers?)\b|n't\b", text, re.I):
+        return
+    lead = LEADING.match(text) or ACTOR.match(text)
+    if not lead:
+        return
+    # Short object descriptions already have a subject and an action in the
+    # dictionary. Keep their longer context when a fragment would lose it.
+    if lead.re is ACTOR and len(text.split()) <= LONGEST and not CLAUSE.search(text):
+        return
+    rest = text[lead.end():].strip()
+    if not rest or not VERB.match(rest) or STATE.match(rest) and not re.match(r"(?:is|are) \w+ing\b", rest):
+        return
+    return ("camera" if CAMERA.search(TO_CAMERA.sub("", text)) else "action", text.lower() + ".")
+
+
 def cut(prompt):
     """-> [(kind, phrase)] of one prompt, without doubles."""
     if REFUSED.search(prompt or ""):                                           # the enhancer said no; that is not a prompt to learn from
@@ -191,7 +217,7 @@ def cut(prompt):
     names, known = _names(SUBJECT.sub("Subject", text))
     if known:                                                                      # a described subject may be written by its name
         text = re.sub(r"\b(?:" + "|".join(sorted(known)) + r")\b", "<Subject 9>", text)
-    found, young = {}, about_children(text)
+    found, sentences, young = {}, {}, about_children(text)
 
     def keep(kind, phrase):
         words = phrase.split()
@@ -213,6 +239,10 @@ def cut(prompt):
                     keep("sound", _clean(words[:LONGEST]))
             continue
         for sentence in SENTENCE.split(part):
+            if not young and not LOOKS.search(label) and text == prompt:
+                full = _sentence(sentence, names)
+                if full:
+                    sentences.setdefault(full[1], full[0])
             sentence = re.sub(r"\bat\s+[\d:.]+,?|\([^)]*:[\d.]+\)", " ", sentence, flags=re.I).strip()
             sentence = SPLIT_TRAITS.sub(r"\1 \2 ", sentence)                        # "a slow, soft light" is one thing
             if LOOKS.search(label) or re.match(r"<[^>]*>\s*(?:,|is an?\b|has\b|wears\b)", sentence, re.I):
@@ -261,6 +291,7 @@ def cut(prompt):
                 if len(found) == before_it and len(rest.split()) > (0 if lead else 1) and not rest.startswith("'s") and rest.split()[-1].lower() not in EMPTY and not owned:
                     whole = _clean(rest.split()[:LONGEST], loose=True)           # nothing known in it: the clause itself is the idea
                     keep("action" if lead or chain else "scene", _alone(whole[0].lower() + whole[1:] if whole else ""))
+    found.update(sentences)
     return [(kind, phrase) for phrase, kind in found.items()]
 
 
@@ -285,7 +316,7 @@ def shortcut_groups():
             for kind, phrase in cut("a " + text if standalone else text):
                 if standalone and kind == "scene":
                     phrase = text
-                if len(phrase) <= 120:
+                if len(phrase) <= MAX_CHARS:
                     pieces.setdefault(phrase, kind)
                     scene.setdefault(phrase, kind)
             if len(scene) > 1:
@@ -375,7 +406,7 @@ def learn(taste, prompt):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.with_name("attention_steering.words.json").unlink(missing_ok=True)          # cut by older rules, some of them half phrases
             _write(path, others + [list(x) for x in own])
-            found = pairs([phrases.key(p) for k, p in own if k == "action"])
+            found = pairs([phrases.key(p) for k, p in own if k == "action" and not p.endswith(".")])
             if found:
                 known = order(taste)
                 known.update({x: min(OFTEN, known.get(x, 0) + 1) for x in found})

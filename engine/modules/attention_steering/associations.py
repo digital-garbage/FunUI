@@ -23,7 +23,7 @@ from . import company, idea_votes, own_ideas, phrases, usual
 DEPTHS = (.6, .8, 1.)            # how deep in the reader the states are compared
 TEMPERATURE = .4                 # 0 would take the strongest link every time
 WORDS = 4                        # a phrase is compared with this many of the prompt's nearest words, so one odd word does not decide
-SLOTS = (("scene", 2), ("action", 1), ("camera", 1), ("look", 1), ("sound", 1), ("style", 1))
+SLOTS = (("scene", 2), ("action", 2), ("camera", 1), ("look", 1), ("sound", 1), ("style", 1))
 MORE = .7                        # each idea beyond those is this much less likely than the one before; only strong links and likes get that far
 ENOUGH = 1.5                     # links this strong are added about every second time; the first thing is always added
 MOSTLY = .95                     # upper limit for optional ideas
@@ -45,11 +45,23 @@ MIXES = 2.                       # what is known of two ideas together adds to o
 BESIDE = 4.                      # what is known of an idea beside words like those of this prompt, on the same scale
 FOLLOWS = 2.                     # what a known order adds to or takes from the link of an action, on the scale of the links
 MESS = -.3                       # below this an order is taken for a bad one
-ORDERED = 8                      # actions of a clip whose order is kept for its rating
+ORDERED = idea_votes.ROOM         # actions of a clip whose order is kept for its rating
 MUST = 4                         # words the last ratings called missing that are asked for again in one clip
 SPARE = 2000                     # phrases of other Taste keys that stay read
 BATCH = 256
 PATIENCE = 10.                   # seconds one run spends on reading phrases it does not know yet; the rest waits for later runs
+
+
+def _batches(ids):
+    # Bound padding even when a batch mixes short phrases and long sentences.
+    batch = []
+    for i in sorted(range(len(ids)), key=lambda i: len(ids[i])):
+        if batch and (len(batch) == BATCH or (len(batch) + 1) * len(ids[i]) > 8192):
+            yield batch
+            batch = []
+        batch.append(i)
+    if batch:
+        yield batch
 
 
 def _read(encoder, ids, taps):
@@ -103,9 +115,7 @@ class Memory:
     def _phrases(self, encoder, ids, words, kinds):
         """Phrases read behind the words of their kind. -> their own states for the video model, and [taps, phrases, C] to compare with."""
         rows, middle = [None] * len(ids), [None] * len(ids)
-        order = sorted(range(len(ids)), key=lambda i: len(ids[i]))
-        for at in range(0, len(order), BATCH):
-            part = order[at:at + BATCH]
+        for part in _batches(ids):
             got = _read(encoder, [ids[i] for i in part], self.taps)
             for j, i in enumerate(part):
                 a = len(self.lead[kinds[i]])
@@ -119,7 +129,9 @@ class Memory:
         ids, ends = list(self.lead["action"]), []
         for n, i in enumerate(actions):
             begin = len(ids)
-            ids += (tokenizer.encode_text(", then") if n else []) + tokenizer.encode_text(" " + self.names[i])
+            if n:
+                ids += tokenizer.encode_text(" Then" if self.names[actions[n - 1]].endswith(".") else ", then")
+            ids += tokenizer.encode_text(" " + self.names[i])
             ends.append((begin, len(ids)))
         got = _read(encoder, [ids], self.taps)[0, -1]
         return [got[a:b].to(torch.bfloat16).cpu() for a, b in ends]
@@ -129,9 +141,7 @@ class Memory:
         lead = tokenizer.encode_text(phrases.PLAIN)
         ids = [lead + tokenizer.encode_text(" " + p) for p in names]
         out = [None] * len(ids)
-        order = sorted(range(len(ids)), key=lambda i: len(ids[i]))
-        for at in range(0, len(order), BATCH):
-            part = order[at:at + BATCH]
+        for part in _batches(ids):
             got = _read(encoder, [ids[i] for i in part], (self.sorts,))
             for j, i in enumerate(part):
                 out[i] = got[j, 0, len(lead):len(ids[i])].float().mean(0).cpu()
@@ -180,7 +190,9 @@ class Memory:
         if new:
             words = [tokenizer.encode_text(" " + p) for _, p in new]
             kinds = [k for k, _ in new]
-            rows, middle = self._phrases(encoder, [self.lead[k] + w + tokenizer.encode_text(".") for k, w in zip(kinds, words)], words, kinds)
+            stop = tokenizer.encode_text(".")
+            ids = [self.lead[k] + w + ([] if p.endswith(".") else stop) for (k, p), w in zip(new, words)]
+            rows, middle = self._phrases(encoder, ids, words, kinds)
             unit = {}
             for kind in dict.fromkeys(kinds):
                 at = [i for i, k in enumerate(kinds) if k == kind]
@@ -273,7 +285,7 @@ def _concepts(text):
     """Compare content words across word order, plurals and common verb endings."""
     result = set()
     for word in _words(text):
-        if word in EMPTY or word in ("his", "her", "their", "its", "from", "for", "she", "they", "still"):
+        if word in EMPTY or word in ("his", "her", "their", "its", "from", "for", "she", "they", "still", "are"):
             continue
         root = re.sub(r"(?<=\w{3})(?:ing|ed|s)$", "", word)
         if root.endswith("e") and len(root) >= 4:
@@ -393,6 +405,11 @@ def exclusions(prompt):
     return tuple(text for text in found if set(re.findall(r"[a-z]+", text.lower())) - VAGUE)
 
 
+# Shared grammar and generic subjects should not light up an entire dictionary.
+COMMON_CUES = _concepts(" ".join(sorted(VAGUE)) + " are was were they she her his their two three both each other "
+                       "people person woman man someone subject " + " ".join(own_ideas.LINK))
+
+
 def _bridges(held, links, allowed, mixes):
     """Prompt -> strongly activated dictionary phrase -> positively rated partner.
     One pass over observed pairs. No recursive feedback or dense similarity matrix.
@@ -414,12 +431,23 @@ def _bridges(held, links, allowed, mixes):
     return bonus
 
 
+def _covered(name, others):
+    """A sentence and an action it already contains are alternative suggestions."""
+    words = _concepts(name)
+    for other in others:
+        if name.endswith(".") or other.endswith("."):
+            parts = _concepts(other)
+            if words and parts and (words <= parts or parts <= words):
+                return True
+    return False
+
+
 def _bad_order(key, others, order):
     """Both directions have to be known failures before the pair is ruled out."""
     return bool(order) and any(max(order.get((other, key), 0.), order.get((key, other), 0.)) < MESS for other in others)
 
 
-def draw(links, held, prompt, votes, seed, own, resting=(), rated=0, must=(), kept=(), order=None, before=(), mixes=None, wanted=(), context=None, local_votes=None, chain_fit=None):
+def draw(links, held, prompt, votes, seed, own, resting=(), rated=0, must=(), kept=(), order=None, before=(), mixes=None, wanted=(), context=None, local_votes=None, chain_fit=None, together=()):
     """-> [(number of a drawn phrase in the memory, its link, whether it is the probe)]. The same seed, prompt and ratings give the same ideas.
     own: the numbers of the user's phrases. Only these are drawn; the built-in ones are what links are measured with.
     rated: how many clips of this prompt have a rating. must: the numbers of phrases ratings called missing: they are added whatever the draw says.
@@ -427,6 +455,7 @@ def draw(links, held, prompt, votes, seed, own, resting=(), rated=0, must=(), ke
     order: {(a, b): how well b goes after a}, by phrase numbers as in keys. before: the actions of the prompt itself, which come first.
     mixes: {(a, b): how two ideas do together}, the smaller number first.
     wanted: the kinds ratings ask to change: an idea of them is always drawn. context: what beside() says for this prompt.
+    together: groups of phrase keys from history and individual shortcut replacements.
     chain_fit: optional output by phrase index, keeping the original prompt's influence at later hops."""
     rng = random.Random(seed)
     out = [(i, STRONG, False) for i in must] + [(i, float(links[held.kinds[i]][held.members[held.kinds[i]].index(i)]), False) for i in kept if i not in must]
@@ -440,10 +469,19 @@ def draw(links, held, prompt, votes, seed, own, resting=(), rated=0, must=(), ke
     # An explicit exclusion is a last resort, even behind repeating a prompt phrase.
     own = allowed - denied or allowed
     cues = _concepts(NEGATION.sub(" ", prompt) if excluded else prompt)
+    related = {}
+    if together:
+        # Never use a rejected phrase as a bridge. A repeated phrase can still
+        # supply a cue without being drawn again.
+        words = {held.keys[i]: _concepts(held.names[i]) for i in own - denied}
+        graph = company.Company(together, words)
+        related = graph.from_prompt(cues - COMMON_CUES)
     variations = {i for i in own if held.kinds[i] in ("scene", "action") and _variation(cues, held.names[i])}
     # A new detail can share the main noun or verb. Reordered words alone add nothing.
     repeated = {i for i in own if _concepts(held.names[i]) and _concepts(held.names[i]) <= cues}
     fresh = variations | {i for i in own - repeated if not _repeats(prompt, held.names[i], held.kinds[i])}
+    # A generic subject alone does not turn the same action into a variation.
+    fresh = {i for i in fresh if not held.names[i].endswith(".") or _concepts(held.names[i]) - cues - COMMON_CUES}
     own = fresh or {i for i in own if held.kinds[i] != "action"}
     counts = dict(SLOTS)
     free = {k: [i in own and i not in must for i in m] for k, m in held.members.items()}
@@ -472,6 +510,12 @@ def draw(links, held, prompt, votes, seed, own, resting=(), rated=0, must=(), ke
             link = link + FOLLOWS * torch.tensor([max(-1., min(1., sum(order.get((b, k), 0.) for b in before))) for k in keys])
         if variations:
             fits += torch.tensor([VARIATION if i in variations else 0. for i in m])
+        if related:
+            linked = torch.tensor([min(1.25, related.get(k, 0.)) for k in keys])
+            fits += torch.where(links[kind] > -STRONG, 2. * linked, 0.)
+        if kind == "action":
+            # Encourage a second fitting action without rewarding unrelated verbs.
+            fits += .65 * ((link + fits) >= 1.).float()
         if chain_fit is not None:
             # Capture prompt evidence before pair bonuses. A strong negative link
             # can still be a first pick in a sparse dictionary, never a free extra.
@@ -502,7 +546,9 @@ def draw(links, held, prompt, votes, seed, own, resting=(), rated=0, must=(), ke
             had = {held.keys[i] for i, *_ in out}                             # one phrase may stand under two kinds
             told = " ".join(held.names[i] for i, *_ in out)                  # and "packs a suitcase" adds little to "a suitcase"
             used = _concepts(told)
+            earlier = [held.names[i] for i, *_ in out]
             there = [j for j, i in enumerate(m) if not out_of_reach[j] and keys[j] not in had
+                     and not _covered(held.names[i], earlier)
                      and (not _said(told, held.names[i]) or i in variations and _variation(used, held.names[i]))
                      and not (i in variations and _concepts(held.names[i]) <= used)]
             if kind == "action" and order:                                    # two that went badly in both orders are not added together
@@ -576,6 +622,10 @@ def pull_in(chosen, held, prompt, own, together, votes, local_votes, resting, mi
         if kind in closed or kind in ("camera", "style") and any(held.kinds[x] == kind for x in there):      # two of these pull a clip apart
             return None
         words, told = _concepts(name), cues.union(*(_concepts(held.names[x]) for x in there))
+        if name.endswith(".") and not words - told - COMMON_CUES:
+            return None
+        if _covered(name, (held.names[x] for x in there)):
+            return None
         if words <= told or any(_against(x, name, kind) for x in (prompt, *(held.names[x] for x in there))) or any(_concepts(x) and _concepts(x) <= words or _said(x, name) for x in excluded):
             return None
         pairs = [mixes.get((min(key, k), max(key, k)), 0.) for k in had]
@@ -630,9 +680,9 @@ def add(run):
     plan = (run.learned or {}).get("ideas") or {}
     votes = {int(k): (float(v[0]), float(v[1])) for k, v in (plan.get("votes") or {}).items()}
     local_votes = {int(k): float(v) for k, v in (plan.get("local_votes") or {}).items()}
-    offered = [(k, p) for k, p in plan.get("own") or () if k in phrases.KINDS and isinstance(p, str) and 0 < len(p) <= 120]
+    offered = [(k, p) for k, p in plan.get("own") or () if k in phrases.KINDS and isinstance(p, str) and 0 < len(p) <= own_ideas.MAX_CHARS]
     sent, around = plan.get("own") or (), plan.get("around") or ()
-    missing = [(k, p) for k, p in plan.get("missing") or () if k in phrases.KINDS and isinstance(p, str) and 0 < len(p) <= 120][:MUST]
+    missing = [(k, p) for k, p in plan.get("missing") or () if k in phrases.KINDS and isinstance(p, str) and 0 < len(p) <= own_ideas.MAX_CHARS][:MUST]
     order = {(int(a), int(b)): float(s) for a, b, s in plan.get("order") or ()}
     mixes = {(int(a), int(b)): float(s) for a, b, s in plan.get("mixes") or ()}
     together = [[phrases.key(sent[i][1]) for i in s] for s in plan.get("together") or () if all(0 <= i < len(sent) for i in s)]
@@ -692,7 +742,7 @@ def add(run):
             before = [phrases.key(p) for k, p in own_ideas.cut(text) if k == "action"]
             chain_fit = {} if together else None
             chosen = draw(held.links(encoder, tokenizer, text), held, text, votes, seed, mine | set(kept), resting, rated, sorted(must, key=held.keys.__getitem__), sorted(kept, key=held.keys.__getitem__), order, before,
-                          mixes, set(plan.get("wanted") or ()) if text == prompt else (), beside(text, around, sent), local_votes, chain_fit)
+                          mixes, set(plan.get("wanted") or ()) if text == prompt else (), beside(text, around, sent), local_votes, chain_fit, together)
             paths = []
             if chosen and together:
                 chosen, paths = pull_in(chosen, held, text, mine, together, votes, local_votes, resting, mixes, seed, kept,

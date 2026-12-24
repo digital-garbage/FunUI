@@ -32,6 +32,21 @@ class Company:
         self.worth = {w: math.log(1 + n / c) for w, c in common.items()}
         self.size = {k: sum(self.worth[w] for w in had) for k, had in self.words.items()}
 
+    def from_prompt(self, cues):
+        """One pass over groups. A cue can activate its neighbours even when
+        the cue itself would be a repeat. Discount long lists and common targets."""
+        scores = {}
+        for scene in self.scenes:
+            sources = [k for k in scene if self.words[k] & cues]
+            if not sources:
+                continue
+            scale = min(1., (4 / len(scene)) ** .5)
+            for k in scene:
+                if len(sources) == 1 and k == sources[0]:
+                    continue
+                scores[k] = scores.get(k, 0.) + scale
+        return {k: score / len(self.where[k]) ** .5 for k, score in scores.items()}
+
     def pulls(self, key):
         """-> {number: 0 to 1, how often a phrase is mentioned where this one, or the same thing in other words, is}. Less for what is everywhere."""
         mine, seen, near = self.words.get(key), {}, {}

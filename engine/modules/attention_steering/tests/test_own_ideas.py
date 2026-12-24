@@ -321,3 +321,15 @@ def test_full_dictionary_keeps_all_links_and_default_shares_budget(store, monkey
         scenes = [{ideas["own"][i][1] for i in s} for s in ideas["together"]]
         assert len(scenes) == count
         assert {p for _, p in own_ideas.cut(replacement)} in scenes
+
+
+def test_complete_actions_keep_their_parts_without_learning_a_false_order(store):
+    sentence = "Two people are standing and hugging each other."
+    _, own = own_ideas.learn(store, sentence)
+    assert ("action", sentence.lower()) in own
+    assert {("action", "is standing"), ("action", "is hugging each other")} <= set(own)
+    assert all(phrases.key(sentence.lower()) not in pair for pair in own_ideas.order(store))
+    for text in ("She opens a window and smiles at Ann.", "She opens a window and says \"Good morning.\"",
+                 "She waves and looks at <Subject 1>.", "She smiles and waves to a child.",
+                 "She opens a window without touching the old red curtain."):
+        assert not any(p.endswith(".") for _, p in own_ideas.cut(text))

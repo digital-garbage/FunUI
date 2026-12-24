@@ -6,7 +6,7 @@ import torch
 
 from backend.hooks import RunHooks
 from client import taste
-from engine.modules.attention_steering import ID, adherence, correction, server
+from engine.modules.attention_steering import ID, adherence, correction, idea_votes, server
 
 
 def test_rating_marks_are_reversible(tmp_path, monkeypatch):
@@ -125,7 +125,7 @@ def test_where_the_video_looks_at_an_idea_is_recorded(dtype):
     saved = {}
     correction.looked_at(q, k, (0, 6), (6, 38), (2, 8, 8), [(2, 4), (4, 6)], saved)
     seen = saved["ideas_at_v1"]
-    assert seen.shape == (16, 16) and seen[1].argmax() == 5 and int((seen != 0).sum()) == 1
+    assert seen.shape == (idea_votes.ROOM, 16) and seen[1].argmax() == 5 and int((seen != 0).sum()) == 1
     correction.looked_at(q, k, (0, 6), (6, 38), (2, 8, 8), [(2, 9)], untouched := {})
     assert not untouched
 
