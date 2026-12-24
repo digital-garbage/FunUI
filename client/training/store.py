@@ -17,7 +17,7 @@ import time
 import uuid
 from pathlib import Path
 
-from core import config, log
+from core import aside, config, log
 from .captions import MAX_CAPTION
 
 IMAGE_EXT = frozenset({".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"})
@@ -129,10 +129,15 @@ def summaries() -> list[dict]:
 def get(name: str) -> dict | None:
     try:
         path = _path(name)
-        doc = json.loads(path.read_text(encoding="utf-8"))
+        text = path.read_text(encoding="utf-8", errors="replace")
     except (ValueError, OSError):
         return None
-    if not isinstance(doc, dict):
+    try:
+        doc = json.loads(text)
+        if not isinstance(doc, dict):
+            raise ValueError("it is not a training set")
+    except ValueError as exc:
+        aside.keep_copy(path, exc, "FunUI Training")
         return None
     return {**clean(doc, name), "updated": doc.get("updated", 0)}
 
@@ -149,9 +154,16 @@ def save(name: str, doc) -> dict:
     return out
 
 
+def _refuse_damaged(name: str) -> None:
+    """A set whose file is there and cannot be read is not a free name: writing it anew would take the captions in it."""
+    if get(name) is None and _path(name).exists():
+        raise ValueError(f"There is a set called {name!r} already, but its file {_path(name)} cannot be read. Repair or move that file, or take another name.")
+
+
 def create(name: str) -> dict:
     if get(name) is not None:
         raise ValueError(f"A set called {name!r} already exists.")
+    _refuse_damaged(name)
     return save(name, {})
 
 
@@ -167,6 +179,7 @@ def delete(name: str) -> bool:
 def add(name: str, entries) -> tuple[dict, int]:
     """Append entries (items without ids are fine); returns (document, how many were new)."""
     with _LOCK:
+        _refuse_damaged(name)
         doc = get(name) or clean({}, name)
         before = len(doc["items"])
         doc["items"] = list(doc["items"]) + [e for e in (entries or []) if isinstance(e, dict)]

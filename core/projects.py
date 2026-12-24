@@ -24,7 +24,7 @@ import time
 import uuid
 from dataclasses import asdict, dataclass, field
 
-from . import config, legacy, media
+from . import aside, config, legacy, media
 
 #: A generated id, never a user-supplied name, is what reaches the filesystem.
 _ID = re.compile(r"\A[0-9a-f]{12}\Z")
@@ -542,7 +542,7 @@ def listing() -> list[dict]:
             if not isinstance(d, dict):
                 raise ValueError("it holds no project")
         except (OSError, ValueError) as exc:       # an unreadable file is not a reason to have no list, but its absence is said
-            _keep_a_copy(p, exc)
+            aside.keep_copy(p, exc, "projects")
             continue
         try:
             scenes = d.get("scenes")
@@ -572,10 +572,10 @@ def get(project_id: str) -> Project | None:
         gone = lost(raw, project)
         if gone:
             # The next save writes what was understood, so keep the file as it was.
-            _keep_a_copy(path, "not all of it: " + ", ".join(gone))
+            aside.keep_copy(path, "not all of it: " + ", ".join(gone), "projects")
         return project
     except (json.JSONDecodeError, OSError, UnicodeDecodeError, TypeError, ValueError, OverflowError, AttributeError) as exc:
-        _keep_a_copy(path, exc)
+        aside.keep_copy(path, exc, "projects")
         return None
 
 
@@ -602,24 +602,6 @@ def _not_kept(was, now) -> bool:
         except (TypeError, ValueError):
             return True
     return now in ([], {}, "")
-
-
-def _keep_a_copy(path, exc) -> None:
-    """A project file that cannot be read is copied aside (the original stays), and said. The same bytes are copied once; a file damaged
-    again later gets a copy of its own."""
-    try:
-        import shutil
-        data, n = path.read_bytes(), 1
-        bad = path.with_name(path.name + ".bad")
-        while bad.exists() and bad.read_bytes() != data and n < 20:
-            n += 1
-            bad = path.with_name(f"{path.name}.bad{n}")
-        if not bad.exists():
-            shutil.copy2(path, bad)
-            from . import log
-            log.alert("projects", f"{path.name} could not be read ({exc}). A copy was kept as {bad.name}.")
-    except OSError:
-        pass
 
 
 def save(project: Project) -> Project:

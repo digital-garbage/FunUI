@@ -1801,3 +1801,25 @@ def test_a_picked_file_is_never_swapped_for_another_of_the_same_name():
     mine["name"] = name                                            # alone again under the short name: still the same file
     assert stations.project_of(slots, caps)["model"]["files"]["denoiser"]["sha256"] == mine["sha256"]
     assert stations.slots_for("sd15", caps, {"model": slots[0]["inputs"]})[0]["inputs"]["denoiser"] == name
+
+
+def test_every_picked_module_file_is_found_again_when_its_twin_comes_or_goes():
+    """Each setting that picks a file, of every module: a saved name keeps meaning the same file, and is refused as unclear when it could mean two."""
+    seen = 0
+    for module_id, decl in stations.modules({}).items():
+        for key, spec in decl.settings.items():
+            if spec["type"] != "model":
+                continue
+            seen += 1
+            fits = {"fits": [spec["fits"]]} if spec.get("fits") else {}
+            mine = {"name": "a/x.safetensors", "kind": spec["kind"], "sha256": "a" * 64, "also": ["x.safetensors", "a/x.safetensors"], **fits}
+            twin = {**mine, "name": "b/x.safetensors", "sha256": "b" * 64, "also": ["x.safetensors", "b/x.safetensors"]}
+            alone = {**mine, "name": "x.safetensors"}
+            for models, value, want, said in (([mine, twin], "x.safetensors", "", "2 different files"), ([mine, twin], "a/x.safetensors", "a" * 64, ""),
+                                              ([alone], "a/x.safetensors", "a" * 64, ""), ([alone], "b/x.safetensors", "", "not among"), ([mine, twin], "b" * 64, "b" * 64, "")):
+                problems = []
+                assert stations._file_value(value, spec, {"models": models}, "here", decl, problems) == want, (module_id, key, value)
+                assert (said in problems[0]) if said else not problems, (module_id, key, problems)
+            assert stations._listed_names({key: "a/x.safetensors"}, decl, {"models": [alone]}) == {key: "x.safetensors"}
+            assert stations._listed_names({key: "x.safetensors"}, decl, {"models": [mine, twin]}) == {key: "x.safetensors"}
+    assert seen > 5

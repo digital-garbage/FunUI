@@ -389,3 +389,26 @@ def test_a_bin_video_no_browser_plays_is_served_as_a_copy_that_does(comfy, serve
     assert files.plays_in_browsers(str(copy), files.signature(str(copy))) and abs(files.duration(str(copy)) - 1) < 0.1
     for gone in ("0123456789ab", "../../x"):
         assert get(server, f"{BASE}/result?bin={gone}&play=1")[0] == 404
+
+
+def test_a_failed_ffmpeg_leaves_no_half_made_file_and_never_takes_the_source(tmp_path, monkeypatch):
+    src, out = tmp_path / "in.mp4", tmp_path / "out.jpg"
+    src.write_bytes(b"film")
+
+    def broken(cmd, **kw):
+        out.write_bytes(b"")
+        return subprocess.CompletedProcess(cmd, 1, "", "No space left on device")
+    monkeypatch.setattr(files.subprocess, "run", broken)
+    monkeypatch.setattr(files, "_damaged", lambda cmd: "")
+    with pytest.raises(files.ClipError, match="No space left"):
+        files.run(["ffmpeg", "-y", "-i", str(src), str(out)])
+    assert not out.exists()
+    with pytest.raises(files.ClipError):
+        files.run(["ffmpeg", "-y", "-i", str(src)])
+    assert src.exists()
+    monkeypatch.setattr(files, "duration", lambda p: 1.0)
+    monkeypatch.setattr(files, "ffmpeg", lambda: "ffmpeg")
+    monkeypatch.setattr(files.subprocess, "run", lambda cmd, **kw: (out.write_bytes(b""), subprocess.CompletedProcess(cmd, 0, "", ""))[1])
+    with pytest.raises(files.ClipError, match="no picture"):
+        files.poster(str(src), str(out))
+    assert not out.exists(), "an empty still is never served as the finished one"

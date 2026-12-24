@@ -157,7 +157,18 @@ def backwards(dur=None) -> str:
 
 
 def run(cmd: list[str], timeout: float = 3600) -> None:
-    """Runs an ffmpeg command. It reports only errors, so the message holds the reason and not its statistics."""
+    """Runs an ffmpeg command. It reports only errors, so the message holds the reason and not its statistics.
+    A failed one leaves no file: what it had begun would pass for the finished one (the output is the command's last word)."""
+    try:
+        _run(cmd, timeout)
+    except ClipError:
+        if cmd[-1] not in (b for a, b in zip(cmd, cmd[1:]) if a == "-i") and os.path.isfile(cmd[-1]):
+            with contextlib.suppress(OSError):
+                os.remove(cmd[-1])
+        raise
+
+
+def _run(cmd: list[str], timeout: float) -> None:
     at = next((i for i, part in enumerate(cmd) if part == "-y"), None)
     if at is not None:
         cmd = [*cmd[:at + 1], "-v", "error", *cmd[at + 1:]]
@@ -378,6 +389,8 @@ def poster(src: str, out_jpg: str, height: int = 96) -> None:
     mid = (duration(src) or 0.0) / 2
     run([ffmpeg(), "-y", "-ss", f"{mid:.3f}", "-i", src, "-frames:v", "1", "-vf", f"{SQUARE},scale=-2:{int(height)}", "-q:v", "5", out_jpg])
     if not os.path.isfile(out_jpg) or os.path.getsize(out_jpg) == 0:
+        with contextlib.suppress(OSError):
+            os.remove(out_jpg)
         raise ClipError("the clip has no picture to take a still from")
 
 

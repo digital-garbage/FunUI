@@ -156,3 +156,20 @@ def test_a_result_is_copied_where_the_disk_gives_no_second_name(tmp_path, monkey
     doc, _ = store.add("one", [out("a.png")])
     store.keep(doc["items"], lambda src: tmp_path / src["filename"])
     assert store.kept(doc["items"][0]["src"]).read_bytes() == b"picture"
+
+
+def test_a_damaged_set_is_kept_said_and_never_written_over(tmp_path, monkeypatch):
+    from core import config, log
+    said = []
+    monkeypatch.setattr(config, "TRAINING_DIR", tmp_path)
+    monkeypatch.setattr(log, "alert", lambda source, text: said.append(text))
+    store.create("dogs")
+    path = tmp_path / "sets" / "dogs.json"
+    path.write_text('{"items": [{"caption": "a brown dog"},]}', encoding="utf-8")
+    before = path.read_bytes()
+    assert store.summaries() == [] and store.summaries() == []
+    assert len(said) == 1 and "dogs.json.bad" in said[0]
+    for write in (lambda: store.create("dogs"), lambda: store.add("dogs", [])):
+        with pytest.raises(ValueError, match="cannot be read"):
+            write()
+    assert path.read_bytes() == before == (tmp_path / "sets" / "dogs.json.bad").read_bytes()

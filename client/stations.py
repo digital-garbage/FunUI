@@ -235,6 +235,16 @@ def _called(files: List[dict], name: str) -> List[dict]:
     return [f for f in files if f.get("name") == name][:1] or [f for f in files if name in (f.get("also") or ())]
 
 
+def _listed_names(inputs: dict, decl, caps: dict) -> dict:
+    """The files a station names, under the name each one is listed by today (it changes when a second file of that name comes or goes)."""
+    for key, spec in decl.settings.items():
+        if spec["type"] == "model" and inputs.get(key) not in (None, "", NONE):
+            mine = _called(_model_files(spec["kind"], caps, spec.get("fits", "")), inputs[key])
+            if len(mine) == 1:
+                inputs[key] = mine[0]["name"]
+    return inputs
+
+
 def _ready(model: ModelDecl, caps: dict) -> bool:
     return all(_files_for(part, caps, model) for part in model.components)
 
@@ -325,7 +335,7 @@ def slots_for(family: str, caps: dict, keep: Optional[Dict[str, dict]] = None) -
             continue
         slot_id = f"module.{module_id}"
         extra.append({"id": slot_id, "group": GROUPS.get(decl.station, "Sampling"), "node": NODE_NAMES.get(module_id, MODULE + module_id), "station": True, "module": module_id,
-                      "inputs": kept(slot_id, {k: _form_value(spec) for k, spec in decl.settings.items()}), "roles": []})
+                      "inputs": _listed_names(kept(slot_id, {k: _form_value(spec) for k, spec in decl.settings.items()}), decl, caps), "roles": []})
 
     # The aspect ratio source only shapes Width and Height, on this computer: every model can have it.
     extra.insert(0, {"id": "source_image", "group": "Preparation", "node": START, "station": True,
@@ -473,8 +483,14 @@ def _file_value(value, spec, caps, where, decl, problems):
     if value in (None, "", NONE):
         return ""
     files = _model_files(spec["kind"], caps, spec.get("fits", ""))
-    hit = next((f for f in files if f.get("sha256") == value or f.get("name") == value), None)
-    other = None if hit else next((f for f in _model_files(spec["kind"], caps) if f.get("sha256") == value or f.get("name") == value), None)
+    def named(those):
+        return [f for f in those if f.get("sha256") == value][:1] or _called(those, value)
+    hits = named(files)
+    if len({f.get("sha256") for f in hits}) > 1:
+        problems.append(f"{decl.title}: the backend has {len(hits)} different files called {value} now. Pick the one you mean for {spec['label']}.")
+        return ""
+    hit = hits[0] if hits else None
+    other = None if hit else next(iter(named(_model_files(spec["kind"], caps))), None)
     if other is not None:
         problems.append(f"{decl.title}: {other['name']} is made for another part or model. Pick another file for {spec['label']}, or none.")
         return ""

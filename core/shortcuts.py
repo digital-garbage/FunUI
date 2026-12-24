@@ -23,7 +23,7 @@ import re
 import threading
 from dataclasses import asdict, dataclass, field
 
-from . import config
+from . import aside, config
 
 _LOCK = threading.Lock()
 # One draw-and-save at a time: two Generates (or a Generate and a toggle) must not read the
@@ -117,24 +117,7 @@ def listing() -> list[Shortcut]:
 
 
 def _set_aside(p, exc) -> None:
-    """A damaged library is kept as a copy before anything can overwrite it, once, and said."""
-    bad = p.with_name(p.name + ".bad")
-    n = 1
-    while bad.exists():                                  # every damaged copy is kept: a second one never replaces the first
-        try:
-            if bad.read_bytes() == p.read_bytes():
-                return                                   # this very damage is already kept
-        except OSError:
-            return
-        n += 1
-        bad = p.with_name(f"{p.name}.bad{n}")
-    try:
-        import shutil
-        shutil.copy2(p, bad)
-        from . import log
-        log.alert("shortcuts", f"{p.name} could not be read ({exc}); a copy was kept as {bad.name}.")
-    except OSError:
-        pass
+    aside.keep_copy(p, exc, "shortcuts")
 
 
 def _save_all(items: list[Shortcut]) -> None:
@@ -391,7 +374,10 @@ def _fingerprint(replacements) -> str:
 def load_revolver() -> dict:
     try:
         data = json.loads(config.REVOLVER_FILE.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+    except OSError:
+        data = {}
+    except ValueError as exc:
+        _set_aside(config.REVOLVER_FILE, exc)
         data = {}
     data = data if isinstance(data, dict) else {}
     return {"enabled": data.get("enabled") is True, "random": data.get("random") is True,

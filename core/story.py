@@ -19,7 +19,7 @@ from __future__ import annotations
 import json
 import re
 
-from . import config
+from . import aside, config
 
 DEFAULT_MARKERS = ["qcut"]
 MAX_MARKER = 60
@@ -28,9 +28,14 @@ MAX_MARKER = 60
 def markers() -> list[str]:
     try:
         data = json.loads(config.MARKERS_FILE.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+        if not isinstance(data, list):
+            raise ValueError("it is not a list")
+    except OSError:
         return list(DEFAULT_MARKERS)
-    return _clean(data) if isinstance(data, list) else list(DEFAULT_MARKERS)
+    except ValueError as exc:
+        aside.keep_copy(config.MARKERS_FILE, f"{exc}; the cut word is {DEFAULT_MARKERS[0]} until you set your own again", "cut words")
+        return list(DEFAULT_MARKERS)
+    return _clean(data)
 
 
 def _clean(raw) -> list[str]:
