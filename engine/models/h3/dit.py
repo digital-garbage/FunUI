@@ -609,7 +609,9 @@ class PackedLayout:
 def make_payload(keyframes=None, refs=None, text_token_tags=None, seed=0, audio_scale=1.0,
                  visual_cond_noise_aug=None, audio_cond_noise_aug=None):
     """Build the payload dict the DiT takes (what ComfyUI's MiniMaxH3.extra_conds builds, without the layout)."""
-    keyframes, refs_ = keyframes or [], refs or []
+    # a pinned picture is laid on the grid of the clip: an odd side is filled up the way the clip's own is
+    keyframes = [k if k.get("latent") is None else {**k, "latent": pad_to_patch_size(k["latent"], (1, 2, 2))} for k in keyframes or []]
+    refs_ = refs or []
     payload = {}
     if text_token_tags is not None:
         payload["text_token_tags"] = text_token_tags

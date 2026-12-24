@@ -144,3 +144,18 @@ def test_classic_acts_on_the_last_step_of_a_run_of_few_steps():
         answers = [edge(0.1 * (i + 1)) for i in range(steps)]
         got = calls(hooks, answers, steps=steps)
         assert all(torch.equal(g, a) for g, a in zip(got[:-1], answers)) and not torch.equal(got[-1], answers[-1])
+
+
+def test_the_log_says_when_nothing_was_sharpened_and_when_it_cannot_show():
+    small, big = torch.randn(1, 4, 3, 4, 4), torch.randn(1, 4, 3, 8, 8)
+    hooks, run = install(amount=1.0, last_part=0.3)
+    for _ in range(2):                                  # two chunks: said once
+        calls(hooks, [small, small * 0.5, small * 0.2, big])
+    assert sum("nothing was sharpened" in n for n in run.notes) == 1
+    hooks, run = install(amount=1.0, last_part=0.3)
+    calls(hooks, [big, big * 0.5, big * 0.2, big * 0.1])
+    assert len(run.notes) == 1
+    hooks, run = install(amount=1.0, last_part=0.3)
+    hooks.state.dwd = True
+    calls(hooks, [big, big * 0.5, big * 0.2, big * 0.1])
+    assert any("does not show" in n for n in run.notes)

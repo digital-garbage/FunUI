@@ -187,8 +187,8 @@ def attention_share_note(run, st):
 
 def _summary(run, st, cfg, rs):
     if st["calls"] == 0:
-        run.note(f"never sparsified: {st['dense']} attention calls ran dense (inputs shorter than "
-                 f"{cfg['min_seq_len']} tokens, or every step dense)")
+        why = ", ".join(f"{n} {w}" for w, n in sorted((st.get("why") or {}).items()))
+        run.note(f"never sparsified: {st['dense']} attention calls ran dense" + (f" ({why})" if why else ""))
     else:
         real = 1.0 - st["kept"] / st["blocks"] if st["blocks"] else 0.0
         run.note(f"{st['calls']} sparse calls, {st['kept']}/{st['blocks']} key blocks kept in the last step "
@@ -219,8 +219,13 @@ def make_attention(st, cfg, rs, memory=None):
             st["dense"] += 1
             return call(q, k, v, info)
 
-        if (q.ndim != 4 or q.shape[-1] != core.H3_HEAD_DIM or q.dtype not in ok or q.shape[2] < cfg["min_seq_len"]
-                or st["dense_now"] or st.get("off") or needs_dense(info)):
+        why = ("after the kernel failed" if st.get("off") else "on a step set to full attention" if st["dense_now"]
+               else "in blocks another module needs whole" if needs_dense(info)
+               else "of a shape or number format the kernel cannot take" if q.ndim != 4 or q.shape[-1] != core.H3_HEAD_DIM or q.dtype not in ok
+               else f"shorter than {cfg['min_seq_len']} tokens" if q.shape[2] < cfg["min_seq_len"] else None)
+        if why:
+            reasons = st.setdefault("why", {})
+            reasons[why] = reasons.get(why, 0) + 1
             return dense()
         try:
             return sparse(q, k, v, info)

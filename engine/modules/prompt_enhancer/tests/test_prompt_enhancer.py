@@ -1089,3 +1089,12 @@ def test_the_camera_and_the_enhancer_work_together_on_the_persons_own_text(node,
     monkeypatch.setattr(node.ENGINE, "serve", lambda *a, **kw: asked.append(a) or (_ for _ in ()).throw(ValueError("no model here")))
     enhancer.prepare(run({"enabled": True, "scope": "own", "engine_model": "x/y", "use_image": False, **prompt_build.build_parts(scene, **fixed)}, values))
     assert asked, f"the prefix and postfix were not found in: {moved}"
+
+
+def test_a_scene_without_text_is_named_in_the_log(node):
+    from types import SimpleNamespace as NS
+    from engine.modules.prompt_enhancer import server as enhancer
+    for enabled in (True, False):
+        notes, values = [], {"prompt": "  "}
+        enhancer.prepare(NS(settings={"enabled": enabled}, values=values, learned={}, note=notes.append, ctx=None))
+        assert values["prompt"] == "  " and any("no text" in n for n in notes) == enabled

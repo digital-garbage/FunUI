@@ -44,7 +44,19 @@ def sample(run) -> None:
     state = run.hooks.state
     advanced = run.settings.get("method") == "advanced"
     previous = prior = previous_step = None
-    told = []
+    told, acted = [], []                       # what was said, and the steps of this clip (or chunk) that were sharpened
+
+    def look_back(step, total):
+        """After the last step: a run in which nothing was sharpened says why, once."""
+        if step < total - 1 or total == 1 or told:
+            return
+        if not acted:
+            told.append(True)
+            run.note("nothing was sharpened: the last steps had no earlier prediction of the same size to compare with (Two stages needs 2 or more steps at the full size)")
+        elif getattr(state, "dwd", False) and set(acted) == {total - 1}:
+            told.append(True)
+            run.note("only the last step was sharpened, and there the pi-H3 DWD adapter paints the picture itself: the sharpening does not show")
+        acted.clear()
 
     def model_call(call, x, sigma, *rest):
         nonlocal previous, prior, previous_step
@@ -79,6 +91,9 @@ def sample(run) -> None:
                 video = video + 0.5 * amount * (video - previous.to(video.dtype))
             previous = video.detach()
         previous_step = step
+        if edited:
+            acted.append(step)
+        look_back(step, total)
         return rebuild(video) if edited else out
 
     run.hooks.add("model_call", model_call)

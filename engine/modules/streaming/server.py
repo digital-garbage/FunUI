@@ -88,10 +88,12 @@ def install_adapter(run, path, strength, move="static", amount=1.0, fps=24.0, ch
     grid_ = grid()
     run.hooks.add("schedule", lambda sigmas: grid_.to(device=sigmas.device, dtype=sigmas.dtype))
     run.values["stepper_wrap"] = lambda fn: consistency
+    run.values["own_steps"] = "SparkStreamer"                    # Two stages splits these steps instead of making its own
     keys = sorted({n.rsplit(".", 2)[-2] if n.count(".") > 1 else n for n in ad.lora["main"]})[:6]
     run.values["camera"] = camera
     run.note(f"{ad.label}: rank {ad.rank}, {layers} layers with two sets (main and context), RoLA on {len(ad.rola['main'])} blocks, "
-             f"{STEPS} consistency steps; layer kinds {', '.join(keys)}")
+             f"{STEPS} consistency steps; layer kinds {', '.join(keys)}. The RoLA blocks use the adapter's own attention, so a sparse "
+             "attention (SLA, Veda, VSA) works in the other blocks only")
     return ad
 
 
@@ -123,11 +125,16 @@ def sample(run) -> None:
                     run.note(f"Few-step brings its own {len(sigmas) - 1} steps, so Steps per chunk ({want}) is not used")
                     return None
                 stages = run.values.get("stages")
-                own = stages is not None and not stages.c2s and stages.steppe is None
-                run.note(f"Two stages brings its own {stages.steps} and {stages.refine} steps, so Steps per chunk ({want}) is not used" if own
-                         else f"at most {want} steps per chunk")
-                idx = torch.linspace(0, len(sigmas) - 1, want + 1).round().long()
-                return sigmas[idx]
+                def thin(sigmas):
+                    if len(sigmas) - 1 <= want:
+                        return sigmas
+                    run.note(f"at most {want} steps per chunk")
+                    return sigmas[torch.linspace(0, len(sigmas) - 1, want + 1).round().long()]
+                if stages is not None and not stages.c2s and stages.steppe is None and stages.refine:
+                    run.note(f"Two stages brings its own {stages.steps} and {stages.refine} steps, so Steps per chunk ({want}) is not used")
+                    stages.unsplit = thin                                # ...unless the clip turns out too small to be split
+                    return None
+                return thin(sigmas)
             run.hooks.add("schedule", fewer)
     motion = mode == "plain" and bool(s.get("motion_continuity", True))
     if motion:
@@ -167,7 +174,9 @@ def sample(run) -> None:
         run.values["streaming"]["older_count"] = history
         run.note(f"Motion overlap between chunks, {history} older chunk(s) in view, history cache off")
     elif not mix:
-        run.note(f"{history} past chunk(s) in view{', first frame kept' if s.get('anchor', True) else ''}, video sent every {every} chunk(s)")
+        cfg = run.values["streaming"]
+        view = f"the last {cfg['tail']} latent frame(s) of the chunk before" if 0 < cfg["tail"] < cfg["chunk"] else f"{history} past chunk(s)"
+        run.note(f"{view} in view{', first frame kept' if cfg['anchor'] else ''}, video sent every {every} chunk(s)")
 
 
 def release() -> None:

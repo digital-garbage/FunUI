@@ -27,7 +27,8 @@ from .kinds import kind_of
 from .settings import _applies, check_values
 
 #: Media that shows the model something, so a shot with one of them needs no text (references count too).
-SHOWS = ("source_image", "last_image", "motion_context")
+#: Carried motion is not one of them: a run may have to skip it.
+SHOWS = ("source_image", "last_image")
 BASELINE_PROVIDERS = {"attention": "sdpa", "engine": "native", "precision": "bf16"}
 
 

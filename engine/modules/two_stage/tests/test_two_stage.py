@@ -357,3 +357,45 @@ def test_the_log_names_what_enlarges_a_finished_first_stage_and_what_few_step_le
     text, plan = noted(few=True, sampler2="euler", scheduler2="h3_balanced")
     assert "not used: Few-step brings its own" in text and "full size by" not in text
     assert torch.allclose(plan["second"][1:], torch.linspace(1, 0, 5)[plan["cut"] + 1:])      # the adapter's own levels
+
+
+def test_the_steps_of_an_adapter_other_than_few_step_are_split_too():
+    import torch
+    notes = []
+    st = Stages({"steps": 2, "refine_steps": 3, "size": 0.7}, notes.append)
+    st.values = {"own_steps": "SparkStreamer"}
+    sig = torch.tensor([1.0, 0.973, 0.923, 0.8, 0.0])
+    plan = st.plan(sig, 64, 64)
+    assert plan["cut"] == 2 and torch.equal(plan["first"], sig[:3])
+    assert any("SparkStreamer is on: its 4 step(s)" in n for n in notes)
+
+
+def test_both_stages_keep_the_place_of_a_chunk_on_the_timeline_and_its_pinned_pictures():
+    from backend.hooks import RunHooks
+    seen = []
+
+    class Recording(FakeDenoiser):
+        def __call__(self, xv, xa, sigma, text, payload, **kw):
+            seen.append((payload.get("target_shift"), payload.get("fix_t"), len(payload["keyframes"])))
+            return super().__call__(xv, xa, sigma, text, payload, **kw)
+
+    m = object.__new__(h3.H3)
+    m.denoiser, m.sampling, hooks = Recording(), S.ModelSamplingAV(), RunHooks()
+    shapes = [torch.Size([1, 24, 2, 8, 12]), torch.Size([1, 32, 2, 5])]
+    cond = types.SimpleNamespace(embeds=torch.zeros(1, 4, 8), token_tags=torch.zeros(1, 4, dtype=torch.long))
+    m.denoise(cond, shapes, 1, torch.linspace(1, 0, 5), steppers.euler, hooks.stepper(), torch.device("cpu"), wrap=hooks.wrap, state=hooks.state,
+              run_hooks=hooks, stages=Stages({"steps": 2, "refine_steps": 2, "size": 0.5}, print), note=print,
+              keyframes=[{"index": 17, "latent": torch.zeros(1, 24, 1, 8, 12)}], layout_extra={"target_shift": 17, "fix_t": True})
+    assert seen == [(17, True, 1)] * 4
+
+
+def test_a_clip_that_is_not_split_takes_the_step_count_streaming_set():
+    from backend.hooks import RunHooks
+    m, hooks, notes = h3_model(), RunHooks(), []
+    shapes = [torch.Size([1, 24, 2, 2, 2]), torch.Size([1, 32, 2, 5])]                  # too small for a smaller first stage
+    cond = types.SimpleNamespace(embeds=torch.zeros(1, 4, 8), token_tags=torch.zeros(1, 4, dtype=torch.long))
+    stages = Stages({"steps": 2, "refine_steps": 2, "size": 0.5}, notes.append)
+    stages.unsplit = lambda sigmas: sigmas[::2]
+    m.denoise(cond, shapes, 1, torch.linspace(1, 0, 5), steppers.euler, hooks.stepper(), torch.device("cpu"), wrap=hooks.wrap, state=hooks.state,
+              run_hooks=hooks, stages=stages, note=notes.append)
+    assert len(m.denoiser.calls) == 2 and any("Two stages not used this time" in n for n in notes)

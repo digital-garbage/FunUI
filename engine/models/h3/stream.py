@@ -202,7 +202,7 @@ def run(env: Env) -> dict:
     station = {"video_decoder": None, "video_decoder_part": None}
     ctx.join("decode", model=model, values=station)
     decoder_part = station["video_decoder_part"] or env.names["h3.vae"]
-    S._say(ctx, f"streaming {n} chunks of {cf} frames ({lat_n} latent frames), {steps} steps each, {history} chunk(s) of history", compact="Streaming")
+    S._say(ctx, f"streaming {n} chunks of {cf} frames ({lat_n} latent frames), {'' if env.sample_values.get('stages') is not None else f'{steps} steps each, '}{history} chunk(s) of history", compact="Streaming")
     video = live.LiveVideo(env.fps, ctx.job_id)
     clean = live.LiveVideo(env.fps, ctx.job_id) if env.keep_clean else None
     if clean is not None:
@@ -313,7 +313,7 @@ def run(env: Env) -> dict:
                         note=lambda text: ctx.note("Two stages", text) if i == 0 else None, keyframes=kfs,
                         noise_edit=env.sample_values.get("noise_edit"), stepper_wrap=env.sample_values.get("stepper_wrap"),
                         sampling=env.sample_values.get("sampling"),
-                        **({"refs": env.refs} if refs_here else {}), **({"refs_first": env.refs_first} if env.refs_first and i == 0 else {}),
+                        **({"refs": env.refs} if refs_here else {}), **({"refs_first": env.refs_first} if env.refs_first and refs_here else {}),
                         cancel=ctx.check_cancel, **({"layout_extra": extra} if extra else {}),
                         **({"motion": opening} if opening is not None else {}))
                 # Cache commits and clean replays are not new video.

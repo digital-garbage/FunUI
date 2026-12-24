@@ -146,3 +146,19 @@ def test_weighted_words_and_a_window_run_full_attention(monkeypatch):
     call(windowed=True)
     assert len(asked) == 1
     assert call(key_bias=torch.zeros(1, 1, 1, 64, dtype=q.dtype)).shape == v.shape and len(asked) == 1
+
+
+def test_the_log_names_the_real_reason_when_nothing_was_sparsified():
+    import types
+    import torch
+    from engine.modules.sla import server
+    notes = []
+    st = {"dense": 0, "calls": 0, "dense_now": True, "spans": None, "layer": 0, "failed": None, "history": {}}
+    cfg = {"block_size": 64, "references": "heavy", "min_seq_len": 0, "engine": "comfy_kitchen"}
+    attend = server.make_attention(st, cfg, types.SimpleNamespace(payload=None))
+    q = torch.zeros(1, 2, 8, server.core.H3_HEAD_DIM, dtype=torch.bfloat16)
+    attend(lambda *a: None, q, q, q, {})
+    st["dense_now"] = False
+    attend(lambda *a: None, q.float(), q.float(), q.float(), {})
+    server._summary(types.SimpleNamespace(note=notes.append), st, cfg, None)
+    assert "1 on a step set to full attention" in notes[0] and "1 of a shape or number format" in notes[0] and "0 tokens" not in notes[0]

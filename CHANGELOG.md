@@ -26,7 +26,9 @@ What is new in each version, in plain words. Newest first.
 - Undo never takes a finished video off the timeline: it only takes back your own edits.
 - A result that finishes while the page is closed goes on its clip when FunUI is opened again, also in a new tab.
 - Taking a picture off all scenes gives each scene back the one it had before, and a reference a scene had by itself stays.
-- A scene with a first or last frame, a carried motion or a reference can be generated without text.
+- A scene with a first or last frame or a reference can be generated without text.
+- Two stages works with every Streaming mode: SparkStreamer's own steps are split between the stages, Mix Forcing keeps its place on the timeline, and **Steps per chunk** no longer changes the stages' steps.
+- The Log says when a setting could not act in a run, and why: Sharpness, a decode-only VAE, Steps per chunk, sparse attention and the Prompt enhancer on a scene without text.
 - A backend on this computer that closes in the middle of a run is noticed within seconds.
 - **Transition…** is greyed on the last clip, where there is nothing to blend into, and **Restart backend** while no backend is connected.
 - A name or number still being typed is saved when the page is closed.

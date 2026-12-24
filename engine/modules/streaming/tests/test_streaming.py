@@ -768,3 +768,35 @@ def test_rereading_a_finished_chunk_writes_no_pictures():
     with stream._only_reading(state):
         assert state.dwd is False
     assert state.dwd is True
+
+
+def test_steps_per_chunk_waits_for_a_clip_that_two_stages_does_not_split():
+    from backend.hooks import RunHooks
+    from backend.modules import ModuleRun
+    from engine.modules.streaming import server as streaming
+    hooks, stages = RunHooks(), types.SimpleNamespace(c2s=False, steppe=None, steps=2, refine=3)
+    run = ModuleRun("streaming", {"enabled": True, "steps": 2}, hooks, None)
+    streaming.sample(run)
+    run.values["stages"] = stages
+    levels = torch.linspace(1, 0, 9)
+    assert hooks.schedule(levels) is levels, "the levels Two stages cuts are the ones it was set for"
+    assert not any("at most" in n for n in run.notes)
+    assert len(stages.unsplit(levels)) == 3 and any("at most 2 steps per chunk" in n for n in run.notes)
+
+
+def test_the_log_names_what_a_chunk_really_reads():
+    from backend.hooks import RunHooks
+    from backend.modules import ModuleRun
+    from engine.modules.streaming import server as streaming
+
+    def view(**s):
+        run = ModuleRun("streaming", {"enabled": True, **s}, RunHooks(), None)
+        streaming.sample(run)
+        return run.values["streaming"], next(n for n in run.notes if "in view" in n)
+    whole = {"mode": "plain", "motion_continuity": False}
+    for settings in (whole, {**whole, "anchor": False}, {**whole, "tail": 1}, {"mode": "plain"}):
+        cfg, said = view(**settings)
+        if settings.get("motion_continuity", True):
+            continue
+        assert ("first frame kept" in said) == bool(cfg["anchor"]), (settings, said)
+        assert ("latent frame(s) of the chunk before" in said) == (0 < cfg["tail"] < cfg["chunk"]), (settings, said)

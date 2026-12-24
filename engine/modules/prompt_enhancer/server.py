@@ -20,6 +20,8 @@ def prepare(run) -> None:
     from .nodes import enhance_prompt
     text = str(run.values.get("prompt") or "")
     if not text.strip():
+        if run.settings.get("enabled"):
+            run.note("the scene has no text, so there was nothing to rewrite")
         return
     settings = {k: v for k, v in run.settings.items() if k != "text"}
     for name, said in (("video_length", length_text(run.values)), ("aspect_ratio", aspect_text(run.values))):

@@ -54,7 +54,7 @@ class Stages:
             return self._c2s_plan(sigmas, h, w, frames)
         from backend.sampling import schedules
 
-        follows = bool(self.values.get("few_step"))
+        follows = "Few-step" if self.values.get("few_step") else self.values.get("own_steps")       # who brought steps of its own
         balanced = not follows and sampling is not None and self.values.get("base_schedule") == "h3_balanced"
         refine_grid = not follows and sampling is not None and self.values.get("base_schedule") == "h3_refine"
         def grid_for(n):
@@ -65,12 +65,12 @@ class Stages:
             return R.whole_range(sigmas, n)
 
         if follows:
-            # Few-step brought its own few steps: they are split between the stages in the ratio set here, not stretched to this module's own counts.
+            # An adapter brought its own few steps: they are split between the stages in the ratio set here, not stretched to this module's own counts.
             total = len(sigmas) - 1
             cut = min(max(1, round(total * self.steps / max(1, self.steps + self.refine))), max(1, total - 1))
-            self.note(f"Few-step is on: its {total} step(s) are split into {cut} at the small size and {total - cut} at the full size. "
+            self.note(f"{follows} is on: its {total} step(s) are split into {cut} at the small size and {total - cut} at the full size. "
                       "The schedule is cut by these settings and is not the one the adapter was trained for."
-                      + (" The sampler and scheduler set for the full size are not used: Few-step brings its own."
+                      + (f" The sampler and scheduler set for the full size are not used: {follows} brings its own."
                          if self.sampler2 or self.scheduler2 else ""))
         elif self.refine:
             # Keep the split tied to the module's requested counts, regardless of the incoming scheduler's length.
@@ -274,7 +274,7 @@ def sample(run) -> None:
                  + "), grids grow by the spectral hand-over"
                  + (f", attention window by eta {stages.eta:g}" if stages.windowed else ", full attention"))
         return
-    if run.values.get("few_step"):                    # its steps are split when the run starts, and the note is written then
+    if run.values.get("few_step") or run.values.get("own_steps"):                    # its steps are split when the run starts, and the note is written then
         return
     finished = stages.finish and stages.refine
     how = (f"enlarged by {Path(run.ctx.model_file(s['upscaler'])).name}" if upscaler is not None

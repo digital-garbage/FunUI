@@ -439,6 +439,11 @@ class H3:
                 if note:
                     note(f"Two stages not used this time: {plan}")
                 plan = None
+                unsplit = getattr(stages, "unsplit", None)          # Streaming's Steps per chunk: the count of a chunk that is not split after all
+                if unsplit is not None:
+                    sigmas = unsplit(sigmas)
+                    if state is not None:
+                        state.steps = len(sigmas) - 1
             if plan is None and note and run_hooks is not None and any(a.stage for items in run_hooks.additions.by_layer.values() for a in items):
                 note("the run is not split, so a LoRA set to one stage works in the whole run")
         depth, (h1, w1) = (plan.get("first_t", shapes[0][2]), plan["grid"]) if plan else (shapes[0][2], shapes[0][-2:])
@@ -538,6 +543,9 @@ class H3:
             held_small = [{k: (v.to(device, dtype=torch.float32) if torch.is_tensor(v) else v) for k, v in r.items()} for r in (refs_first or refs or [])]
             small_payload = dit.make_payload(keyframes=fit_pins(pins, h1, w1) if pins else None, refs=held_small or None,
                                              text_token_tags=cond.token_tags.to(device), seed=seed, audio_scale=scale)
+            for key in ("target_shift", "fix_t"):                # where a streamed chunk stands on the timeline is the same at every size
+                if key in payload:
+                    small_payload[key] = payload[key]
         stage_to(1)
         from backend.quant import draft_stage
         with draft_stage(getattr(self.denoiser, "fp4_draft", False) and not steppe):      # the fp4 draft weights, if loaded, serve the small first stage only (not when it is the whole run)
@@ -1135,10 +1143,10 @@ def _run(manifest, ctx) -> dict:
         prepare_ideas()
     if "steered_prompt" in sample_values:
         cond = cond._replace(embeds=sample_values["steered_prompt"], token_tags=sample_values.get("steered_tags", cond.token_tags))
-    # Do not regenerate a grid owned or bent by an adapter or a schedule hook.
-    if not hooks.has("schedule"):
-        sample_values["base_schedule"] = settings["schedule"]
     sigmas = hooks.schedule(base_sigmas)                              # the modules that bend the schedule have registered by now
+    # Do not regenerate a grid owned or bent by an adapter or a schedule hook.
+    if sigmas is base_sigmas:
+        sample_values["base_schedule"] = settings["schedule"]
     hooks.state.steps = len(sigmas) - 1
 
     if getattr(hooks.state, "dwd", False) and getattr(sample_values["stages"], "steppe", None) is not None:
