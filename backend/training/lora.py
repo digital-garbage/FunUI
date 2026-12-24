@@ -6,6 +6,7 @@ the backward pass (`checkpoint`); everything here works on any `torch.nn.Linear`
 
 from __future__ import annotations
 
+import contextlib
 import re
 from pathlib import Path
 
@@ -246,9 +247,13 @@ def save_checkpoint(folder: Path, run: str, lora: Lora, optimizer, step: int, lo
     """Everything a resumed run needs besides the data: the LoRA, the optimizer's memory, the loss so far and where it stopped."""
     target = checkpoint_file(folder, run)
     part = target.with_name(target.name + ".part")                  # written aside and renamed: an interrupted save never cuts the one good copy short
-    torch.save({"lora": {n: tuple(p.detach().cpu() for p in pair) for n, pair in lora.pairs.items()}, "optimizer": optimizer.state_dict(),
-                "step": int(step), "loss": list(loss), "times": list(times), "seconds": float(seconds), "made": dict(made or {})}, part)
-    part.replace(target)
+    try:
+        torch.save({"lora": {n: tuple(p.detach().cpu() for p in pair) for n, pair in lora.pairs.items()}, "optimizer": optimizer.state_dict(),
+                    "step": int(step), "loss": list(loss), "times": list(times), "seconds": float(seconds), "made": dict(made or {})}, part)
+        part.replace(target)
+    except BaseException:                                           # a full disk: half a state helps nobody and keeps it full
+        part.unlink(missing_ok=True)
+        raise
 
 
 def load_checkpoint(folder: Path, run: str) -> dict:
@@ -268,32 +273,49 @@ def has_checkpoint(folder: Path, run) -> bool:
 
 def forget_checkpoint(folder: Path, run) -> None:
     if ID.fullmatch(str(run)):
-        try:
-            (Path(folder) / f"{run}.pt").unlink()
-        except OSError:
-            pass
+        for name in (f"{run}.pt", f"{run}.pt.part"):                 # the second one is of a server that was cut off while it saved
+            with contextlib.suppress(OSError):
+                (Path(folder) / name).unlink()
 
 
 def safe_stem(name: str) -> str:
     return "".join(c for c in str(name) if c.isalnum() or c in "-_ .").strip() or "funui_lora"
 
 
+def _written_in(path: Path) -> dict | None:
+    """What is written inside a LoRA file about itself, or None when it cannot be read."""
+    from safetensors import safe_open
+    try:
+        with safe_open(str(path), framework="pt") as f:
+            return f.metadata() or {}
+    except Exception:                                                # noqa: BLE001 -- not a readable file, so not one of ours
+        return None
+
+
 def previews_of(folder: Path, run: str) -> list:
     """The preview files that run left in the loras folder. They are known by what is written inside: a file that is only named like one is
     somebody's own."""
-    from safetensors import safe_open
-    out = []
     try:
         named = sorted(p for p in Path(folder).iterdir() if "_preview" in p.name and p.suffix == ".safetensors")
     except OSError:
         return []
-    for path in named:
-        try:
-            with safe_open(str(path), framework="pt") as f:
-                if run and (f.metadata() or {}).get("preview_of") == run:
-                    out.append(path)
-        except Exception:                                            # noqa: BLE001 -- not a readable file, so not one of ours
-            continue
+    return [p for p in named if run and (_written_in(p) or {}).get("preview_of") == run]
+
+
+def copies_of(folder: Path, run: str, stem: str) -> dict:
+    """The copies that run saved along the way and its preview -> {file name: step, or None for a preview}. A file says itself which run made it,
+    whatever the LoRA is called by now; one from before files did is known by its name."""
+    named = re.compile(r"(.+)_(?:step(\d+)|preview)(_\d+)?\.safetensors")
+    out = {}
+    try:
+        found = [(p, m) for p in Path(folder).iterdir() if (m := named.fullmatch(p.name)) and p.is_file()]
+    except OSError:
+        return {}
+    for path, m in found:
+        said = _written_in(path) or {}
+        by = said.get("run") or said.get("preview_of")
+        if by == run if by else m[1] == stem:
+            out[path.name] = int(m[2]) if m[2] else None
     return out
 
 

@@ -110,6 +110,19 @@ def _names(*command: str) -> set:
     return set((_run_git("-c", "core.quotepath=off", *command).stdout or "").splitlines()) - {""}
 
 
+def _move(target: str, *command: str) -> subprocess.CompletedProcess[str]:
+    """A git command that brings the files of `target`. One that fails halfway (a full disk) leaves everything as it was, so the running code is never
+    a mix of two versions and the next Update can start: new files are taken away and changed ones put back. The tree is clean before."""
+    own = _names("ls-files", "--others")
+    proc = _run_git(*command)
+    if proc.returncode != 0:
+        for name in (_names("ls-files", "--others") - own) & _names("ls-tree", "-r", "--name-only", target):
+            (REPO_ROOT / name).unlink(missing_ok=True)
+        if _is_dirty(untracked=False):
+            _run_git("checkout", "--force", "HEAD", "--", ".")
+    return proc
+
+
 def _stash_if_dirty(context: str, target: str) -> str | None:
     """Auto-stash local changes rather than refuse, for the two actions where
     they are almost always incidental to what was just asked for -- a rollback
@@ -228,6 +241,11 @@ def _list_branches() -> list[str]:
     return ordered + rest
 
 
+def _ref_of(branch: str) -> str:
+    """What a switch to `branch` checks out: the local one, or origin's when there is none here yet."""
+    return branch if _run_git("rev-parse", "--verify", "-q", f"refs/heads/{branch}").returncode == 0 else f"origin/{branch}"
+
+
 def _on_origin(branch: str) -> bool:
     """Whether origin has this branch (one that exists only here has nothing to pull)."""
     return _run_git("rev-parse", "--verify", "-q", f"refs/remotes/origin/{branch}").returncode == 0
@@ -283,7 +301,7 @@ def rollback() -> dict:
 
     def _do():
         before = _current_commit()
-        reset = _run_git("reset", "--hard", target["commit"])
+        reset = _move(target["commit"], "reset", "--hard", target["commit"])
         if reset.returncode != 0:
             raise GitUpdateError((reset.stderr or reset.stdout or "git reset failed").strip())
         return {"branch": _current_branch(), "before": before, "after": _current_commit()}
@@ -743,17 +761,19 @@ def pull(branch: str | None = None, *, install_deps: bool = False) -> dict:
         raise GitUpdateError((fetch.stderr or fetch.stdout or "git fetch failed").strip())
     if branch != _current_branch():
         _ignored_clash(branch)
-        co = _run_git("checkout", branch)
+        co = _move(_ref_of(branch), "checkout", branch)
         if co.returncode != 0:
             raise GitUpdateError((co.stderr or co.stdout or "git checkout failed").strip())
     if not _on_origin(branch):                       # a branch that exists only here has nothing to pull, and nothing to lose
         return {"branch": branch, "before": before, "after": _current_commit(), "updated": False, "requirements": None, "realigned": False,
                 "output": f"origin has no {branch} branch, so there is nothing to pull."}
     _ignored_clash(f"origin/{branch}")
-    pull_proc = _run_git("merge", "--ff-only", f"origin/{branch}")          # already fetched above: a line that drops now changes nothing
+    pull_proc = _move(f"origin/{branch}", "merge", "--ff-only", f"origin/{branch}")          # already fetched above: a line that drops now changes nothing
     realigned = False
     if pull_proc.returncode != 0:
         msg = (pull_proc.stderr or pull_proc.stdout or "git pull failed").strip()
+        if _run_git("merge-base", "--is-ancestor", "HEAD", f"origin/{branch}").returncode == 0:       # nothing stands in the way of it: it could not be written
+            raise GitUpdateError(f"The update could not be written, so nothing was changed.\n\n{msg}")
         # A fast-forward is impossible once upstream history has been rewritten: every
         # local commit is a different hash, so git reports the branches as diverged even
         # though the content matches. Only realign when nothing would actually be lost  - 
@@ -772,7 +792,7 @@ def pull(branch: str | None = None, *, install_deps: bool = False) -> dict:
             clash = sorted((set((mine.stdout or "").split("\n")) & set((theirs.stdout or "").split("\n"))) - {""})
         if clash:
             raise GitUpdateError(f"{msg}\n\nUpdating would overwrite your own file(s) {', '.join(clash[:5])}. Move them first.")
-        reset = _run_git("reset", "--hard", f"origin/{branch}")
+        reset = _move(f"origin/{branch}", "reset", "--hard", f"origin/{branch}")
         if reset.returncode != 0:
             raise GitUpdateError(msg)
         realigned = True
@@ -817,14 +837,14 @@ def checkout(branch: str, *, pull_after: bool = True, install_deps: bool = False
         raise GitUpdateError(f'Branch "{branch}" is not available locally or on origin.')
     if branch != _current_branch():
         _ignored_clash(branch)                              # refused before anything is stashed or moved
-    stashed = _stash_if_dirty(f"switching to {branch}", branch if _run_git("rev-parse", "--verify", "-q", f"refs/heads/{branch}").returncode == 0 else f"origin/{branch}")
+    stashed = _stash_if_dirty(f"switching to {branch}", _ref_of(branch))
 
     def _do():
         before_branch = _current_branch()
         before_commit = _current_commit()
         if branch != before_branch:
             _ignored_clash(branch)
-            co = _run_git("checkout", branch)
+            co = _move(_ref_of(branch), "checkout", branch)
             if co.returncode != 0:
                 raise GitUpdateError((co.stderr or co.stdout or "git checkout failed").strip())
         result = {"branch": branch, "before_branch": before_branch, "before": before_commit}

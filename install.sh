@@ -109,7 +109,38 @@ command -v git >/dev/null || fail "git is still missing."
 find_python || fail "FunUI needs Python 3.10 or newer with its venv module, and none was found."
 command -v ffmpeg >/dev/null || say "Note: ffmpeg is still missing. Pictures work; videos need it."
 
+# An install that was put elsewhere stays there: only a folder named now moves it.
+noted() { "$PY" -c 'import json, sys; print(json.load(open(sys.argv[1], encoding="utf-8")).get(sys.argv[2]) or "")' "$STATE/install.json" "$1" 2>/dev/null || true; }
+if [ -z "${FUNUI_DIR:-}" ]; then
+  WAS="$(noted dir)"
+  if [ -n "$WAS" ] && [ "$WAS" != "$DIR" ] && [ ! -e "$DIR" ] && [ -d "$WAS/.git" ]; then
+    [ -n "${FUNUI_DATA:-}" ] || DATA="$WAS"
+    DIR="$WAS"
+    say "Using the FunUI that is installed in $DIR. Set FUNUI_DIR to install another one."
+  fi
+fi
+if [ -z "${FUNUI_DATA:-}" ] && [ "$(noted dir)" = "$DIR" ]; then
+  WAS="$(noted root)"
+  if [ -n "$WAS" ] && [ "$WAS" != "$DATA" ]; then
+    [ -d "$WAS" ] || fail "Models and results of this install are in $WAS, and that folder is not there now. Connect its disk, or name a folder with FUNUI_DATA."
+    DATA="$WAS"
+    say "Models and results stay in $DATA. Set FUNUI_DATA to use another folder."
+  fi
+fi
+
 # --- the code ------------------------------------------------------------------------------------------
+others() { git -C "$DIR" ls-files --others | sort; }
+# Brings the files of a branch. When that fails halfway (a full disk), what it wrote is taken back, so the code is never a mix of two versions.
+move() {
+  local target="$1" clean own; shift
+  clean="$(git -C "$DIR" status --porcelain --untracked-files=no)"; own="$(others)"
+  git -C "$DIR" "$@" && return 0
+  if [ -z "$clean" ]; then
+    comm -13 <(printf '%s\n' "$own") <(others) | comm -12 - <(git -C "$DIR" ls-tree -r --name-only "$target" | sort) | while IFS= read -r new; do rm -f "$DIR/$new"; done
+    git -C "$DIR" checkout --quiet --force HEAD -- . || true
+  fi
+  return 1
+}
 PART="$DIR.download"               # the download is whole before it gets its real name
 if [ -d "$DIR/.git" ] && [ ! -e "$DIR/.git/index" ] && [ ! -e "$DIR/.venv" ]; then
   OLD="$DIR.unfinished-$(date +%s)"               # a download that was cut off before any file was there
@@ -120,8 +151,13 @@ if [ -d "$DIR/.git" ]; then
   git -C "$DIR" fetch --quiet origin "$BRANCH" || fail "The latest FunUI could not be fetched (no connection, or no branch $BRANCH). The installed copy is unchanged."
   CLASH="$(comm -12 <(git -C "$DIR" ls-files --others --ignored --exclude-standard | sort) <(git -C "$DIR" ls-tree -r --name-only "origin/$BRANCH" | sort))"
   [ -z "$CLASH" ] || fail "Files of your own in $DIR would be overwritten by the update: $(echo "$CLASH" | head -3 | tr '\n' ' '). Move them, then run this again."
-  git -C "$DIR" checkout --quiet "$BRANCH" || fail "$DIR could not be switched to branch $BRANCH (see above). The installed copy is unchanged."
-  git -C "$DIR" merge --quiet --ff-only "origin/$BRANCH" || fail "$DIR is on branch $BRANCH but has changes of its own, so it was not updated to the latest version."
+  move "origin/$BRANCH" checkout --quiet "$BRANCH" || fail "$DIR could not be switched to branch $BRANCH (see above). The installed copy is unchanged."
+  OWN="$(git -C "$DIR" status --porcelain --untracked-files=no)"
+  git -C "$DIR" merge-base --is-ancestor HEAD "origin/$BRANCH" || OWN=commits
+  move "origin/$BRANCH" merge --quiet --ff-only "origin/$BRANCH" || {
+    [ -z "$OWN" ] || fail "$DIR is on branch $BRANCH but has changes of its own, so it was not updated to the latest version."
+    fail "The update could not be written (see above; is the disk full?). The installed copy is unchanged."
+  }
 else
   [ -e "$DIR" ] && fail "$DIR exists and is not a FunUI folder. Move it, or set FUNUI_DIR to another place."
   say "Downloading FunUI into $DIR"

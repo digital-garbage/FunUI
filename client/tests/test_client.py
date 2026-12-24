@@ -757,3 +757,24 @@ def test_a_commit_shortened_to_another_length_is_the_same_commit():
     assert code_sync.lag(Backend(), "milestone", "1a2b3c4d5e") == {"behind": False, "say": ""}
     assert code_sync.switch(Conn(), "milestone", "1a2b3c4d5e", wait=1, poll=0) == {"say": "", "restarting": False, "blocked": False}
     assert "already runs the same code" in code_sync.follow(Backend(), "milestone", "1a2b3c4d5e", moved=False, force=False)["say"]
+
+
+def test_a_line_too_slow_for_a_whole_block_sends_smaller_ones(served, tmp_path, monkeypatch):
+    conn = Connection(served[1], chunk=8 * 2 ** 20)
+    monkeypatch.setattr("client.connection.time.sleep", lambda _s: None)
+    data, real, sizes = os.urandom(5 * 2 ** 20), conn._request, []
+    (tmp_path / "clip.mp4").write_bytes(data)
+
+    def slow(method, path, body=None, *a, **k):
+        if method == "PUT":
+            sizes.append(len(body))
+            if len(body) > 600_000:
+                raise ServerError(0, "not sent in time")
+        return real(method, path, body, *a, **k)
+    monkeypatch.setattr(conn, "_request", slow)
+    sha = conn.upload(tmp_path / "clip.mp4")
+    assert conn.has(sha) == (True, 0) and min(sizes) == 512 * 1024
+    monkeypatch.setattr(conn, "_request", real)
+    (tmp_path / "next.mp4").write_bytes(data[::-1])
+    conn.upload(tmp_path / "next.mp4")
+    assert conn.block > 512 * 1024, "and larger ones again when the line is quick"

@@ -82,8 +82,22 @@ def _old(addon) -> bool:
     return False
 
 
+def _cut_off(addon) -> bool:
+    """True when a package's files are here but not its record, which pip writes last: its install was cut off, so it is installed again.
+    Another build of the package counts (onnxruntime-gpu for onnxruntime)."""
+    from importlib import metadata
+    from . import update
+    plain = lambda n: str(n or "").lower().replace("_", "-")
+    names = [plain((update.parse_requirement(line) or (line.split("@")[0].strip(),))[0]) for line in addon.get("requires") or ()]
+    missing = [name for name in names if update._installed_version(name) is None]
+    if not missing:
+        return False
+    here = {plain(d.name) for d in metadata.distributions()}
+    return any(not any(n == name or n.startswith(name + "-") for n in here) for name in missing)
+
+
 def _present(addon) -> bool:
-    return all(importlib.util.find_spec(m) is not None for m in addon["modules"]) and not _old(addon)
+    return all(importlib.util.find_spec(m) is not None for m in addon["modules"]) and not _old(addon) and not _cut_off(addon)
 
 
 def _read() -> dict | None:

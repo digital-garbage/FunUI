@@ -50,7 +50,7 @@ export function trainStep({ app, session, go, ui }) {
     pickOf("loss", "Loss", "How the error is measured.", opts(["MSE", "L1", "Huber", "SmoothL1"])),
     num("grad_accumulation", "Gradient accumulation", "Steps added up before the weights change: a bigger batch for less memory.", { min: 1, max: 256, step: 1 }),
     pickOf("lora_dtype", "LoRA precision", "How the file is stored.", opts(["bf16", "fp32"])),
-    num("seed", "Seed", "The same seed repeats the same run.", { min: 0, step: 1 }),
+    num("seed", "Seed", "The same seed repeats the same run.", { min: 0, max: Number.MAX_SAFE_INTEGER, step: 1 }),
     flag("gradient_checkpointing", "Save memory (gradient checkpointing)", "Slower, but needs far less memory."),
     num("swap_blocks", "Blocks kept in system memory", "Block swap: this many transformer blocks wait in system memory and come to the card one layer at a time. Slower; each block frees about 0.75 GiB (H3 has 50). 0 keeps the whole model on the card.", { min: 0, max: 128, step: 1 }),
   ] }) });

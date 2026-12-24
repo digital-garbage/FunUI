@@ -455,3 +455,42 @@ def test_a_server_that_is_cut_off_finds_the_training_paused_at_its_last_copy(rig
     assert snap["state"] == "paused" and snap["paused"]["step"] % 5 == 0 and snap["paused"]["step"] == snap["step"] == len(snap["loss"])
     assert (rig.loras / snap["paused"]["preview"]).is_file()
     assert not rig.book.waiting.is_file(), "a stopped run is not offered again"
+
+
+def test_each_run_lists_the_copies_it_saved_itself(rig):
+    runs = []
+    for steps in (4, 6):
+        runs.append(rig.start(request(rig, steps=steps, save_every=2)))
+        assert wait_for(rig, ("done", "error"))["state"] == "done"
+    first, second = (rig.files_of(rig.book.record(r)) for r in runs)
+    assert first == ["mine.safetensors", "mine_step2.safetensors"]
+    assert second == ["mine_2.safetensors", "mine_step2_2.safetensors", "mine_step4.safetensors"]
+    from safetensors.torch import load_file, save_file
+    save_file(load_file(str(rig.loras / "mine.safetensors")), str(rig.loras / "mine_step9.safetensors"))          # from before a file said which run made it
+    assert "mine_step9.safetensors" in rig.files_of(rig.book.record(runs[0]))
+    assert rig.files_of({**rig.book.record(runs[1]), "name": "renamed"}) == second, "a new name of the LoRA hides none of them"
+
+
+def test_a_state_that_does_not_fit_on_the_disk_leaves_nothing_behind(tmp_path, monkeypatch):
+    lora = types.SimpleNamespace(pairs={"a": (torch.zeros(2), torch.zeros(2))})
+    optimizer = types.SimpleNamespace(state_dict=dict)
+    save = lambda: T.L.save_checkpoint(tmp_path, "0" * 12, lora, optimizer, 1, [], [], 0.0)        # noqa: E731
+    save()
+
+    def full(_state, path):
+        path.write_bytes(b"half")
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(T.torch, "save", full)
+    with pytest.raises(OSError):
+        save()
+    assert [p.name for p in tmp_path.iterdir()] == ["0" * 12 + ".pt"], "the good one stays"
+    (tmp_path / ("0" * 12 + ".pt.part")).write_bytes(b"of a server that was cut off")
+    T.L.forget_checkpoint(tmp_path, "0" * 12)
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("bad, words", [({"algorithm": "OFT", "rank": 1}, "rank of 2"), ({"name": "\u0436" * 130}, "too long"), ({"seed": 10 ** 20}, "seed must be"), ({"seed": -1}, "seed must be")])
+def test_settings_that_could_only_fail_at_the_end_are_refused_at_the_start(bad, words):
+    with pytest.raises(T.TrainError, match=words):
+        T.settings_of({"name": "x", **bad})
+    assert T.settings_of({"name": "\u0436" * 90, "algorithm": "OFT", "rank": 2, "seed": T.MAX_SEED})["rank"] == 2

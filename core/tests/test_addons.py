@@ -159,3 +159,35 @@ def test_an_add_on_entry_in_the_wrong_shape_is_set_aside_not_crashed_on(tmp_path
     monkeypatch.setattr(config, "ADDONS_FILE", path)
     path.write_text('{"wanted": [], "failed": "oops"}', encoding="utf-8")
     assert addons._read() is None and (tmp_path / "addons.json.bad").exists()
+
+
+def test_a_package_whose_install_was_cut_off_is_not_present(monkeypatch, tmp_path):
+    from importlib import metadata
+    folder = tmp_path / "halfpack"
+    folder.mkdir()
+    (folder / "__init__.py").write_text("raise ImportError('half of it is missing')\n")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    addon = {"id": "x", "requires": ("halfpack>=1",), "modules": ("halfpack",)}
+    assert addons._present(addon) is False
+    record = tmp_path / "halfpack_gpu-1.2.dist-info"                         # another build of it, whole
+    record.mkdir()
+    (record / "METADATA").write_text("Metadata-Version: 2.1\nName: halfpack-gpu\nVersion: 1.2\n")
+    metadata.MetadataPathFinder.invalidate_caches()
+    assert addons._present(addon) is True
+
+
+def test_the_torch_switch_looks_for_room_where_the_packages_are_too(monkeypatch):
+    import types
+    from core import torch_swap
+    asked = []
+
+    def usage(place):
+        asked.append(str(place))
+        return types.SimpleNamespace(free=0 if "packages" in str(place) else 10 ** 13)
+    monkeypatch.setattr(torch_swap.shutil, "disk_usage", usage)
+    monkeypatch.setattr(torch_swap, "_pip", lambda *a, **k: pytest.fail("nothing is downloaded"))
+    torch = pytest.importorskip("torch")
+    monkeypatch.setattr(torch.version, "cuda", "12.6")
+    monkeypatch.setattr(torch_swap, "_version", lambda p: "2.9.0+cu126" if p == "torch" else None)
+    said = torch_swap.swap(tag="cu130")
+    assert said["installed"] is False and "Not enough free disk" in said["message"], (said, asked)

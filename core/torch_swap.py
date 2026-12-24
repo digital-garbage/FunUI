@@ -19,6 +19,7 @@ import re
 import shutil
 import subprocess
 import sys
+import sysconfig
 import tempfile
 import urllib.request
 from importlib import metadata
@@ -201,8 +202,8 @@ def swap(timeout=3600, tag=None):
     target_major = (tag_cuda(tag) or (13, 0))[0]
     work = tempfile.mkdtemp(prefix="funui_torch_")
     try:
-        if shutil.disk_usage(work).free < NEED_FREE:
-            return {"installed": False, "message": f"Not enough free disk for the download (needs ~{NEED_FREE // 1024 ** 3} GB). Nothing was changed."}
+        if min(shutil.disk_usage(place).free for place in (work, sysconfig.get_path("purelib"))) < NEED_FREE:          # the download lies in one place, the packages in another
+            return {"installed": False, "message": f"Not enough free disk for the download and the packages (each needs ~{NEED_FREE // 1024 ** 3} GB). Nothing was changed."}
         constraints = f"{work}/constraints.txt"
         _constraints(constraints)
         new = _pins(have, tag)

@@ -37,7 +37,7 @@ export function resultsStep({ app, ui }) {
   ] });
 }
 
-const nameOf = (file, rec) => file === rec.lora ? "Finished LoRA" : /_preview(_\d+)?\.safetensors$/.test(file) ? "Last preview" : `Step ${(/_step(\d+)/.exec(file) || [])[1]}`;
+const nameOf = (file, rec) => file === rec.lora ? "Finished LoRA" : /_preview(_\d+)?\.safetensors$/.test(file) ? "Last preview" : `Step ${(/_step(\d+)(?:_\d+)?\.safetensors$/.exec(file) || [])[1]}${/_step\d+_\d+\.safetensors$/.test(file) ? ` (${file})` : ""}`;          // saved twice at one step: told apart by the file
 
 /** Saves a LoRA of the run through the browser, to wherever the person keeps files: an instance's own disk is gone when it is. */
 function downloads(app, ui, rec) {

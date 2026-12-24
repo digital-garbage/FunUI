@@ -43,6 +43,10 @@ What is new in each version, in plain words. Newest first.
 - After a scene was split, its parts can be made shorter, longer or cut again: the next Generate gives every part its own piece of the new video.
 - Carry-over length counts its frames at the rate the model makes them, also when the project plays at another FPS.
 - A button or menu entry whose work fails says why, and tags that could not be written into their training set are offered again.
+- An update, switch or roll back that runs out of disk leaves the old code whole, and works once there is room again.
+- Running the installer again leaves FunUI and its models in the folders they were put in.
+- Files also reach a backend over a very slow line: they are sent in smaller pieces there.
+- The page of a finished LoRA training lists the files of that training only, also after another one with the same name.
 - A module that sits out because it broke a run is named at every Generate until you turn it back on.
 - Taking a picture off all scenes gives each scene back the one it had before, and a reference a scene had by itself stays.
 - A scene with a first or last frame or a reference can be generated without text.

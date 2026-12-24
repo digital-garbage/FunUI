@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Callable, Optional, Tuple
 
 CHUNK = 32 * 1024 * 1024
+SMALL_CHUNK = 512 * 1024        # what a very slow line sends in one go: at 300 s a block that is 2 KB a second
 TIMEOUT = 60
 UPLOAD_RETRIES = 4                          # times a block of an upload is sent again after a cut line
 FIRST = 1024 * 1024     # the first piece, which tells the size
@@ -95,7 +96,7 @@ class Connection:
         """`fingerprint`: the sha256 of the one certificate this server is trusted by (its link carries it). Without one, the usual authorities decide."""
         self.base = base_url.rstrip("/")
         self.key = key
-        self.chunk = chunk
+        self.chunk = self.block = chunk                          # `block`: what an upload sends in one go now; smaller on a line too slow for a whole chunk
         self._download_turn = threading.Lock()
         handlers = [_NoRedirect()]
         if fingerprint:
@@ -223,7 +224,7 @@ class Connection:
                 if should_stop():
                     return sha
                 f.seek(offset)
-                block = f.read(self.chunk)
+                block, began = f.read(min(self.block, self.chunk)), time.monotonic()
                 put = lambda **over: self._request("PUT", f"/api/assets/{sha}?offset={offset}&size={size}", block,       # noqa: E731, B023
                                                    {"Content-Type": "application/octet-stream"}, timeout=300, **over)
                 door = self._door()
@@ -238,9 +239,12 @@ class Connection:
                     failed += 1
                     if exc.status != 0 or failed > UPLOAD_RETRIES:
                         raise
+                    self.block = max(min(SMALL_CHUNK, self.chunk), self.block // 4)           # a block that was not whole in time is lost: less of it next time
                     time.sleep(0.5 * 2 ** (failed - 1))  # a cut line: the same block again, and the server says how much it really holds
                     continue
                 failed = 0
+                if time.monotonic() - began < 10:
+                    self.block = min(self.chunk, self.block * 2)
                 try:
                     answer = json.loads(data or b"{}")
                     if not isinstance(answer, dict):

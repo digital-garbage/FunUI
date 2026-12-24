@@ -580,3 +580,35 @@ def test_a_restart_leaves_out_what_the_code_on_disk_does_not_know(tmp_path):
     (tmp_path / "client" / "__main__.py").write_text('ui.add_argument("--port", type=int)\nui.add_argument("--no-browser")\n')
     assert known_only(now, "client", tmp_path) == ["ui", "--port", "8189", "--no-browser"]
     assert known_only(now, "elsewhere", tmp_path) == now
+
+
+@pytest.mark.parametrize("how", ["pull", "checkout", "rollback"])
+def test_a_disk_that_fills_up_leaves_the_old_code_whole_and_the_next_try_works(cloned, tmp_path, monkeypatch, how):
+    work, _rewrite = cloned
+    seed = tmp_path / "seed"
+    (seed / "a.txt").write_text("newer\n")
+    (seed / "new.txt").write_text("new\n")
+    _git(seed, "add", "-A"), _git(seed, "commit", "-q", "-m", "third"), _git(seed, "branch", "other")
+    _git(seed, "push", "-q", str(tmp_path / "origin.git"), "main", "other")
+    _git(work, "fetch", "-q")
+    if how == "rollback":
+        _git(work, "merge", "-q", "--ff-only", "origin/main")
+        _git(work, "reset", "-q", "--hard", "HEAD~1")                       # one step back; its undo goes forward again
+    (work / "mine.txt").write_text("mine\n")
+    act = {"pull": lambda: update.pull("main"), "checkout": lambda: update.checkout("other"), "rollback": update.rollback}[how]
+    real, before = update._run_git, update._current_commit()
+
+    def full(*args, **kw):
+        if args[0] in ("merge", "reset") or args[:2] == ("checkout", "other"):
+            (work / "new.txt").write_text("ha")
+            (work / "a.txt").write_text("half")
+            return subprocess.CompletedProcess(args, 128, "", "error: unable to write file new.txt: No space left on device")
+        return real(*args, **kw)
+    monkeypatch.setattr(update, "_run_git", full)
+    with pytest.raises(update.GitUpdateError, match="No space left"):
+        act()
+    monkeypatch.setattr(update, "_run_git", real)
+    assert update._current_commit() == before and not update._is_dirty(untracked=False)
+    assert (work / "a.txt").read_text() == "one\n" and not (work / "new.txt").exists() and (work / "mine.txt").read_text() == "mine\n"
+    act()
+    assert (work / "a.txt").read_text() == "newer\n" and (work / "new.txt").read_text() == "new\n"

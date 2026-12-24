@@ -37,6 +37,8 @@ RANGES = {"steps": (1, 100000), "learning_rate": (1e-7, 1.0), "rank": (1, 128), 
           "save_every": (0, 100000)}
 CHOICES = {"start": ("start", "middle"), "lora_dtype": ("bf16", "fp32"),
            "optimizer": tuple(L.OPTIMIZERS), "loss": tuple(L.LOSSES), "algorithm": ("LoRA", "LoHa", "LoKr", "OFT")}
+MAX_SEED = 2 ** 53 - 1          # what the page can hold as a whole number
+MAX_NAME = 200                  # bytes: a file name holds 255, and "_step100000_2.safetensors.part" has to fit behind it
 FLAGS = ("gradient_checkpointing",)
 TEXTS = ("name", "trigger", "postfix", "resume", "text_precision")
 
@@ -96,8 +98,8 @@ def settings_of(raw) -> dict:
             if v != int(v):
                 raise TrainError(f"{key} must be a whole number.")
             out[key] = int(v)
-    if isinstance(out["seed"], bool) or not isinstance(out["seed"], int) or out["seed"] < 0:
-        raise TrainError("seed must be a whole number, 0 or more.")
+    if isinstance(out["seed"], bool) or not isinstance(out["seed"], int) or not 0 <= out["seed"] <= MAX_SEED:
+        raise TrainError(f"seed must be a whole number from 0 to {MAX_SEED}.")
     for key, options in CHOICES.items():
         if out[key] not in options:
             raise TrainError(f"{key} is one of {', '.join(options)}.")
@@ -105,6 +107,10 @@ def settings_of(raw) -> dict:
         raise TrainError("text_precision is fp32, bf16 or fp16.")
     if not out["name"].strip():
         raise TrainError("Give the LoRA a name.")
+    if len(L.safe_stem(out["name"]).encode("utf-8")) > MAX_NAME:
+        raise TrainError("The name of the LoRA is too long for a file. Make it shorter.")
+    if out["algorithm"] == "OFT" and out["rank"] < 2:
+        raise TrainError("OFT needs a rank of 2 or more: with 1 it cannot change the model.")
     return out
 
 
@@ -272,20 +278,12 @@ class Trainer:
 
     def files_of(self, record) -> list:
         """The files a run left in the loras folder: its finished LoRA, the copies saved along the way (name_stepN) and its preview."""
-        import re
-        name = (record or {}).get("name") or ""
-        stem = L.safe_stem(name)
-        pattern = re.compile(rf"{re.escape(stem)}_(step(\d+)|preview)(_\d+)?\.safetensors")
-        try:
-            found = {p.name for p in self.loras.iterdir() if p.is_file() and pattern.fullmatch(p.name)}
-        except OSError:
-            found = set()
-        final = (record or {}).get("lora") or ""
+        record = record or {}
+        found = L.copies_of(self.loras, record.get("run") or "", L.safe_stem(record.get("name") or ""))
+        final = record.get("lora") or ""
         if final and (self.loras / final).is_file():
-            found.add(final)
-        step = lambda f: pattern.fullmatch(f).group(2)
-        order = lambda f: (0, 0, f) if f == final else (1, int(step(f)), f) if step(f) else (2, 0, f)
-        return sorted(found, key=order)
+            found.setdefault(final, None)
+        return sorted(found, key=lambda f: (0, 0, f) if f == final else (1, found[f], f) if found[f] is not None else (2, 0, f))
 
     def lora_path(self, name: str):
         p = self.loras / name
@@ -298,8 +296,8 @@ class Trainer:
         except Exception:                                      # noqa: BLE001 -- the file is there either way; the list catches up on the next look
             log.exception("could not look at the model folders after saving a LoRA")
 
-    def _save(self, state: dict, name: str, cfg: dict, set_name: str, preview_of: str = "") -> str:
-        meta = {"software": "FunUI", "training_set": set_name, "algorithm": cfg["algorithm"], "rank": cfg["rank"], "steps": cfg["steps"], "trigger": cfg["trigger"]}
+    def _save(self, state: dict, name: str, cfg: dict, set_name: str, run: str, preview_of: str = "") -> str:
+        meta = {"software": "FunUI", "run": run, "training_set": set_name, "algorithm": cfg["algorithm"], "rank": cfg["rank"], "steps": cfg["steps"], "trigger": cfg["trigger"]}
         if preview_of:
             meta["preview_of"] = preview_of
         file = L.save_lora(self.loras, state, name, meta, over=next(iter(L.previews_of(self.loras, preview_of)), None))
@@ -428,11 +426,11 @@ class Trainer:
         say("Training", "training")
         state, paused = self._learn(adapter, data, cfg, run, set_name, resume)
         if paused is not None:
-            preview = self._save(state, f"{cfg['name']}_preview", cfg, set_name, preview_of=run)
+            preview = self._save(state, f"{cfg['name']}_preview", cfg, set_name, run, preview_of=run)
             book.paused(paused.reason, paused.step, preview)
             log.info("paused at step %d (%s); the LoRA so far is %s", paused.step, paused.reason, preview)
             raise paused
-        file = self._save(state, cfg["name"], cfg, set_name)
+        file = self._save(state, cfg["name"], cfg, set_name, run)
         self.discard(run)
         book.finish("done", lora=file)
 
@@ -494,7 +492,7 @@ class Trainer:
                     done = step + 1
                     if done < steps:
                         if save_every and done % save_every == 0:
-                            name = self._save(lora.state(), f"{cfg['name']}_step{done}", cfg, set_name)
+                            name = self._save(lora.state(), f"{cfg['name']}_step{done}", cfg, set_name, run)
                             log.info("saved %s at step %d", name, done)
                             keep(done)
                             book.bank(done, name)          # a server that is cut off from here on finds this training paused at this step

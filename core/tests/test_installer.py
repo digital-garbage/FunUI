@@ -55,3 +55,40 @@ def test_a_first_download_that_was_cut_off_is_started_again(machine):
     assert (here / "client" / "__main__.py").exists() and not (where / "FunUI.download").exists()
     assert len(list(where.glob("FunUI.unfinished-*"))) == 1
     assert run(FUNUI_DIR=str(here)).returncode == 0
+
+
+def test_running_it_again_leaves_the_code_and_the_models_where_they_were_put(machine):
+    import json
+    where, home, run = machine
+    big, app = where / "big disk", where / "elsewhere"
+    note = lambda: json.loads((home / ".funui" / "install.json").read_text())        # noqa: E731
+    assert run(FUNUI_DIR=str(app), FUNUI_DATA=str(big)).returncode == 0
+    again = run()
+    assert again.returncode == 0, again.stdout + again.stderr
+    assert (note()["dir"], note()["root"]) == (str(app), str(big)) and not (home / "FunUI").exists()
+    big.rename(where / "unplugged")
+    gone = run()
+    assert gone.returncode != 0 and "not there now" in gone.stderr and note()["root"] == str(big)
+    assert run(FUNUI_DATA=str(app)).returncode == 0 and note()["root"] == str(app), "a folder named now is taken"
+
+
+def test_an_update_that_cannot_be_written_leaves_the_installed_copy_whole(machine, tmp_path):
+    where, home, run = machine
+    here, repo = where / "FunUI", where / "repo"
+    assert run(FUNUI_DIR=str(here)).returncode == 0
+    git = lambda *a: subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", *a], cwd=repo, check=True, capture_output=True)        # noqa: E731
+    (repo / "client" / "__main__.py").write_text("print('newer')\n")
+    (repo / "new.txt").write_text("new\n")
+    git("add", "-A"), git("commit", "-qm", "two")
+    fake = where / "bin"
+    fake.mkdir()
+    real = shutil.which("git")
+    (fake / "git").write_text(f"""#!/usr/bin/env bash
+for a in "$@"; do if [ "$a" = merge ]; then echo half > "{here}/new.txt"; echo half > "{here}/client/__main__.py"; echo "No space left on device" >&2; exit 128; fi; done
+exec "{real}" "$@"
+""")
+    (fake / "git").chmod(0o755)
+    got = run(FUNUI_DIR=str(here), PATH=f"{fake}:{os.environ['PATH']}")
+    assert got.returncode != 0 and "could not be written" in got.stderr
+    assert not (here / "new.txt").exists() and "the app runs" in (here / "client" / "__main__.py").read_text()
+    assert run(FUNUI_DIR=str(here)).returncode == 0 and "newer" in (here / "client" / "__main__.py").read_text()
