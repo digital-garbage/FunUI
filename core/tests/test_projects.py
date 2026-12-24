@@ -837,3 +837,19 @@ def test_what_scenes_had_before_a_picture_for_all_is_kept_through_a_save():
     p = projects.Project.from_dict({"before_all": {**before, "junk": 3}})
     assert p.before_all == before and projects.Project.from_dict(p.to_dict()).before_all == before
     assert projects.Project.from_dict({"before_all": "x"}).before_all == {}
+
+
+def test_what_a_newer_version_wrote_is_saved_again_as_it_came():
+    raw = projects.Project(id="p" * 12, name="x", scenes=[projects.Scene(id="s" * 12, text="a")]).to_dict()
+    assert "newer" not in raw and "newer" not in raw["scenes"][0]
+    raw["future"], raw["scenes"][0]["lens"] = {"a": 1}, 35
+    again = projects.Project.from_dict(projects.Project.from_dict(raw).to_dict()).to_dict()
+    assert again["future"] == {"a": 1} and again["scenes"][0]["lens"] == 35 and "newer" not in again
+
+
+def test_a_hand_edited_project_opens_and_every_scene_keeps_to_itself():
+    got = projects.Project.from_dict({"scenes": [{"id": "s" * 12, "text": "a"}, {"id": "s" * 12, "text": "b"}],
+                                      "audio_tracks": [{"kind": "separated", "pinned_media": "a", "pinned_dur": 1, "scene_id": []}],
+                                      "scene_variants": {"s": "no list", "t": [1, {"media": {}}]}, "scene_renders": {"s": 3}})
+    assert got.scenes[0].id == "s" * 12 != got.scenes[1].id and [s.text for s in got.scenes] == ["a", "b"]
+    assert got.audio_tracks[0]["kind"] == "detached" and got.scene_variants == {"t": [{"media": {}}]} and got.scene_renders == {}

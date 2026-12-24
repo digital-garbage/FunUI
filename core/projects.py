@@ -22,7 +22,7 @@ import json
 import re
 import time
 import uuid
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 
 from . import aside, config, legacy, media
 
@@ -218,6 +218,8 @@ class Scene:
     gap_after_sec: float = 0.0
     #: Gone from the plan but its generated clip stays on the timeline.
     removed_from_plan: bool = False
+    #: Fields of the file that this version does not know (a newer FunUI wrote them): saved again as they came, so going back a version loses nothing.
+    newer: dict = field(default_factory=dict)
 
     def eff_frames(self, project: "Project") -> int:
         """How many frames this clip runs. Only the "timeline"/"custom" modes use the scene's
@@ -269,6 +271,7 @@ class Scene:
             source_dur=_num(d.get("source_dur"), None, 0.0, 10 ** 6),
             gap_after_sec=_num(d.get("gap_after_sec"), 0.0, 0.0, 10 ** 5),
             removed_from_plan=_bool(d.get("removed_from_plan")),
+            newer=_newer(d, Scene),
         )
 
 
@@ -442,6 +445,8 @@ class Project:
     #: Cut order (scene ids in TIMELINE order), empty = follow the plan; True once reordered by hand.
     timeline_order: list = field(default_factory=list)
     timeline_manually_ordered: bool = False
+    #: As in Scene: what a newer FunUI wrote into the file.
+    newer: dict = field(default_factory=dict)
 
     def _detach_saved_audio(self) -> None:
         """Keep the source and absolute position of tracks separated in older versions."""
@@ -453,7 +458,8 @@ class Project:
             if duration <= 0:
                 continue
             start_in = _num(track.get("pinned_in_sec", track.get("source_in_sec")), 0.0, 0.0)
-            scene = scenes.get(track.pop("scene_id", None))
+            owner = track.pop("scene_id", None)
+            scene = scenes.get(owner) if isinstance(owner, str) else None
             if scene is not None:
                 scene.audio_separated, scene.audio_volume = False, 0.0
             track.update(kind="detached", source_in_sec=start_in, source_dur=duration,
@@ -504,17 +510,33 @@ class Project:
             before_all={k: v for k, v in _blob(d.get("before_all"), dict).items() if isinstance(v, dict)},
             video_input=_clean_video_input(d.get("video_input")),
             video_input_from=d.get("video_input_from") if d.get("video_input_from") in ("auto", "project", "scene") else "auto",
-            scene_renders=_blob(d.get("scene_renders"), dict),
-            scene_variants=_blob(d.get("scene_variants"), dict),
+            scene_renders={k: v for k, v in _blob(d.get("scene_renders"), dict).items() if isinstance(v, dict)},
+            scene_variants={k: [t for t in v if isinstance(t, dict)] for k, v in _blob(d.get("scene_variants"), dict).items() if isinstance(v, list)},
             past_ratings=_dicts(d.get("past_ratings")),
             timeline_order=[i for i in _blob(d.get("timeline_order"), list) if is_token(i)],
             timeline_manually_ordered=_bool(d.get("timeline_manually_ordered")),
+            newer=_newer(d, Project),
         )
+        seen = set()
+        for scene in project.scenes:                     # two scenes of one id would share every edit: the later one gets its own
+            if scene.id in seen:
+                scene.id = _new_id()
+            seen.add(scene.id)
         project._detach_saved_audio()
         return project
 
     def to_dict(self) -> dict:
-        return asdict(self)
+        out = asdict(self)
+        for part in (out, *out["scenes"]):
+            for key, value in part.pop("newer").items():
+                part.setdefault(key, value)
+        return out
+
+
+def _newer(raw: dict, kind) -> dict:
+    """The entries of a saved `kind` (Project or Scene) that this version has no field for."""
+    known = {f.name for f in fields(kind)}
+    return _blob({k: v for k, v in raw.items() if isinstance(k, str) and k not in known}, dict)
 
 
 def _dir():

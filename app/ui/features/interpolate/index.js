@@ -49,7 +49,7 @@ export default {
         const can = job ? { rtx: true } : await app.api.frameGeneration().catch(() => null);
         if (!pressed && can && !can.rtx && noCardIn(can)) return;               // Settings shows it greyed and says why; there is nothing to do about it
         if (!can || !can.rtx)
-          return void (pressed ? suggest() : told || (told = true, c.toast.warn({ text: `${RTX} is not available on this machine (or is switched off in Settings ▸ Models & Pipeline). Interpolate "always" is skipped.` })));       // once, not at every render
+          return void (pressed ? suggest() : (can && told) || (told = Boolean(can), c.toast.warn({ text: `Interpolate "always" is skipped: ${(can && can.why) || "the backend does not answer"}` })));       // once, not at every render
         if (!job) c.toast.info({ text: `Interpolating with ${RTX}…` });
         const out = await (job ? follow(app.api, job) : interpolate(app.api, media, opts(), undefined, pid));
         derived(media, out, "interpolate");

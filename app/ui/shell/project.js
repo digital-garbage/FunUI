@@ -278,7 +278,7 @@ export function createProject({ onChange, onError, onOpen, onStep, onSaved, onJo
     /** The most recent project, or a new one when there are none. */
     get recent() { return recent; },
 
-    async start() {
+    async start(tell = () => {}) {
       // Guarded like open/newProject/importProject, and for the same reason:
       // the page's own handlers (the File menu, the hidden file input) are
       // wired up by build() well before this is awaited, and both of start()'s
@@ -289,11 +289,22 @@ export function createProject({ onChange, onError, onOpen, onStep, onSaved, onJo
       const found = await list();
       if (mine !== generation) return project;
       recent = found;
-      const opened_ = found.length ? await read(found[0].id) : await create("Untitled");
+      let opened_ = null;
+      const closed = [];
+      for (const one of found) {
+        try { opened_ = await read(one.id); break; } catch (err) {
+          if (!(err.status >= 400 && err.status < 500)) throw err;          // the server does not answer: the next project would fail too
+          closed.push(one.name || "Untitled");
+        }
+        if (mine !== generation) return project;
+      }
+      const made = !opened_;
+      if (made) opened_ = await create("Untitled");
       if (mine !== generation) return project;
       project = synced(opened_);
-      fresh = !found.length;
-      if (!found.length) recent = [{ id: project.id, name: project.name }];
+      fresh = made;
+      if (made) recent = [{ id: project.id, name: project.name }, ...found];
+      if (closed.length) tell(`${closed.map((n) => `“${n}”`).join(", ")} could not be opened: the project file cannot be read. It was kept, and the Log names it.`);
       selected = (project.scenes || [])[0]?.id ?? null;
       forget();                           // a project just opened has no past
       opened();

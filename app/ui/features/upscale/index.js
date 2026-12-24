@@ -39,9 +39,10 @@ export default {
     /** Start an upscale with the engine that is set, and wait for it. -> the larger video, or null when there is nothing to upscale with (said here). */
     async function begin(media, pressed, pid, giveUp) {
       // RTX only counts when this machine has it on right now: a project saved elsewhere may still say "rtx"
-      if (rtxOn() && !(await app.api.upscaleModels().then((r) => Boolean(r.rtx)).catch(() => false))) {
+      const offer = rtxOn() ? await app.api.upscaleModels().catch(() => null) : null;
+      if (rtxOn() && !(offer && offer.rtx)) {
         giveUp();
-        c.toast.warn({ text: `${RTX} is not available on this machine (or is switched off in Settings ▸ Models & Pipeline). Pick Upscale model as the Engine in Settings ▸ Editor.` });
+        c.toast.warn({ text: offer && offer.why ? `Not upscaled with ${RTX}: ${offer.why} Or pick Upscale model as the Engine in Settings ▸ Editor.` : "Not upscaled: the backend does not answer." });
         return null;
       }
       const model = rtxOn() ? RTX : p.pref("upscaleModel", "");

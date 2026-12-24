@@ -304,7 +304,12 @@ export default {
       setRun({ message: "Stopping" });
       refreshLive();
       if (ui.run.state === "previewing") { ui.stopAfterPreview = true; if (ui.previewRuns) { try { app.generate.cancel(); } catch { /* it was over */ } } }       // a preview that still waits for another run must not end that run
-      try { await api.trainStop(); } catch { /* it ends anyway */ }
+      try { await api.trainStop(); } catch (err) {
+        ui.stopAfterPreview = false;
+        setRun({ message: "" }); draw();
+        c.toast.warn({ text: `The training was not stopped: ${err.message} Try again when the backend answers.` });
+        return;
+      }
       if (ui.run.state === "queued" || waiting) { setRun({ active: false, state: "stopped", message: "" }); draw(); }
     }
     async function pause() {

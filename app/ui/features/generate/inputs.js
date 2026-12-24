@@ -9,6 +9,11 @@ import { activeVideoInput, videoInputJson } from "../../shell/video_input.js";
 const TIMED_LINE = /^\s*&\s*((?:\d+:\d{1,2}(?:\.\d+)?|\d+(?:\.\d+)?\s*s?)\s*:\s*\S.*)$/;      // "&" marks it: no prompt line is ever taken for a time
 
 /** Whether a lone "sh" in a prompt becomes the next "[Shot N]" (a project switch, kept with the project). */
+/** What the finished prompt of a scene is made from, as the server's expansion takes it: the subject texts of its references (`before`), its prefix, `text`, the postfix, $variables. */
+export const craft = (scene, project, text, before = []) => ({ text, anchor: [...before, anchorOf(scene, project)].filter((x) => x && String(x).trim()).join(" "), postfix: project.postfix,
+  postfix_enabled: project.postfix_enabled, variables: project.variables, shot_numbers: shotNumbers(project) });
+/** The texts features put before a scene's prompt. One that fails is left out. */
+export const textsBefore = (app, scene, project) => (app.promptPrefix || []).flatMap((f) => { try { return f(scene, project); } catch { return []; } });
 export const shotNumbers = (project) => ((project && project.editor_settings) || {}).shot_numbers === true;
 
 /** A scene's text split into the prompt itself and its timed lines ("&10: ..." or "&1:30: ..."), each without its "&". */
@@ -110,7 +115,7 @@ export async function buildInputs({ project, scene, slots, expand, frames, words
     const text = sceneText;
     // The enhancer's "only my own text" mode needs to know where the global prefix and postfix sit in the finished prompt.
     const own = (slots || []).filter((s) => s.node === "FunUIEnhancePrompt" && ((raw[s.id] || {}).scope ?? (s.inputs || {}).scope) === "own");
-    const body = typeof words === "string" ? { text: words } : await expand({ text, anchor: [...prefix, anchorOf(scene, project)].filter((x) => x && String(x).trim()).join(" "), postfix: project.postfix, postfix_enabled: project.postfix_enabled, variables: project.variables, shot_numbers: shotNumbers(project), ...(own.length ? { parts: true } : {}) })
+    const body = typeof words === "string" ? { text: words } : await expand({ ...craft(scene, project, text, prefix), ...(own.length ? { parts: true } : {}) })
       .catch(() => null);         // a failing prompt-craft feature must not block the run: send what was typed
     put(prompt.slot, prompt.role.input, body && typeof body.text === "string" ? body.text : text);
     if (!(body && typeof body.text === "string")) failedExpand = true;
@@ -138,11 +143,10 @@ export async function buildInputs({ project, scene, slots, expand, frames, words
   // Streaming's timed prompts are prompts too: each line's words get what the scene's prompt gets (anchor and prefix, shortcuts,
   // $variables, postfix). The "30:" in front of a line stays as it is. The setting lives in the menus' settings tree (or on a card of
   // its own where a pipeline gives the feature one).
-  const anchorText = [...prefix, anchorOf(scene, project)].filter((x) => x && String(x).trim()).join(" ");
   const expandTimed = async (typed) => (await Promise.all(String(typed).split("\n").map(async (line) => {
     const m = /^(\s*(?:\d+:\d{1,2}(?:\.\d+)?|\d+(?:\.\d+)?\s*s?)\s*:\s*)(\S.*)$/.exec(line);
     if (!m) return line;
-    const got = await Promise.resolve().then(() => expand({ text: m[2], anchor: anchorText, postfix: project.postfix, postfix_enabled: project.postfix_enabled, variables: project.variables, shot_numbers: shotNumbers(project) })).catch(() => null);      // the line goes as typed
+    const got = await Promise.resolve().then(() => expand(craft(scene, project, m[2], prefix))).catch(() => null);      // the line goes as typed
     return got && typeof got.text === "string" ? `${m[1]}${got.text.replace(/\s*\n\s*/g, " ")}` : line;
   }))).join("\n");
   const withScene = (typed) => [String(typed || ""), ...(streamingOn ? sceneTimed : [])].filter((x) => x.trim()).join("\n");

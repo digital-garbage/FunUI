@@ -93,7 +93,11 @@ recheck = result.recheck;
 recheck();                    // the list may have come while the features were loading
 settings.addButton();
 app.maintenance.unread();
-app.project.start().catch((err) => console.warn("could not open a project:", err.message));
+const openFirst = () => app.project.start((text) => c.notice.post({ id: "project-unread", tone: "warn", title: "A project could not be opened", text })).catch((err) => {
+  const said = c.notice.post({ id: "no-project", tone: "warn", title: "No project is open", text: `Your projects could not be opened: ${err.message}`,
+    action: c.button.sm({ label: "Try again", onClick: () => { said.remove(); openFirst(); } }) });
+});
+openFirst();
 // A field that saves when it is left (a name, a number) is left first: what is typed in it is an edit too.
 app.dom.onWindow("pagehide", () => { app.dom.blur(); project.leave(); });
 // The last edit of a big project needs the page a moment longer: the browser asks before closing, and the save finishes meanwhile.

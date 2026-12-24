@@ -87,17 +87,18 @@ export function makeSession(api) {
     s.name = name || "";
     s.doc = null;
     if (name) {
-      try { s.doc = await api.trainSet(name); s.error = ""; } catch (err) { s.error = err.message; s.name = ""; }
+      try { const doc = await api.trainSet(name); if (s.name !== name) return; s.doc = doc; s.error = ""; } catch (err) { if (s.name !== name) return; s.error = err.message; s.name = ""; }          // another set was opened meanwhile: this answer is not its
     }
     emit();
   };
   /** Take the server's version of the open set (after it changed there). */
-  s.reload = async () => { await s.flush(); if (s.name && !queued) { try { s.doc = await api.trainSet(s.name); } catch (err) { s.error = err.message; } } await s.refresh(); };
+  s.reload = async () => { await s.flush(); if (s.name && !queued) { const name = s.name; try { const doc = await api.trainSet(name); if (s.name === name && !queued) s.doc = doc; } catch (err) { if (s.name === name) s.error = err.message; } } await s.refresh(); };
   s.add = async (entries) => {
     if (!s.name) throw new Error("Make or pick a set first.");
     await s.stored();
-    const out = await api.trainAdd(s.name, entries);
-    s.doc = out.set;
+    const name = s.name, had = new Set(((s.doc || {}).items || []).map((i) => i.id)), out = await api.trainAdd(name, entries);
+    if (s.name === name && s.doc && (queued || sending)) s.edit((doc) => doc.items.push(...out.set.items.filter((i) => !had.has(i.id))));          // edited meanwhile: the edit and what was added both stay
+    else if (s.name === name) s.doc = out.set;
     await s.refresh();
     return out.added;
   };

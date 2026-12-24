@@ -1,7 +1,8 @@
 // The Project tab: what the whole project makes.
 import { composer as c } from "../../composer/composer.js";
-import { anchorOf, DRIVEN, isVideoClip, segments, snapFrames } from "../../shell/scenes.js";
+import { DRIVEN, isVideoClip, segments, snapFrames } from "../../shell/scenes.js";
 import { gridOf, makesPictures, modelRate, sizeOf } from "../../shell/frame_grid.js";
+import { craft, splitTimed, textsBefore } from "../generate/inputs.js";
 import { group } from "./scene.js";
 import { projectVideoInput } from "./videoinput.js";
 import { fold } from "./fold.js";
@@ -34,14 +35,14 @@ const videoControls = (p, slots, free) => (slots || []).flatMap((slot) => (slot.
 const num = (p, label, key, fallback, hint) => ({ key, label, field: c.field.default({ label, hint, control: c.number.md({ label, min: 1, max: key === "frame_rate" ? 1000 : 16384, step: 1, precision: 0,
   value: p.project[key] || fallback, onChange: (v) => p.setField(key, v) }) }) });
 
-/** What each shot's prompt becomes at generation (anchor + shortcuts + $variables + postfix), asked for on demand. */
-function splitPreview(p, api) {
+/** What each shot's prompt becomes at generation (subject texts, prefix, shortcuts, $variables, postfix; the enhancer comes later), asked for on demand. */
+function splitPreview(p, app) {
   const out = c.region.stack({ gap: "xs" });
   const show = async () => {
     out.set([c.hint.busy({ text: "Working…" })]);
     try {
       const open = p.project, roots = open.scenes.filter((s) => !s.excluded && !(s.cut_offset_frames > 0) && !(s.source && s.source.type === "video"));
-      const lines = await Promise.all(roots.map(async (s, i) => ({ n: open.scenes.indexOf(s) + 1, text: (await api.expandPrompt({ text: s.text || "", anchor: anchorOf(s, open), postfix: open.postfix, postfix_enabled: open.postfix_enabled, variables: open.variables, shot_numbers: (((p.project || {}).editor_settings || {}).shot_numbers === true) })).text })));
+      const lines = await Promise.all(roots.map(async (s, i) => ({ n: open.scenes.indexOf(s) + 1, text: (await app.api.expandPrompt(craft(s, open, splitTimed(s.text || "").text, textsBefore(app, s, open)))).text })));
       out.set(lines.length ? lines.map((l) => c.field.default({ label: `S${l.n}`, control: c.text.sm({ text: l.text || "(empty)" }) })) : [c.hint.default({ text: "No scenes to preview." })]);
     } catch (err) { out.set([c.hint.default({ text: `Could not build the preview: ${err.message}` })]); }
   };
@@ -139,6 +140,6 @@ export function projectRows(p, slots, api, app = {}) {
     ...projectVideoInput(p, sizeOf(open, slots, [0, 0])),
     fold("project-export", "Final render size", [c.field.default({ label: "Size taken from", place: "below", hint: "The size of the exported video: the first clip's, the project's, or any rendered clip's own.", control: c.select.md({ label: "Final render size", options: sizes(open, slots), value: open.export_size_from || "",
       onChange: (v) => p.setField("export_size_from", v) }) })], open.export_size_from === "project" ? "The project's" : open.export_size_from ? "A clip's" : "First clip's"),
-    fold("project-split", "Split preview", [c.hint.default({ text: "The prompt each shot is generated with." }), splitPreview(p, api)]),
+    fold("project-split", "Split preview", [c.hint.default({ text: "The prompt each shot is generated with. When Enhance prompt is on, the language model rewrites this text first." }), splitPreview(p, app)]),
   ];
 }

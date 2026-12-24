@@ -31,6 +31,8 @@ What is new in each version, in plain words. Newest first.
 - Training takes webm and mkv clips, and 24-bit and 8-bit sound, as they are.
 - Undo never takes a finished video off the timeline: it only takes back your own edits. A scene you removed while it was being made comes back with its video. Undo and Redo leave the playhead and the playing preview where they are, also in a project whose generated files are gone.
 - Settings lists only the modules the picked model can use: with Stable Diffusion 1.5 or H3-Image the ones for video are not there, and their settings wait for the next video model.
+- Split preview on the Project tab shows the subject texts of references too, exactly as Generate sends them.
+- When a project cannot be opened at the start, FunUI says which one and opens the next. A project saved by a newer FunUI keeps what that version added, also after Roll back.
 - A picked LoRA, Decode-only VAE or Predictor file is found again after another file of the same name was added or removed. When a name could mean two files, FunUI asks which.
 - A training set or a list of cut words that cannot be read is copied aside and named in the Log, and nothing is written over it.
 - LoRAs for Stable Diffusion 1.5 that were saved with Diffusers names work in full.

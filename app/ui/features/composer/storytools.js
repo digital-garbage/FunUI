@@ -38,7 +38,7 @@ export function variablesPanel(app, own) {
   const freeName = () => { const used = new Set(rows().map((v) => v.name)); let n = 1; while (used.has(n > 1 ? `name${n}` : "name")) n += 1; return n > 1 ? `name${n}` : "name"; };          // two of one name: only the last would count
   const toNew = () => { const names = page.node.querySelectorAll("input"), last = names[names.length - 1]; if (last) { last.focus(); last.select(); } };          // the new row is the last one: its name is ready to be typed
   const draw = () => { shown = JSON.stringify([p.project && p.project.id, rows()]); page.set([
-    c.toolbar.default({ items: [c.hint.default({ text: "Write $name in a prompt; it becomes the variable's text when you generate." })],
+    c.toolbar.default({ items: [c.hint.default({ text: "Write $name in a prompt; it becomes the variable's text when you generate. A name has letters A to Z, digits and _ only." })],
       trailing: [c.button.sm({ label: "+ Add variable", tone: "ghost", disabled: !p.project, onClick: () => { write([...rows(), { name: freeName(), value: "" }]); draw(); toNew(); } })] }),
     c.list.columns({ columns: ["Name", "Value"], empty: "No variables yet.", onRemove: (_, i) => { write(rows().filter((_v, k) => k !== i)); draw(); },
       items: rows().map((v, i) => { const name = c.input.sm({ label: "Name", value: v.name, placeholder: "needs a name", onCommit: (x) => { const l = clone(rows()); l[i].name = variableName(x, l.filter((_, k) => k !== i).map((o) => o.name)); const other = l[i].name !== x; write(l); if (other) name.setValue(l[i].name); } });

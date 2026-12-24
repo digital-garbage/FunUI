@@ -6,17 +6,10 @@ const MAX_WORDS = 16;
 export async function highlightText(scene, app) {
   if (typeof scene.render.expandedText === "string") return { text: scene.render.expandedText };
   const typed = scene.render.text ?? scene.root.text ?? "";
-  const { anchorOf } = await import("../../shell/scenes.js");
-  const { shotNumbers, splitTimed } = await import("../generate/inputs.js");
+  const { craft, splitTimed, textsBefore } = await import("../generate/inputs.js");
   const project = app.project.project;
   try {
-    const prefix = (app.promptPrefix || []).flatMap((fn) => fn(scene.root, project));
-    const result = await app.api.expandPrompt({
-      text: splitTimed(typed).text,
-      anchor: [...prefix, anchorOf(scene.root, project)].filter((x) => x && String(x).trim()).join(" "),
-      postfix: project.postfix, postfix_enabled: project.postfix_enabled,
-      variables: project.variables, shot_numbers: shotNumbers(project),
-    });
+    const result = await app.api.expandPrompt(craft(scene.root, project, splitTimed(typed).text, textsBefore(app, scene.root, project)));
     if (typeof result?.text === "string") {
       return { text: result.text, note: "Rebuilt with current settings. Random choices may differ from this take." };
     }

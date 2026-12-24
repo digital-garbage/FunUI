@@ -127,3 +127,28 @@ test("a save that failed is tried again without another edit, and a deleted proj
     assert.equal(p.project.id, "b");
   } finally { t.mock.timers.reset(); globalThis.fetch = real; }
 });
+
+test("a project that cannot be read is named and the next one is opened; a server that is silent opens nothing new", async () => {
+  const real = globalThis.fetch;
+  const said = [], made = [];
+  let list = [{ id: "bad", name: "Holiday" }, { id: "b", name: "B" }], status = 404;
+  globalThis.fetch = async (path, init = {}) => {
+    const ok = (body) => ({ ok: true, status: 200, json: async () => body });
+    if (init.method === "POST") { made.push(path); return ok({ id: "new", name: "Untitled", scenes: [], updated_at: 1 }); }
+    if (path.endsWith("/projects")) return ok({ projects: list });
+    if (path.endsWith("/bad")) return { ok: false, status, json: async () => ({ problems: ["no such project"] }) };
+    return ok({ id: "b", name: "B", scenes: [], updated_at: 1 });
+  };
+  try {
+    const start = async () => { const p = createProject({ onError() {} }); await p.start((text) => said.push(text)); return p; };
+    assert.equal((await start()).project.id, "b");
+    assert.match(said[0], /“Holiday” could not be opened/);
+    list = [list[0]];
+    const p = await start();
+    assert.equal(p.project.id, "new");
+    assert.deepEqual(p.recent.map((x) => x.id), ["new", "bad"], "the unreadable one stays in the list");
+    status = 502;
+    await assert.rejects(start());
+    assert.equal(made.length, 1, "no empty project is made because the server did not answer");
+  } finally { globalThis.fetch = real; }
+});

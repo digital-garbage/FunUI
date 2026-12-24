@@ -7,7 +7,7 @@ import { openHelper } from "./window.js";
 test("after a scene was added the model is told the new numbers, and its next change lands on the scene it means", async () => {
   setupDom();
   try {
-    const project = { id: "p", frame_rate: 24, num_frames_per_scene: 97, scenes: [{ id: "a", text: "a dog runs" }, { id: "b", text: "it stops" }] }, told = [];
+    const project = { id: "p", frame_rate: 24, num_frames_per_scene: 97, scenes: [{ id: "a", text: "a dog runs" }, { id: "b", text: `it stops${" and".repeat(10)} 🐶 and more` }] }, told = [];
     let hear = null, end = null;
     const app = { project: { project, pref: () => undefined, edit: (fn) => fn(project) }, pipeline: { slots: () => [{ node: "FunUIEnhancePrompt", inputs: { engine_model: "a/b::q.gguf" } }] },
       api: { enhancerEditDecision: async (id, allow, failed, more) => { told.push([id, allow, failed, more]); return { ok: true }; }, enhancerChatStream: (_body, onEvent) => new Promise((resolve) => { hear = onEvent; end = resolve; }) } };
@@ -21,7 +21,7 @@ test("after a scene was added the model is told the new numbers, and its next ch
     hear({ kind: "action_request", id: "1", tool: "add_scene", args: { text: "a cat", after: 1 }, summary: "Add a scene after scene 1: a cat" });
     await allow();
     await wait(() => told.length === 1);
-    assert.deepEqual(told[0][3], { text: "The scenes are numbered like this now: 1 = a dog runs; 2 = a cat; 3 = it stops.", scenes: 3 });
+    assert.deepEqual(told[0][3], { text: "The scenes are numbered like this now: 1 = a dog runs; 2 = a cat; 3 = it stops and and and and and and and and and and 🐶….", scenes: 3 });
     hear({ kind: "action_request", id: "2", tool: "edit_scene", args: { scene: 3, text: "it sits" }, summary: "Scene 3: change the prompt to: it sits" });
     assert.match(await allow(), /The prompt of scene 3 now: it stops/);
     await wait(() => told.length === 2);

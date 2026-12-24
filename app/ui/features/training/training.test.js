@@ -457,7 +457,16 @@ test("Pause asks the server, a paused run offers Resume, Preview now and Stop, a
   const ask = [...document.querySelectorAll(".cx-modal")].pop();
   assert.match(ask.textContent, /at step 2 of \d for good\? It cannot be carried on/);
   assert.ok(!f.calls.some((c) => c[0] === "stop"), "asked first");
+  const stops = f.api.trainStop;
+  f.api.trainStop = async () => { throw new Error("The backend does not answer."); };
   [...ask.querySelectorAll("button")].find((x) => x.textContent === "Stop").click();
+  await wait(40);
+  assert.match(document.body.textContent, /was not stopped: The backend does not answer/);
+  assert.ok(!click("Resume").hidden, "it is still paused, and the screen says so");
+  f.api.trainStop = stops;
+  click("Stop").click();
+  await wait(30);
+  [...[...document.querySelectorAll(".cx-modal")].pop().querySelectorAll("button")].find((x) => x.textContent === "Stop").click();
   await wait(40);
   assert.ok(f.calls.some((c) => c[0] === "stop"));
   assert.ok(text().includes("Training stopped."));
@@ -937,4 +946,25 @@ test("a failed run that cannot be carried on stays failed and says why; its reco
   await wait(20);
   assert.ok(!click("Stop") || click("Stop").disabled, "nothing to stop");
   off();
+});
+
+test("an answer that comes after another set was opened never lands in that one, and an edit made meanwhile stays", async () => {
+  const { makeSession } = await import("./state.js");
+  const sets = { cats: [{ id: "c1" }], dogs: [{ id: "d1" }] }, saved = [];
+  let answer = null;
+  const s = makeSession({ trainSets: async () => ({ sets: [] }), trainSet: async (name) => ({ name, trigger: "", items: sets[name].map((x) => ({ ...x })) }),
+    trainSaveSet: async (name, d) => { saved.push([name, d.trigger, d.items.map((i) => i.id)]); },
+    trainAdd: (name) => new Promise((r) => { answer = () => r({ set: { name, trigger: "", items: [...sets[name], { id: "new" }] }, added: 1 }); }) });
+  await s.open("cats");
+  let adding = s.add([{}]);
+  await wait(5);
+  await s.open("dogs");
+  answer(); await adding;
+  assert.deepEqual([s.name, s.doc.items.map((i) => i.id)], ["dogs", ["d1"]]);
+  adding = s.add([{}]);
+  await wait(5);
+  s.edit((d) => { d.trigger = "mydog"; });
+  answer(); await adding;
+  await s.flush();
+  assert.deepEqual(saved.pop(), ["dogs", "mydog", ["d1", "new"]]);
 });

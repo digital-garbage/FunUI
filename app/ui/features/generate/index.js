@@ -7,7 +7,7 @@ import { QUEUED, RUNNING } from "../../shell/run.js";
 import { jobsRunning, keyOf, onJobs, sameTake, stopJobs, takeAt, untouched } from "../../shell/renders.js";
 import { inPlace, noteLast } from "../../shell/place.js";
 import { modelRate } from "../../shell/frame_grid.js";
-import { buildInputs, rolesAt } from "./inputs.js";
+import { buildInputs, rolesAt, textsBefore } from "./inputs.js";
 import { offer } from "../../shell/actions.js";
 import { names } from "../../shell/bin.js";
 import { showCompare } from "./compare.js";
@@ -191,7 +191,7 @@ export default {
           if (group.every((s) => s.excluded) || !isGenerative(root)) continue;                  // all left out, or not made by the model
           // The unit is made once at the length of its clips together (each cut adds one shared frame).
           const frames = group.reduce((t, s) => t + effFrames(s, snap), 0) - (group.length - 1), parts = partsOf(snap, unit), trims = Object.fromEntries(group.map((s) => [s.id, s.source_in || 0]));
-          const { inputs, expandedText, unwired, left, noPrompt, notes, placed } = await buildInputs({ project: snap, scene: root, slots: frozen, expand: same, frames, hooks: app.inputHooks, ...(once.wordsOf ? { words: once.wordsOf(unit, root) } : {}), ...(once.seedOf ? { seed: () => once.seedOf(unit) } : fixedSeed ? { seed: null } : {}), prefix: (app.promptPrefix || []).flatMap((f) => { try { return f(root, snap); } catch { return []; } }) });
+          const { inputs, expandedText, unwired, left, noPrompt, notes, placed } = await buildInputs({ project: snap, scene: root, slots: frozen, expand: same, frames, hooks: app.inputHooks, ...(once.wordsOf ? { words: once.wordsOf(unit, root) } : {}), ...(once.seedOf ? { seed: () => once.seedOf(unit) } : fixedSeed ? { seed: null } : {}), prefix: textsBefore(app, root, snap) });
           app.lastRun.typed = (root.text || "").trim();        // what a Chat comment made now would be about
           const seeded = rolesAt(frozen, "generation.seed")[0];
           const seed = seeded ? (inputs[seeded.slot.id] || {})[seeded.role.input] ?? (seeded.slot.inputs || {})[seeded.role.input] : undefined;
@@ -296,7 +296,7 @@ export default {
       busy = true; draw();
       try {
         await Promise.all((app.beforeRun || []).map((f) => f().catch(() => {})));
-        const { inputs, unwired, left } = await buildInputs({ project: snap, scene: root, slots: frozen, expand, frames, hooks: app.inputHooks, ...(Number.isInteger(seed) ? { seed: () => seed } : {}), prefix: (app.promptPrefix || []).flatMap((f) => { try { return f(root, snap); } catch { return []; } }) });
+        const { inputs, unwired, left } = await buildInputs({ project: snap, scene: root, slots: frozen, expand, frames, hooks: app.inputHooks, ...(Number.isInteger(seed) ? { seed: () => seed } : {}), prefix: textsBefore(app, root, snap) });
         if (unwired) tell(unwiredText(unwired, left));
         if (await upscaling()) return { busy: true, error: "An upscale model is running. It shares the backend's model memory, so the preview waits for it." };
         if (!wanted()) return { error: "The preview was stopped." };

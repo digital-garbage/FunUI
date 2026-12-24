@@ -122,7 +122,8 @@ export function actionFailed(result) {
 
 const NUMBERING = new Set(["add_scene", "cut_scene", "set_story"]);          // the changes after which scenes have other numbers
 /** The scenes as the model has to count them from now on, for the answer to a change that moved the numbers. */
-const numbering = (project) => `The scenes are numbered like this now: ${(project.scenes || []).map((s, i) => { const t = isVideoClip(s) ? "a video clip" : (ownerOf(project, s).text || "").replace(/\s+/g, " ").trim(); return `${i + 1} = ${t.length > 50 ? `${t.slice(0, 50)}…` : t || "(empty)"}`; }).join("; ")}.`;
+const numbering = (project) => `The scenes are numbered like this now: ${(project.scenes || []).map((s, i) => { const t = isVideoClip(s) ? "a video clip" : (ownerOf(project, s).text || "").replace(/\s+/g, " ").trim(); const signs = [...t];          // whole signs: half an emoji is no text the model could read
+  return `${i + 1} = ${signs.length > 50 ? `${signs.slice(0, 50).join("")}…` : t || "(empty)"}`; }).join("; ")}.`;
 
 /** How a new Story goes into the scenes: at the cut words, or whole into the first scene when there are none. */
 async function storyPlan(api, story) {
@@ -335,7 +336,7 @@ export function openHelper(app, origin) {
   const clear = c.button.md({ label: "Clear", tone: "ghost", title: "Forget this conversation with the helper", onClick: async () => {
     if (turns().length && !(await c.modal.dialogue({ title: "Clear the conversation?", message: "Everything written here is forgotten. Changes the Helper made stay in the project, but their Undo buttons go away with the conversation.", tone: "danger", confirmLabel: "Clear" }).result)) return;
     if (!p.project) return;
-    stopAll(); log.set(p.project.id, []); remember(p.project.id, []); Promise.resolve(app.api.enhancerChatClear ? app.api.enhancerChatClear(`helper:${p.project.id}`) : null).catch(() => {}); paint(true); } });
+    stopAll(); log.set(p.project.id, []); remember(p.project.id, []); Promise.resolve(app.api.enhancerChatClear ? app.api.enhancerChatClear(`helper:${p.project.id}`) : null).catch((err) => c.toast.warn({ text: `The backend did not forget the conversation: ${err.message} Press Clear again when it answers.` })); paint(true); } });
   const later = (f) => (typeof requestAnimationFrame === "function" ? requestAnimationFrame(f) : setTimeout(f, 0));
   let tick = 0;
   // The checklist of a request sits under its message: open while the request works, folded once it is finished, and it keeps the state it ended in.
