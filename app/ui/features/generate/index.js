@@ -113,6 +113,20 @@ export default {
       try { if (n) sessionStorage.setItem(WAITING, JSON.stringify({ pid, n })); else sessionStorage.removeItem(WAITING); } catch { /* private mode: only the question before closing */ }
     };
     app.runner.waiting = () => waiting;
+    // A run belongs to the project of its click. While another one is open, the scenes that wait do not start: said at once, with the way back.
+    let runOf = null, aside = null;                     // {id, name}; its entry in the corner card
+    app.runner.elsewhere = () => (runOf && p.project && p.project.id !== runOf.id ? runOf.name : "");
+    app.runner.holds = (id) => Boolean(runOf && runOf.id === id);
+    app.runner.stop = () => { stopped = true; g.cancel(); };
+    const putAside = () => { const old = aside; aside = null; if (old) old.remove(); };
+    const sayAside = () => {
+      if (!app.runner.elsewhere() || !waiting || stopped) { putAside(); return; }
+      if (aside) return;
+      const { id, name } = runOf;
+      aside = c.notice.post({ id: "run-aside", tone: "warn", title: `“${name}” is still generating`, text: `${waiting === 1 ? "1 scene waits" : `${waiting} scenes wait`} for the one being made. ${waiting === 1 ? "It starts" : "They start"} only if “${name}” is open again by then.`,
+        action: c.button.sm({ label: "Open it again", onClick: () => p.open(id) }) });
+      aside.open(true);
+    };
     let turn = null;                                    // {scene, left}: the scene a run of several is at
     app.runner.turn = () => turn;
     const lostTurns = () => {
@@ -129,7 +143,8 @@ export default {
       if (!may) return;
       if (!p.project || p.project.id !== pid) { tell("Not started: another project was opened."); draw(); return; }
       busy = true; draw();
-      let made = 0;
+      runOf = { id: pid, name: p.project.name || "Untitled" };
+      let made = 0, moved = false;
       said = false; warned.clear();
       if (failure) failure.remove();
       failed = null;
@@ -169,7 +184,7 @@ export default {
           turn = queue.length > 1 ? { scene: snap.scenes.findIndex((s) => genUnitId(s) === unit) + 1, left: queue.length - i - 1 } : null;
           await waitForUpscale();
           if (stopped) break;
-          if (!p.project || p.project.id !== pid) { tell("Stopped: another project was opened."); break; }
+          if (!p.project || p.project.id !== pid) { moved = true; waiting += 1; break; }
           const root = unitRoot(snap, unit);
           const group = snap.scenes.filter((s) => genUnitId(s) === unit);
           if (!root || !p.project.scenes.some((s) => s.id === root.id)) continue;               // deleted since the click
@@ -188,10 +203,10 @@ export default {
           if (unwired) tell(unwiredText(unwired, left));
           await waitForUpscale();       // asked again right before queueing: the shot's inputs took time to build
           if (stopped) break;
-          if (!p.project || p.project.id !== pid) { tell("Stopped: another project was opened."); break; }          // the wait can take minutes
+          if (!p.project || p.project.id !== pid) { moved = true; waiting += 1; break; }          // the wait can take minutes
           // The page's own guard does not see another tab: the backend's queue does. Asked per shot: between this run's shots it is empty.
           if (app.api.projectQueued && (await app.api.projectQueued(pid))) { tell("This project already has a run in the backend's queue (another tab or window?). Wait for it, or Stop it there."); break; }
-          if (!p.project || p.project.id !== pid) { tell("Stopped: another project was opened."); break; }          // the queue answer can take seconds
+          if (!p.project || p.project.id !== pid) { moved = true; waiting += 1; break; }          // the queue answer can take seconds
           const done = g.waitForTerminal();             // listening before the run starts, so a fast one is not missed
           said = false;
           current = snap.scenes.findIndex((s) => s.id === root.id) + 1;
@@ -224,10 +239,15 @@ export default {
         }
         if (waiting && !stopped && !ended) {                // the loop was left early: the scenes after it are not made, and that is said
           const rest = waiting === 1 ? "The 1 scene after it was not started." : `The ${waiting} scenes after it were not started.`;
-          if (failed) fail(failed[0], `${failed[1]} ${rest}`); else tell(rest);
+          if (failed) fail(failed[0], `${failed[1]} ${rest}`);
+          else if (moved) {                                 // stays until it is read: the person is busy in the other project
+            said = true;
+            putAside();
+            c.notice.post({ id: "run-ended-aside", tone: "warn", title: `“${runOf.name}”: ${waiting === 1 ? "1 scene was" : `${waiting} scenes were`} not started`, text: "Another project was open when their turn came. Open it again, pick them and press Generate." }).open(true);
+          } else tell(rest);
         }
         if (!made && !stopped && !said) tell(p.project && p.project.scenes.length ? "Nothing to generate: every scene is left out or a video clip." : "Nothing to generate yet: add a scene with “＋ Add” above the timeline and write its prompt.");
-      } finally { waits(pid, 0); turn = null; busy = false; draw(); }
+      } finally { waits(pid, 0); turn = null; runOf = null; putAside(); busy = false; draw(); }
     }
     app.runner.units = (units, times) => runUnits(units, times);
     /** Quick A/B: the picked scene(s) once more with every enhancement off and the seed each one's clip was made with, so the two clips differ only by the enhancements. Nothing stays changed. */
@@ -318,7 +338,11 @@ export default {
         if (app.api.stopToolJobs) app.api.stopToolJobs().catch(() => {});
         const now = Date.now(), twice = now - lastStop < 500;
         lastStop = now;
-        if (working) { stopped = true; g.cancel(twice); }
+        if (working) {
+          stopped = true;
+          putAside();
+          Promise.resolve(g.cancel(twice)).then((sent) => { if (sent === false && [QUEUED, RUNNING].includes(g.state().phase)) tell("Stop did not reach the backend, so the run goes on. Press Stop again."); });
+        }
       } });
       put(go.node, stop.node, ...(why && !cardShows() ? [noteLast(c.text.sm({ text: why }).node)] : []));
     }
@@ -386,7 +410,7 @@ export default {
       });
     };
     const offRun = g.subscribe((state) => { recover(state); draw(); }), offJobs = onJobs(draw);          // the Stop button also shows while an Upscale or Interpolate runs
-    const offApp = app.on((what) => { if (what === "generate.scene" && p.selected) runUnits(unitsOf([p.selected]));
+    const offApp = app.on((what) => { sayAside(); if (what === "generate.scene" && p.selected) runUnits(unitsOf([p.selected]));
       else if (what === "generate.selected" && pickedScenes().length) runUnits(unitsOf(pickedScenes())); else draw(); });
     const offers = [offer(app, { id: "generate-all", hint: "Makes every scene of the timeline.", label: "Generate", icon: "play", run: () => { if (p.project) runUnits(unitsOf(p.scenes)); } }),
       offer(app, { id: "generate-selected", hint: "Makes only the picked scenes.", label: "Generate selected", icon: "playOne", run: () => { if (pickedScenes().length) runUnits(unitsOf(pickedScenes())); } })];

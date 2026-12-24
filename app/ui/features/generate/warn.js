@@ -41,6 +41,8 @@ export default {
     const ptd = warning("ptd", "PTD with other features", "", () => app.openSettings?.("engine"));
     // Few-step and Two stages together: the schedule is cut by the Two stages settings, not the one the adapter was trained for.
     const mixed = warning("mixed", "Few-step with Two stages", "With Two stages the schedule is cut by your Two stages settings: the adapter's steps are split between the small and the full size. That is not the schedule the adapter was trained for.");
+    // Movement infusion's own switch only opens it: each part has a switch, and none is on at first.
+    const still = warning("still", "Movement infusion does nothing yet", "It is on, but none of its parts is: the prompt stays as it is. Turn on Camera moves or another part of it.", () => app.openSettings?.("engine"));
     // The connected backend runs other code than this app. Never moved on its own: a click asks, then moves it once.
     const other = warning("other", "Backend on other code", "", () => app.maintenance?.alignBackend(other.title), "Update");
     // Asked until the backend answers: a page opened before the backend was up (or while it was busy) asked once, got nothing and never asked again,
@@ -78,6 +80,11 @@ export default {
       const ps = app.pipeline, values = ps.currentValues(), by = ps.modulesById?.() || {}, on = (id) => by[id] && !ps.allOff?.() && ps.activeModules().includes(by[id]) && (values[id] || {}).enabled === true;
       mixed.hidden = !(on("few_step") && on("two_stage"));
     };
+    const PARTS = ["camera_moves", "shot_cuts", "cut_same_shot", "reframe_same_shot", "shot_views", "detail_notes"];
+    const drawStill = () => {
+      const ps = app.pipeline, mod = ps.modulesById?.().shot_camera, own = ps.currentValues().shot_camera || {};
+      still.hidden = !(mod && !ps.allOff?.() && ps.activeModules().includes(mod) && own.enabled === true && !PARTS.some((k) => own[k]));
+    };
     const drawPtd = () => {
       const ps = app.pipeline, values = ps.currentValues(), mod = ps.modulesById?.().few_step;
       if (!mod || ps.allOff?.() || !ps.activeModules().includes(mod) || (values.few_step || {}).enabled !== true || (values.few_step || {}).mode !== "ptd") { ptd.hidden = true; return; }
@@ -88,8 +95,9 @@ export default {
     drawPlain();
     drawPtd();
     drawMixed();
+    drawStill();
     draw(app.pipeline.slots());
-    const off = app.pipeline.subscribe ? app.pipeline.subscribe(() => { draw(app.pipeline.slots()); drawPlain(); drawPtd(); drawMixed(); }) : undefined;
-    return () => { [chip, plain, keyless, slow, ptd, mixed, other].forEach((w) => w.destroy()); gone = true; clearTimeout(retry); clearInterval(codeTimer); if (typeof off === "function") off(); };
+    const off = app.pipeline.subscribe ? app.pipeline.subscribe(() => { draw(app.pipeline.slots()); drawPlain(); drawPtd(); drawMixed(); drawStill(); }) : undefined;
+    return () => { [chip, plain, keyless, slow, ptd, mixed, still, other].forEach((w) => w.destroy()); gone = true; clearTimeout(retry); clearInterval(codeTimer); if (typeof off === "function") off(); };
   },
 };

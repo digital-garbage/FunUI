@@ -30,6 +30,8 @@ What is new in each version, in plain words. Newest first.
 - Update, switch and roll back also work when FunUI was started with an option the other version does not have: it starts without it.
 - Training takes webm and mkv clips, and 24-bit and 8-bit sound, as they are.
 - Undo never takes a finished video off the timeline: it only takes back your own edits. A scene you removed while it was being made comes back with its video. Undo and Redo leave the playhead and the playing preview where they are, also in a project whose generated files are gone.
+- The Scene tab names the references pinned for every scene, and the reference picker numbers what you picked.
+- Opening another project while scenes wait their turn says so at once, with a button back. The line beside Generate also says when a stop is on its way and when the backend does not answer.
 - A run of several scenes says which scene is being made and how many come after it.
 - Timeline: a clip dragged to the side scrolls the timeline on, and lands under the pointer also when you scroll meanwhile. Zooming keeps the playhead in view. Toggle Exclude acts on every picked clip.
 - What you do on the timeline while a video is being made is kept: a clip can be trimmed and moved meanwhile, and a start you cut off is cut off the new video too.

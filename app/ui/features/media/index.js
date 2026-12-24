@@ -123,6 +123,7 @@ export default {
     const search = searchButton(find, () => draw(true));
     const tagRow = tagFilter(find, () => allTags(items), () => draw(true));
     const tileSize = seg("Tile size", DENSITY, "cols"), view = seg("View", VIEWS, "view");       // only the grid has columns
+    const sizeRow = c.settingsRow.default({ label: "Tile size", control: tileSize });
     const sort = c.select.sm({ label: "Sort", options: SORTS, value: show.sort, onChange: (v) => { show[sortKey()] = v; remember(); draw(true); } });
     const selectBtn = c.button.md({ icon: "checkSquare", label: "", tone: "ghost", title: SELECT, onClick: () => { selecting = !selecting; chosen.clear(); draw(true); } });
     let shownIds = [];                // the files on screen now: what Select all takes
@@ -141,7 +142,7 @@ export default {
     const looks = c.button.md({ icon: "sliders", label: "", title: "Sort and view", tone: "ghost", pressed: false, onClick: () => {
       if (looksPop) return looksPop.close();
       looksPop = c.popover.anchored({ anchor: looks, side: "bottom", align: "end", onClose: () => { looksPop = null; },
-        narrow: true, body: c.inset.group({ rows: [c.settingsRow.default({ label: "Sort", control: sort }), c.settingsRow.default({ label: "View", control: view }), c.settingsRow.default({ label: "Tile size", control: tileSize }), tagRow.row] }) });
+        narrow: true, body: c.inset.group({ rows: [c.settingsRow.default({ label: "Sort", control: sort }), c.settingsRow.default({ label: "View", control: view }), sizeRow, tagRow.row] }) });
       looksPop.reposition();
     } });
     let connected = false;
@@ -184,7 +185,7 @@ export default {
       const g = galleries[show.view];
       shelf.set([g]);
       if (g.setCols) g.setCols(Number(show.cols));
-      tileSize.node.hidden = !g.setCols;
+      sizeRow.node.hidden = !g.setCols;
       // Numbered per kind, as the model's inputs are: the first sound is R1 even when a picture holds the first slot.
       const kindOf = (id) => (items.find((m) => m.id === id) || {}).kind;
       const ordinal = (id) => { const i = refs.indexOf(id); return refs.filter((r, j) => nums[j] <= nums[i] && kindOf(r) === kindOf(id)).length; };

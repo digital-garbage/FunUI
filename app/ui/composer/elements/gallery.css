@@ -19,6 +19,7 @@
 }
 .cx-cell:hover { border-color: var(--line-hover); }
 .cx-cell.cx-on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.cx-cell.cx-on .cx-cell-name { font-weight: 700; }
 .cx-cell-thumb {
   position: relative; aspect-ratio: 16 / 10; background: var(--void);
   display: flex; align-items: center; justify-content: center;

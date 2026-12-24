@@ -58,6 +58,7 @@ export function createRun({
 
   const emit = (next) => {
     state = { ...state, ...next };
+    if (state.stopping && ![QUEUED, RUNNING].includes(state.phase)) state.stopping = false;
     for (const fn of listeners) {
       try { fn(state); } catch { /* one listener must not stop the others */ }
     }
@@ -280,7 +281,7 @@ export function createRun({
       listen();
       pending = [];
       cancelWanted = false;
-      emit({ phase: QUEUED, promptId: null, started: null, progress: null, images: [], audio: [], live: null,
+      emit({ stopping: false, phase: QUEUED, promptId: null, started: null, progress: null, images: [], audio: [], live: null,
              error: null, node: null });
 
       let response;
@@ -315,12 +316,14 @@ export function createRun({
     /** Ask for the run to stop. */
     async cancel(hard = false) {
       if (state.phase !== QUEUED && state.phase !== RUNNING) return false;
+      emit({ stopping: true });                 // asked for: said until the run has ended
       if (!state.promptId) {
         // Nothing to name yet. Remembered and sent once the run has its id.
         cancelWanted = true;
         return true;
       }
-      await sendCancel(hard);
+      const sent = await sendCancel(hard);
+      if (!sent || !sent.ok) { emit({ stopping: false }); return false; }      // it goes on: nobody heard
       // Not marked cancelled here: the server says when it actually stopped,
       // and claiming it early is how a UI ends up showing "cancelled" over a
       // run that is still burning GPU time.
@@ -338,7 +341,7 @@ export function createRun({
       // A job waiting its turn is queued, not running. Saying "working" over a
       // run that has not started is the same small lie as saying "cancelled"
       // over one that has not stopped.
-      emit({ phase: running ? RUNNING : QUEUED, started: null, images: [], audio: [], live: null,
+      emit({ stopping: false, phase: running ? RUNNING : QUEUED, started: null, images: [], audio: [], live: null,
              error: null, node: null });
       settle(promptId);
       reconcile();                              // a run that finished before this page heard of it

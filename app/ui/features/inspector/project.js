@@ -118,13 +118,14 @@ export function projectRows(p, slots, api, app = {}) {
   const controls = videoControls(p, slots, free);
   const pick = (...keys) => keys.map((k) => controls.find((x) => x.key === k)).filter(Boolean);
   const frames = pick("num_frames_per_scene")[0] || num(p, "Frames / scene", "num_frames_per_scene", 97, makesPictures(slots) ? "How long each picture stays on the timeline, in frames." : undefined);
-  const fps = pick("frame_rate")[0] || num(p, "FPS", "frame_rate", 25);
+  const fps = pick("frame_rate")[0] || num(p, "FPS", "frame_rate", 25, modelRate(slots) ? `Frames per second the timeline plans with. This model always makes its clips at ${modelRate(slots)}: with another number here, a finished clip is longer or shorter than planned.` : fpsHint(slots));
   const size = controls.filter((x) => x !== frames && x !== fps);
   const per = (open.num_frames_per_scene || 97) / (open.frame_rate || 25);
   const negative = (slots || []).some((s) => (s.roles || []).some((r) => r.at === "project.negative"));
+  let name;                             // an empty name is not taken: the field shows the one that stays
   const words = [p.anchor && "prefix", negative && p.negative && "negative", open.postfix_enabled !== false && p.postfix && "postfix"].filter(Boolean).join(", ");
   return [
-    group("Project", c.field.default({ label: "Name", place: "beside", control: c.input.md({ label: "Project name", value: open.name || "", onCommit: (v) => p.rename(v) }) })),
+    group("Project", c.field.default({ label: "Name", place: "beside", control: name = c.input.md({ label: "Project name", value: open.name || "", onCommit: (v) => { p.rename(v); name.setValue(open.name); } }) })),
     fold("project-video", "Video", [frames.field, fps.field, ...size.map((x) => x.field),
       flip(p, size),
       basis(p, slots),

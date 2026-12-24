@@ -1399,6 +1399,21 @@ def test_a_chosen_weight_format_stays_in_the_plan_while_the_backend_restarts():
     assert stations.weight_choices("newmodel", caps) == ["stored"]            # the menu waits for the backend's answer
 
 
+def test_the_log_says_why_a_run_was_lost(tmp_path):
+    import types
+    from client.connection import ServerError
+    from core import log
+
+    def job(jid):
+        raise ServerError(404, "no such job")
+    r = runs_mod.Runs(tmp_path, lambda: types.SimpleNamespace(conn=types.SimpleNamespace(job=job)), lambda e: None)
+    r.close()
+    r._say = lambda jid: None
+    r.jobs["lostrun1"] = {"seen": {"state": "running"}, "outputs": None}
+    r._beat()
+    assert any("lostrun1 failed" in e["message"] and "does not know this run" in e["message"] for e in log.history())
+
+
 def test_a_result_that_met_a_full_disk_is_fetched_again_once_there_is_room(tmp_path):
     import errno
     import types
@@ -1423,6 +1438,9 @@ def test_a_result_that_met_a_full_disk_is_fetched_again_once_there_is_room(tmp_p
     r._say = lambda jid: said.append(r.jobs[jid]["seen"]["state"])
     r._beat()
     assert r.jobs["j"]["seen"]["state"] == "failed" and "Free some room" in r.jobs["j"]["seen"]["error"]["message"]
+    r._beat()
+    from core import log
+    assert sum("Free some room" in e["message"] for e in log.history()) == 1        # the Log says it, and only once
     full[0] = False
     r._beat()
     assert r.jobs["j"]["seen"]["state"] == "done" and r.jobs["j"]["outputs"]["video"] and said[-1] == "done"

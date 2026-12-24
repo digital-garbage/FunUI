@@ -354,3 +354,25 @@ test("the tour opens the Scene tab, where its first step points", () => {
   assert.ok(prompt());
   assert.equal(host.querySelector("[aria-checked=true], [aria-pressed=true]").textContent.trim(), "Scene");
 });
+
+test("a reference pinned for every scene is named on the Scene tab, and an emptied project name shows the one that stays", async () => {
+  const { learn } = await import("../../shell/bin.js");
+  learn([{ id: "pin", name: "hero.png", kind: "image" }, { id: "own", name: "lamp.png", kind: "image" }]);
+  let fire;
+  const doc = { id: "P", name: "Harbour", frame_rate: 24, num_frames_per_scene: 48, fixed_references: { pin: 1 }, scenes: [{ id: "a", text: "x" }], scene_renders: {} };
+  const p = { project: doc, video: {}, get scenes() { return doc.scenes; }, get selected() { return doc.scenes[0]; }, selectedId: "a", setText() {}, setScene() {}, setField() {}, setVideo() {}, rename() {}, edit: (fn) => fn(doc) };
+  const host = document.createElement("div");
+  document.body.append(host);
+  hub.setup({ host, app: { dom: createDom(), project: p, on: (fn) => { fire = fn; return () => {}; }, api: {}, say: () => {}, pipeline: { slots: () => [{ id: "r", roles: [{ at: "assets.reference_1", input: "media_id" }], inputs: {} }] } } });
+  assert.match(host.textContent, /hero\.png \(pinned\)/);
+  assert.match(host.textContent, /Pictures1 set/);
+  assert.match(host.querySelector('[aria-label="Clear references"]').title, /unpin it/);
+  doc.scenes[0].references = ["own", "pin"]; fire("change");
+  assert.match(host.textContent, /hero\.png \(pinned\), lamp\.png/);
+  assert.match(host.textContent, /Pictures2 set/);
+  [...host.querySelectorAll("[role=radio]")].find((b) => b.textContent === "Project").click();
+  const name = host.querySelector('[aria-label="Project name"]');
+  name.value = ""; name.dispatchEvent(new window.Event("blur")); name.dispatchEvent(new window.Event("change"));
+  assert.equal(name.value, "Harbour");
+  host.remove();
+});

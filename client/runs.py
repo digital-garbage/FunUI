@@ -240,7 +240,7 @@ class Runs:
                 from core import log
                 start, end = job.get("started"), job.get("finished")
                 elapsed = f" in {end-start:.1f}s" if start and end else ""
-                reason = (job.get("error") or {}).get("reason")
+                reason = (job.get("error") or {}).get("reason") or (job.get("error") or {}).get("message")
                 report = log.warning if job.get("state") == "failed" else log.info
                 report("Run", f"Job {job_id[:8]} {job.get('state')}{elapsed}" + (f" - {reason}" if reason else ""))
             _log_notes(job.get("notes") or [])
@@ -480,6 +480,10 @@ class Runs:
                 failed += ". Free some room on this computer: the result is then fetched by itself."
                 self.jobs[job_id].update(outputs=None, fetch_again=time.monotonic() + self.FULL_WAIT)
             if failed:
+                if self.jobs[job_id].get("logged") != failed:         # a full disk is tried again every few seconds: written once
+                    from core import log
+                    self.jobs[job_id]["logged"] = failed
+                    log.warning("Run", f"Job {job_id[:8]}: {failed}")
                 own = (job.get("error") or {}).get("reason") if job.get("state") == "failed" else ""       # the run's own failure comes first
                 self.jobs[job_id]["seen"] = dict(job, state="failed", error={**(job.get("error") or {}), "message": f"{own} {failed}".strip()})
 

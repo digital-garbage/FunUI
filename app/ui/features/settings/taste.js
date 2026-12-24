@@ -31,8 +31,9 @@ export const taste = (app) => function mount() {
     try { keys = (await app.api.tasteKeys()).keys || []; error = ""; } catch (err) { keys = []; error = err.message; }
     draw();
   }
+  const records = modelRecords(app.pipeline), called = (name) => (records.automatic(name) ? records.model(name) || name : name);       // as the list calls it
   const remove = async (name) => {
-    if (!(await c.modal.dialogue({ title: "Delete refinement key", message: `Delete “${name}” and everything it learned? This cannot be undone.`, tone: "danger", confirmLabel: "Delete" }).result)) return;
+    if (!(await c.modal.dialogue({ title: "Delete refinement key", message: `Delete “${called(name)}” and everything it learned? This cannot be undone.`, tone: "danger", confirmLabel: "Delete" }).result)) return;
     try { await app.api.deleteTasteKey(name); } catch (err) { tell(err.message); }
     refresh();
   };
@@ -74,12 +75,12 @@ export const taste = (app) => function mount() {
     draw();
   }
   function draw() {
-    const open = app.project && app.project.project, rated = ratedIn(open), records = modelRecords(app.pipeline);
+    const open = app.project && app.project.project, rated = ratedIn(open);
     page.set([
       error ? c.banner.warn({ text: `Could not read the keys: ${error}` }) : null,
       keys === null ? loadState("Loading saved keys from the backend…") : null,
       keys && !keys.length && !error ? c.emptyState.default({ icon: "sparkles", title: "No keys yet", hint: "A key appears once you rate a render with learning on." }) : null,
-      ...(keys || []).map((name) => c.settingsRow.default({ label: records.automatic(name) ? records.model(name) || name : name, hint: records.automatic(name) ? "What your ratings taught for this model file, without a Taste key" : "Taste key: what your ratings taught under this name", control: c.toolbar.default({ items: [
+      ...(keys || []).map((name) => c.settingsRow.default({ label: called(name), hint: records.automatic(name) ? "What your ratings taught for this model file, without a Taste key" : "Taste key: what your ratings taught under this name", control: c.toolbar.default({ items: [
         c.button.sm({ label: "⤓ Export", tone: "ghost", onClick: () => exportKey(name) }),
         c.button.sm({ label: "Delete", tone: "danger", onClick: () => remove(name) })] }) })),
       c.label.section({ text: "This project" }),

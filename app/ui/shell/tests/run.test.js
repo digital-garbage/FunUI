@@ -117,7 +117,9 @@ test("cancelling asks the server and waits for it to say it stopped", async () =
   await run.cancel();
   assert.equal(sent.at(-1).url, "/fun/api/run/p-1/cancel");
   assert.equal(run.state.phase, RUNNING, "claimed cancelled before the backend said so");
+  assert.equal(run.state.stopping, true);
   run.handle(run_("p-1", "cancelled"));
+  assert.equal(run.state.stopping, false);
   assert.equal(run.state.phase, CANCELLED);
 });
 

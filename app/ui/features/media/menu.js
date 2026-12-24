@@ -6,6 +6,7 @@ import { takesReferences } from "../../shell/frame_grid.js";
 import { allTags } from "./find.js";
 
 const PICTURES = [["first_frame", "First frame"], ["last_frame", "Last frame"], ["source_image", "Aspect ratio source"]];
+const MAX_TAG = 40, MAX_TAGS = 32;       // as core/media.py keeps them
 const scenes = (n) => `${n} scene${n === 1 ? "" : "s"}`;
 
 /**
@@ -26,7 +27,7 @@ export function mediaMenu({ app, items, picked, slotOf, say, warn, redraw, refre
       row("ref", "Reference (selected scene)", own || Boolean(slot), noScene || (!own && slot ? "It is pinned for every scene: unpin it first." : own ? "" : noRefs)),
       row("refall", "Reference (all scenes)", everywhere, everywhere ? "" : noRefs),
       ...PICTURES.flatMap(([key, label]) => {
-        const why = item.kind !== "image" ? "Only a picture can be used as this." : key !== "source_image" && !takes(`assets.${key}`) ? `The current model takes no ${label.toLowerCase()}.` : "";
+        const why = item.kind !== "image" && !(key === "source_image" && item.kind === "video") ? key === "source_image" ? "A sound has no shape." : "Only a picture can be used as this." : key !== "source_image" && !takes(`assets.${key}`) ? `The current model takes no ${label.toLowerCase()}.` : "";
         const one = Boolean(sc && sc[key] === item.id), all = project()[FOR_ALL[key]] === item.id;
         // What is on can always be taken off, also when the model has changed since.
         return [row(key, `${label} (selected scene)`, one, noScene || (one ? "" : why)), row(`${key}:all`, `${label} (all scenes)`, all, all ? "" : why)];
@@ -80,12 +81,17 @@ export function mediaMenu({ app, items, picked, slotOf, say, warn, redraw, refre
   /** A small window for new tags; the ones other files have are offered while typing. `ids`: every file that gets them. */
   function addTag(ids) {
     const have = ids.map(tagsOf), others = allTags(items()).filter((t) => !have.every((l) => l.includes(t)));
-    const editor = c.tags.editor({ label: "New tags", placeholder: "Type a tag", suggestions: others });
+    const editor = c.tags.editor({ label: "New tags", placeholder: "Type a tag", suggestions: others, maxChars: MAX_TAG });
     // A tag other files have is written the way they have it: "Dog" and "dog" would never be found together.
     const known = (t) => allTags(items()).find((x) => x.toLowerCase() === t.toLowerCase()) || t;
-    const add = () => { const fresh = editor.flush().map(known); win.close("done"); if (fresh.length) save(ids.map((id) => [id, [...tagsOf(id), ...fresh]])); };
+    const add = () => {
+      const fresh = editor.flush().map(known), next = ids.map((id) => [id, [...new Set([...tagsOf(id), ...fresh])]]);
+      win.close("done");
+      if (next.some(([, list]) => list.length > MAX_TAGS)) warn(`A file holds up to ${MAX_TAGS} tags: the ones after that were not added.`);
+      if (fresh.length) save(next);
+    };
     const win = c.modal.generic({ title: ids.length > 1 ? `Add tags to ${ids.length} files` : "Add tag", size: "sm",
-      body: c.region.stack({ gap: "sm", children: [c.field.default({ label: ids.length > 1 ? "Tags to add" : "New tags", hint: "Press Enter after each one.", control: editor }), ...(others.length ? [c.label.section({ text: "Used on other files" }), c.tags.cloud({ label: "Used on other files", items: others.map((tag) => ({ tag, count: items().filter((m) => (m.tags || []).includes(tag)).length })), onPick: (tag) => editor.add(tag) })] : [])] }),
+      body: c.region.stack({ gap: "sm", children: [c.field.default({ label: ids.length > 1 ? "Tags to add" : "New tags", hint: `Press Enter after each one. A tag has up to ${MAX_TAG} characters.`, control: editor }), ...(others.length ? [c.label.section({ text: "Used on other files" }), c.tags.cloud({ label: "Used on other files", items: others.map((tag) => ({ tag, count: items().filter((m) => (m.tags || []).includes(tag)).length })), onPick: (tag) => editor.add(tag) })] : [])] }),
       actions: [c.button.md({ label: "Cancel", tone: "ghost", onClick: () => win.close("cancelled") }), c.button.md({ label: "Add", tone: "primary", onClick: add })] });
     editor.focus();
   }

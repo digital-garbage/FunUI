@@ -39,3 +39,16 @@ test("several: clicks toggle in the order picked, Done confirms, and a sound get
   document.querySelector(".cx-modal button.cx-btn-primary, .cx-modal [class*=primary]")?.click();
   assert.deepEqual(await got, ["s1", "a1"]);
 });
+
+test("picked files carry a check mark and their place in the order", async () => {
+  const done = pick({ media: async () => ({ media: ["a", "b", "c"].map((id) => ({ id, name: `${id}.png`, kind: "image" })) }) }, { title: "References", kinds: ["image"], multiple: true, current: ["b"] });
+  await new Promise((r) => setTimeout(r, 10));
+  const cell = (n) => [...document.querySelectorAll(".cx-cell")].find((x) => x.textContent.includes(`${n}.png`)), mark = (n) => (cell(n).querySelector(".cx-cell-flag") || {}).textContent;
+  assert.deepEqual(["a", "b", "c"].map(mark), [undefined, "✓ 1", undefined]);
+  cell("a").click();
+  assert.deepEqual(["a", "b", "c"].map(mark), ["✓ 2", "✓ 1", undefined]);
+  cell("b").click();
+  assert.equal(mark("a"), "✓ 1");
+  [...document.querySelectorAll("button")].find((b) => b.textContent === "Done").click();
+  assert.deepEqual(await done, ["a"]);
+});

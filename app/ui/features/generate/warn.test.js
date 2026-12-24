@@ -137,3 +137,17 @@ test("the other-code chip shows the backend's sentence while it lags, and a clic
   assert.equal(asked, lag.say, "the click hands the sentence to the confirm step; nothing moves before it");
   if (typeof off === "function") off();
 });
+
+test("Movement infusion that is on with none of its parts is said, until a part is on", () => {
+  const camera = { id: "shot_camera" };
+  let own = { enabled: true, camera_moves: false }, listener;
+  const pipeline = { slots: () => [], allOff: () => false, modulesById: () => ({ shot_camera: camera }), activeModules: () => [camera], useful: () => true, currentValues: () => ({ shot_camera: own }), subscribe: (fn) => { listener = fn; return () => {}; } };
+  const off = warn.setup({ host: document.createElement("div"), app: { pipeline } });
+  const still = chipFor(/Movement infusion/);
+  assert.equal(still.hidden, false);
+  own = { enabled: true, camera_moves: true }; listener();
+  assert.equal(still.hidden, true);
+  own = { enabled: false }; listener();
+  assert.equal(still.hidden, true);
+  off();
+});

@@ -45,9 +45,12 @@
 .cx-nle-clip-overlay .cx-nle-clip-head { display: contents; }
 .cx-nle-clip-overlay .cx-nle-clip-title { order: 1; min-inline-size: 0; flex: 1 1 auto; color: var(--text); }
 .cx-nle-clip-overlay .cx-nle-clip-actions { order: 2; flex: none; }
-.cx-nle-clip-head { display: flex; align-items: center; gap: var(--sp-2); min-inline-size: 0; font-size: var(--fs-7); color: var(--muted); }
-.cx-nle-clip-tag { white-space: nowrap; font-variant-numeric: tabular-nums; }
-.cx-nle-clip-actions { margin-inline-start: auto; display: flex; gap: var(--sp-1); }
+.cx-nle-clip-head { container: nle-head / inline-size; display: flex; align-items: center; gap: var(--sp-2); min-inline-size: 0; font-size: var(--fs-7); color: var(--muted); }
+/* A short clip has no room for all of it: the tags after the length give way first, then the button goes as a whole (the bin above the timeline removes too). */
+.cx-nle-clip-tag { flex: none; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.cx-nle-clip-tag:nth-child(n + 3) { flex: 0 1 auto; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; }
+.cx-nle-clip-actions { margin-inline-start: auto; display: flex; flex: none; gap: var(--sp-1); }
+@container nle-head (max-inline-size: 7rem) { .cx-nle-clip-actions { display: none; } }
 .cx-nle-clip-action { border: 0; background: transparent; color: var(--faint); font-size: var(--fs-7); cursor: pointer; padding: 0 var(--sp-1); border-radius: var(--r-2); }
 
 .cx-nle-clip-action:disabled { opacity: var(--disabled-opacity); cursor: default; }

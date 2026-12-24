@@ -13,16 +13,17 @@ const hasRole = (slots, at) => (slots || []).some((s) => (s.roles || []).some((r
 const MODES = [{ value: "project", label: "Project default" }, { value: "timeline", label: "Timeline trim" }, { value: "custom", label: "Custom" }];
 
 /** A field that holds media from the bin: what is chosen, Select to change it, and an optional clear control. */
-const mediaField = (app, p, sc, { label, hint, key, multiple, kinds, empty, clear = false }) => {
-  const ids = multiple ? sc[key] || [] : sc[key] ? [sc[key]] : [];
+const mediaField = (app, p, sc, { label, hint, key, multiple, kinds, empty, clear = false, pinned = [] }) => {
+  const ids = (multiple ? sc[key] || [] : sc[key] ? [sc[key]] : []).filter((id) => !pinned.includes(id));
   const set = (next) => p.setScene(sc.id, key, multiple ? next : next[0] || null);
-  const full = ids.length ? namesOf(ids, app.api, () => app.say("bin")).join(", ") : empty, shownNames = c.text.sm({ text: full });
+  const names = namesOf([...pinned, ...ids], app.api, () => app.say("bin")).map((name, i) => (i < pinned.length ? `${name} (pinned)` : name));       // a pinned one is sent with every scene
+  const full = names.length ? names.join(", ") : empty, shownNames = c.text.sm({ text: full });
   shownNames.node.title = full;
   return c.field.default({ label, hint, control: c.toolbar.default({
     items: [shownNames],
     trailing: [
       c.button.sm({ label: "Select", tone: "ghost", onClick: async () => { const got = await pick(app.api, { title: label, kinds, multiple, current: ids }); if (got) set(got); } }),
-      clear ? c.iconButton.sm({ icon: "close", label: `Clear ${label.toLowerCase()}`, title: ids.length ? undefined : "Nothing is chosen here.", disabled: !ids.length, onClick: () => set([]) }) : null,
+      clear ? c.iconButton.sm({ icon: "close", label: `Clear ${label.toLowerCase()}`, title: ids.length ? undefined : pinned.length ? "Pinned for every scene: unpin it by a right-click in the media bin." : "Nothing is chosen here.", disabled: !ids.length, onClick: () => set([]) }) : null,
     ].filter(Boolean) }) });
 };
 
@@ -65,6 +66,7 @@ export function sceneRows(p, app) {
   if (!sc) return [c.emptyState.default({ icon: "film", title: "No scene", hint: "Add one on the timeline." })];
   if (isVideoClip(sc)) return videoRows(p, app, sc);
   const cuts = p.scenes.filter((s) => genUnitId(s) === genUnitId(sc)).length > 1;
+  const pinned = Object.keys(open.fixed_references || {}), refs = sceneReferences(own, open.fixed_references).ids, set = [own.source_image, own.first_frame, own.last_frame].filter(Boolean).length + refs.length;
   return [
     ...(sc.removed_from_plan ? [c.banner.info({ text: "Removed from plan - its generated clip stays on the timeline.", action: { label: "Restore to plan", onClick: () => p.edit((pr) => restoreToPlan(pr, sc.id)) } })] : []),
     ...(cuts ? [c.hint.default({ text: "This scene is split into parts. Generate makes the whole scene again, and every part shows its piece of the new video." })] : []),
@@ -78,8 +80,8 @@ export function sceneRows(p, app) {
       key: "first_frame", multiple: false, kinds: ["image"], empty: "none", clear: true })] : []),
     ...(hasRole(slots, "assets.last_frame") ? [mediaField(app, p, own, { label: "Last frame", hint: "The clip ends on this picture. Empty: the end is free.",
       key: "last_frame", multiple: false, kinds: ["image"], empty: "none", clear: true })] : []),
-    ...(takesReferences(slots) || (own.references || []).length ? [mediaField(app, p, own, { label: "References", hint: "Pictures, videos and sounds the model takes looks, people or a voice from. In the prompt, <Picture 1> is the first picture, <Picture 2> the second. How many are used depends on the model.", key: "references", multiple: true, kinds: ["image", "video", "audio"], empty: "none", clear: true })] : []), bothSet(slots, own, open)],
-      [own.source_image, own.first_frame, own.last_frame].filter(Boolean).length + (own.references || []).length ? `${[own.source_image, own.first_frame, own.last_frame].filter(Boolean).length + (own.references || []).length} set` : "none", true),
+    ...(takesReferences(slots) || refs.length ? [mediaField(app, p, own, { label: "References", hint: "Pictures, videos and sounds the model takes looks, people or a voice from. In the prompt, <Picture 1> is the first picture, <Picture 2> the second. How many are used depends on the model.", key: "references", multiple: true, kinds: ["image", "video", "audio"], empty: "none", clear: true, pinned })] : []), bothSet(slots, own, open)],
+      set ? `${set} set` : "none", true),
     fold("scene-length", "Length", [lengthField(p, sc, "Frames", `${makesPictures(slots) ? "How long the picture stays on the timeline" : "How long this scene is"}, in frames. Project default: the length in Project settings. Custom: a length of its own.`, "frames_mode", "frames", effFrames(sc, open), gridOf(slots)),
       lengthField(p, sc, "FPS", makesPictures(slots) ? "Frames per second of this scene. The same frames at a higher number keep the picture on the timeline for a shorter time." : "Frames per second of this scene. The same frames at a higher number play shorter.", "fps_mode", "fps", effFps(sc, open)),
       drift(sc, open, modelRate(slots))], `${seconds(sc, open).toFixed(1)} s`),

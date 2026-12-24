@@ -25,3 +25,20 @@ test("a run of several scenes says which one is being made and how many come aft
     off();
   } finally { teardownDom(); }
 });
+
+test("the line says when a stop is on its way, when the backend is silent and whose run it is", async () => {
+  const { setupDom, teardownDom } = await import("../../composer/tests/_dom.js");
+  setupDom();
+  try {
+    const feature = (await import("./progress.js")).default;
+    let state = { phase: "running", node: "sample", stopping: true }, link = "connected", other = "", hear;
+    const host = document.createElement("div");
+    const off = feature.setup({ host, app: { backendPhase: () => link, generate: { state: () => state, subscribe: (fn) => { hear = fn; return () => {}; } }, runner: { turn: () => null, elsewhere: () => other } } });
+    assert.match(host.textContent, /^Stopping · /);
+    link = "none"; hear();
+    assert.match(host.textContent, /^The backend does not answer · /);
+    link = "connected"; state = { phase: "running", node: "sample" }; other = "Harbour"; hear();
+    assert.match(host.textContent, /^“Harbour”: Sampling · /);
+    off();
+  } finally { teardownDom(); }
+});

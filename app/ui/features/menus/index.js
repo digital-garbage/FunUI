@@ -40,7 +40,8 @@ export default {
       new: async () => { const name = await ask("New project", "Untitled"); if (name) await p.newProject(name.trim() || "Untitled"); },
       delete: async () => {
         const open = p.project;
-        if (!(await c.modal.dialogue({ title: "Delete project", message: `Delete "${open.name}" for good?`, tone: "danger", confirmLabel: "Delete" }).result)) return;
+        if (!(await c.modal.dialogue({ title: "Delete project", message: `Delete "${open.name}" for good?${app.runner?.holds?.(open.id) ? " It is generating right now: that is stopped too." : ""}`, tone: "danger", confirmLabel: "Delete" }).result)) return;
+        if (app.runner?.holds?.(open.id)) app.runner.stop();
         await p.flush();
         const next = (await list()).find((r) => r.id !== open.id);     // asked before deleting, so a failure leaves the project alone
         if (!p.gone) await remove(open.id);

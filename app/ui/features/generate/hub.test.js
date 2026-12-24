@@ -740,3 +740,41 @@ test("what is cut off a clip's start while its video is being made is cut off th
   assert.ok(cut > 0.9);
   near(clips[0].in, cut, "first part"); near(clips[1].in, clips[0].in + clips[0].dur, "second part goes on where the first ends");
 });
+
+test("scenes that wait while another project is opened are said at once, with the way back, and Stop that reaches nobody is said", async () => {
+  const { _resetNotices } = await import("../../composer/elements/notice.js");
+  _resetNotices();
+  let end, tell, sent = false, queued = 0;
+  const { app, doc } = rig("idle", { generate: async () => { queued += 1; app.generate.run.state.phase = "running"; return true; }, cancel: async () => sent, waitForTerminal: () => Object.assign(new Promise((r) => { end = r; }), { cancel() {} }) });
+  const host = document.createElement("div");
+  app.on = (fn) => { tell = fn; return () => {}; };
+  hub.setup({ host, app });
+  doc.name = "Harbour"; doc.scenes = [{ id: "a", text: "x" }, { id: "b", text: "y" }, { id: "c", text: "z" }];
+  const wait = () => new Promise((r) => setTimeout(r, 15));
+  const run = app.runner.units(["a", "b", "c"]);
+  await wait();
+  assert.equal(app.runner.holds("P"), true);
+  assert.equal(app.runner.elsewhere(), "");
+  app.project.project = { id: "Q", name: "Other", scenes: [] }; tell("open");
+  assert.equal(app.runner.elsewhere(), "Harbour");
+  const card = () => (document.querySelector(".cx-notices") || document.body).textContent;
+  assert.match(card(), /“Harbour” is still generating/);
+  assert.match(card(), /2 scenes wait/);
+  app.project.project = doc; tell("open");
+  assert.doesNotMatch(card(), /still generating/);
+  app.project.project = { id: "Q", name: "Other", scenes: [] }; tell("open");
+  end("done"); await run;
+  assert.equal(queued, 1);
+  assert.doesNotMatch(card(), /still generating/);
+  assert.match(card(), /“Harbour”: 2 scenes were not started/);
+  assert.equal(app.runner.holds("P"), false);
+
+  app.project.project = doc; app.generate.run.state.phase = "idle";
+  const again = app.runner.units(["a"]);
+  await wait();
+  [...host.querySelectorAll("button")].find((b) => /Stop/.test(b.textContent)).click();
+  await wait();
+  assert.match(document.body.textContent, /Stop did not reach the backend/);
+  end("cancelled"); await again;
+  _resetNotices();
+});

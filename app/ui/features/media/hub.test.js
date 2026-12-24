@@ -31,7 +31,7 @@ test("a click on a tile looks at it on the monitor; the context menu's resolutio
   assert.deepEqual(set, [["s1", "source_image", "m1"]]);
   named("a.wav").dispatchEvent(new window.MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
   const refused = useAs("Aspect ratio source (selected scene)");
-  assert.deepEqual([refused.disabled, refused.title], [true, "Only a picture can be used as this."]);
+  assert.deepEqual([refused.disabled, refused.title], [true, "A sound has no shape."]);
   document.querySelectorAll(".cx-popover").forEach((n) => n.remove());
 });
 
@@ -183,6 +183,20 @@ test("the bin's view and sort are kept with the project and come back on the nex
   store.media_show = { sort: "bogus", view: "list", cols: "9" };
   host = await mount();
   assert.equal((await looks(host)).querySelector("select").value, "name", "an unknown saved choice falls back");
+});
+
+test("a video can be the aspect ratio source from the menu too, as on the Scene tab", async () => {
+  const set = [], host = document.createElement("div");
+  const api = { media: async () => ({ media: [{ id: "v1", name: "walk.mp4", kind: "video" }] }) };
+  hub.setup({ host, app: { project: { selected: { id: "s1" }, setScene: (...a) => set.push(a) }, api, mediaPeek: {}, say: () => {}, on: () => () => {} } });
+  await new Promise((r) => setTimeout(r, 10));
+  const open = () => host.querySelector(".cx-cell:not(.cx-cell-add)").dispatchEvent(new window.MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+  open();
+  assert.equal(useAs("First frame (selected scene)").title, "Only a picture can be used as this.");
+  document.querySelectorAll(".cx-popover").forEach((n) => n.remove());
+  open();
+  useAs("Aspect ratio source (selected scene)").click();
+  assert.deepEqual(set, [["s1", "source_image", "v1"]]);
 });
 
 test("a project that opens after the bin still gets its saved view and sort", async () => {
