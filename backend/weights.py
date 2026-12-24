@@ -133,11 +133,11 @@ def mapped(path, prefix: str = "", packed: bool = False) -> Dict[str, torch.Tens
         if not size:
             raise WeightsError(f"{path} is empty.")
         mm = None
-        if hasattr(mmap, "MAP_NORESERVE"):
-            # private and writable, without reserving memory for copies that never happen: a
-            # file bigger than the machine's memory maps fine, and a stray write stays private
+        if os.name == "posix":
+            # Keep writes private even on macOS, where Python lacks MAP_NORESERVE.
+            # Avoid reserving memory for untouched pages where the flag exists.
             try:
-                mm = mmap.mmap(f.fileno(), 0, flags=mmap.MAP_PRIVATE | mmap.MAP_NORESERVE,
+                mm = mmap.mmap(f.fileno(), 0, flags=mmap.MAP_PRIVATE | getattr(mmap, "MAP_NORESERVE", 0),
                                prot=mmap.PROT_READ | mmap.PROT_WRITE)
             except OSError:
                 mm = None                     # strict memory accounting refuses it: read only then
