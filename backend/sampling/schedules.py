@@ -86,6 +86,37 @@ def beta(ms, steps: int, alpha: float = 0.6, beta_: float = 0.6) -> torch.Tensor
     return torch.FloatTensor(sigs + [0.0])
 
 
+def beta57(ms, steps: int) -> torch.Tensor:
+    """RES4LYF's beta57 preset for ComfyUI's beta scheduler."""
+    return beta(ms, steps, alpha=0.5, beta_=0.7)
+
+
+def h3_balanced(ms, steps: int, start: float = 1.0) -> torch.Tensor:
+    """Uniform progress in the mean of native time (half) and the two shifted stream clocks (one quarter each).
+
+    At shift 12, five simple steps leave a final jump from 0.75 to zero. Giving both streams a
+    vote keeps more evaluations in the tail. Invert on the CPU once, including for a partial run.
+    """
+    video, audio = float(ms.shift), float(ms.audio_shift)
+    if steps < 1 or not 0 < start <= 1 or min(video, audio) <= 0:
+        raise ValueError("H3 balanced needs positive shifts, steps and a starting noise level in (0, 1].")
+
+    def shifted(t, shift):
+        return shift * t / (1 + (shift - 1) * t)
+
+    def progress(t):
+        return (2 * t + shifted(t, video) + shifted(t, audio)) / 4
+
+    top = shifted(start, 1.0 / video)
+    targets = torch.linspace(progress(top), 0, steps + 1, dtype=torch.float64)[1:-1]
+    lo, hi = torch.zeros_like(targets), torch.full_like(targets, top)
+    for _ in range(40):
+        mid = (lo + hi) / 2
+        below = progress(mid) < targets
+        lo, hi = torch.where(below, mid, lo), torch.where(below, hi, mid)
+    return torch.cat([torch.tensor([start], dtype=torch.float32), shifted((lo + hi) / 2, video).float(), torch.zeros(1)])
+
+
 def linear_quadratic(ms, steps: int, threshold_noise: float = 0.025, linear_steps=None) -> torch.Tensor:
     """Linear at first, then quadratic (Mochi, genmoai/models)."""
     if steps == 1:
@@ -104,6 +135,15 @@ def linear_quadratic(ms, steps: int, threshold_noise: float = 0.025, linear_step
     return torch.FloatTensor(schedule) * float(ms.sigma_max)
 
 
+def h3_refine(ms, steps: int) -> torch.Tensor:
+    """Keep linear_quadratic composition and lower the last evaluation's noise slightly."""
+    grid = linear_quadratic(ms, steps)
+    if steps >= 3:
+        # Move at most a quarter of the preceding interval, capped at 10%.
+        grid[-2] -= min(0.1 * grid[-2], 0.25 * (grid[-3] - grid[-2]))
+    return grid
+
+
 def kl_optimal(ms, steps: int) -> torch.Tensor:
     """Evenly spaced in arctan sigma (AUTOMATIC1111 PR 15608)."""
     lo, hi = float(ms.sigma_min), float(ms.sigma_max)
@@ -115,5 +155,5 @@ def kl_optimal(ms, steps: int) -> torch.Tensor:
     return sigmas
 
 
-SCHEDULES.update({"sgm_uniform": sgm_uniform, "exponential": exponential, "ddim_uniform": ddim_uniform, "beta": beta,
+SCHEDULES.update({"sgm_uniform": sgm_uniform, "exponential": exponential, "ddim_uniform": ddim_uniform, "beta": beta, "beta57": beta57, "h3_balanced": h3_balanced, "h3_refine": h3_refine,
                   "linear_quadratic": linear_quadratic, "kl_optimal": kl_optimal})

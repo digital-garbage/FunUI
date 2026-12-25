@@ -32,11 +32,18 @@ def whole_range(sigmas, steps):
     return sigmas[lo] * (1 - frac) + sigmas[hi] * frac
 
 
-def backed_up(sigmas, steps, amount, start=0.0):
+def backed_up(sigmas, steps, amount, start=0.0, clean_handoff=False):
     """The full-size stage's schedule. The hand-over starts `amount` of the way from the cut back to the sigma before it.
     `start` > 0 names that noise level directly and wins over `amount`; a level below where the first stage stopped
-    cannot take noise away, so the back-up amount is used instead."""
+    cannot take noise away, so the back-up amount is used instead. A finished first stage hands over a clean latent, so its
+    requested start level rescales the remaining schedule even when it is below the schedule's original cut."""
     second = sigmas[steps:].clone()
+    if start and clean_handoff:
+        base = float(second[0])
+        if base > 0.0:
+            second *= float(start) / base
+        second[0] = float(start)
+        return second
     if start and float(start) > float(second[0]):
         top = float(second[0]) + 0.95 * (float(sigmas[steps - 1]) - float(second[0])) if steps >= 1 else float(sigmas[0])
         second[0] = min(float(start), top)
@@ -53,6 +60,10 @@ def joined(own, second):
     own = own.to(device=second.device, dtype=second.dtype).clone()
     if len(own) != len(second):
         return None
+    # A different scheduler (e.g. simple after h3_balanced) can put the next
+    # point above the hand-off. Fit its remaining shape to the available range.
+    if len(own) > 1 and own[0] > 0 and own[1] >= second[0]:
+        own *= second[0] / own[0]
     own[0] = second[0]
     if len(own) > 1 and bool((own[1:] >= own[:-1]).any()):
         return None

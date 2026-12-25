@@ -17,7 +17,11 @@ MAX_TEXT = 4000
 FIND_PAGE = 40
 TEXTS = {"anchor": "the anchor", "postfix": "the postfix", "negative": "the negative prompt", "postfix_enabled": "the postfix switch"}
 ALIASES = {"prefix": "anchor", "main_prompt": "anchor", "negative_prompt": "negative", "postfix_on": "postfix_enabled", "postfix_switch": "postfix_enabled"}
-EXTRA = ("share_reference", "run_action", "set_story", "cut_scene", "set_cut_words", "set_node_inputs", "apply_preset", "set_project_text", "set_variable", "remove_variable", "save_shortcut", "remove_shortcut", "edit_shortcuts")
+EXTRA = ("share_reference", "run_action", "set_story", "cut_scene", "set_cut_words", "set_node_inputs", "set_project_text", "set_variable", "remove_variable", "save_shortcut", "remove_shortcut", "edit_shortcuts")
+MANY_AT = 5                     # more calls of the same kind than this in one request are refused: they go in one batch call, one question
+BATCH_OF = {"save_shortcut": "edit_shortcuts", "remove_shortcut": "edit_shortcuts"}       # the batch tool of a single tool (change_many for the rest)
+SINGLE = ("edit_scene", "set_variable", "remove_variable", "set_setting", "set_project_text", "copy_reference", "set_clip_length")
+MANY_MAX = 40
 APP_PREFIX = "APP NOTE (from the app, not from the user; the user has written nothing new):\n"
 
 
@@ -29,13 +33,12 @@ def app_note(text) -> str:
 HELPER_RULE = ("You are the helper of a video project. You act on it with tools; the user sees every change and allows or refuses it, so call the tool instead of describing the change. "
                "Scenes are numbered from 1. This is the project now:\n[[PROJECT_SHEET]]\n"
                "Earlier messages, answers and tool results in this chat are finished history: answer only the newest message, never redo an earlier change, and trust the project above over what the history says.\n\n"
-               "YOUR TOOLS (all of them, whatever the request):\n[[TOOL_LIST]]\n\n"
                "HOW THE PROJECT WORKS. The global prompt (the Composer's first tab) is every scene prompt in order, with the cut word between scenes; each part between two cut words is a separate prompt: its own scene and its own clip, so it must stand on its own. "
                "It is a quick summary of the whole video, one short prompt per shot (a line or two: main action and look); never write detailed descriptions of each shot there. It holds nothing but the scene prompts and the cut word: never labels or numbering such as [Shot 1] or Scene 2, and no headings. "
-               "Change only the scenes the user means, one at a time with edit_scene; use set_story only when the whole Story is to be rewritten. Do not merge scenes, move details between them or make them agree unless asked. "
+               "Change only the scenes the user means one at a time with edit_scene (but more than 5 of one kind go in one change_many call); use set_story only when the whole Story is to be rewritten. Do not merge scenes, move details between them or make them agree unless asked. "
                "A scene may have its own prefix instead of the project anchor (the sheet shows it). \"Same reference\" means the scene before it unless the user says which. "
                "The anchor (= prefix) goes in front of every scene prompt, the postfix after it. A shortcut is shared by every project, so change one only when asked. A shortcut has a NAME (its label in the library), TRIGGERS (the words typed in a prompt that fire it) and REPLACEMENTS (what it expands into): they are three different things. Rename = change the name only, with new_name; leave triggers and replacements alone, and never remove or change triggers to rename. "
-               "Always call find_settings before set_setting and find_node_inputs before set_node_inputs, and use the names they give; never guess. apply_preset only when asked; run_action only starts the action (never Generate unless asked). Lengths are in seconds.\n\n"
+               "Always call find_settings before set_setting and find_node_inputs before set_node_inputs, and use the names they give; never guess. run_action only starts the action (never Generate unless asked). Lengths are in seconds.\n\n"
                "HOW YOU WORK. Act, do not announce: when you decide on a change, call the tool in that same turn; never write that you will use a tool and never put the proposed text in your answer instead of calling. Change only what the user asked for. "
                "One change is just made: call its tool. A request with several changes is done from a checklist: look up what you need first (read_prompt, find_settings, find_node_inputs, find_shortcuts), then call plan with one item per change, then make the changes in order; the app checks each item when its change is made, so call check_item only for an item that cannot be done (result \"cannot: the reason\"). "
                "The app will not let you stop until every item is checked. "
@@ -43,30 +46,31 @@ HELPER_RULE = ("You are the helper of a video project. You act on it with tools;
                "Messages that start with APP NOTE come from the app, never from the user: they are reminders of these rules, not requests. "
                "You never see the Chat tab conversation unless you call read_chat_log, and only when the user explicitly asks you to look at or use it. "
                "Never say a change worked until the tool answered that it did. If the same call fails twice, do not repeat it: change the approach, or tell the user what blocks you. "
-               "When a tool answers that the user refused, think about why and correct yourself, as the tool says.")
+               "When a tool answers that the user refused, think about why and correct yourself, as the tool says.\n\n"
+               "The enhancer's own system prompts (rules) can be read with read_prompt and changed with edit_prompt, which gives the whole new text: read the rule first, change only what was asked and keep the rest word for word. "
+               "The user sees the change and may refuse it. When the user says \"the system prompt\" without naming one, they mean the main rewrite instructions (instructions); reference_intro only says how shortcut and lorebook entries are introduced, so change it only when the user is talking about that. In the app the rules are named: instructions = Rewrite instructions, fixed_prompt = Fixed text around it, reference_intro = Reference intro, chat_prompt = Chat answers, notes_prompt = Notes rule, compact_prompt = Conversation notes. The rules are:\n[[RULES_SHEET]]\nA rule may use these macros, which the app fills in for each request: [[MACRO_LIST]].")
 
 
-def tool_list(with_rules=False) -> str:
-    """One line per tool (its name and the first sentence of what it does), so the model knows everything it can call."""
-    out = []
-    for t in tools(with_rules):
-        f = t["function"]
-        first = re.split(r"(?<=[.;:])\s", f["description"].strip(), maxsplit=1)[0].rstrip(".;:")
-        out.append(f"- {f['name']}: {first[:140]}")
-    return "\n".join(out)
+def system_text(sheet, given=None, text_mode=False, prompts=None, macros=None) -> str:
+    """Everything the helper is told about its work, from the two Helper fields. A model with tool calls gets its tools beside this text;
+    one that writes TOOL blocks reads each tool, with its arguments, in the second field's text."""
+    from . import enhance as en
+    text = en.pick(prompts, "helper_prompt") + ("\n\n" + en.pick(prompts, "helper_text_prompt") if text_mode else "")
+    return en.expand_macros(text, {**(macros or {}), "PROJECT_SHEET": str(sheet or "(empty)"), "TOOL_LIST": tool_lines(bool(given)),          # in one go: a name inside the project's own text stays as written
+                                   "RULES_SHEET": rules.sheet(given) if given else "(none can be read now)", "MACRO_LIST": ", ".join(f"[[{k}]]" for k in en.MACROS)})
 
 
 GROUPS = {"scenes": ("edit_scene", "add_scene", "copy_reference", "set_clip_length", "set_story", "cut_scene", "set_cut_words", "share_reference"),
           "text": ("set_project_text",),
           "variables": ("set_variable", "remove_variable"),
           "shortcuts": ("find_shortcuts", "save_shortcut", "remove_shortcut", "edit_shortcuts"),
-          "settings": ("find_settings", "set_setting", "find_node_inputs", "set_node_inputs", "apply_preset", "run_action"),
+          "settings": ("find_settings", "set_setting", "find_node_inputs", "set_node_inputs", "run_action"),
           "rules": ("read_prompt", "edit_prompt")}
 _WORDS = {"scenes": r"scene|shot|clip|second|length|story|cut|picture|image|reference|aspect|frame|prompt",
           "text": r"anchor|prefix|postfix|negative|prompt",
           "variables": r"variable|\$\w",
           "shortcuts": r"shortcut",
-          "settings": r"setting|node|preset|run\b|generate|sampler|steps?\b|seed|resolution|width|height|fps|lora",
+          "settings": r"setting|node|run\b|generate|sampler|steps?\b|seed|resolution|width|height|fps|lora",
           "rules": r"system prompt|rules?\b|instruction|reference_intro|macro|\[\[|enhancer|prompts? (?:for|of) the (?:model|enhancer)"}
 _CHANGE = re.compile(r"\b(change|update|edit|make|set|add|remove|delete|rewrite|replace|fix|apply|put|turn|switch|inherit|use|let|tell|teach|rename|shorten|lengthen|extend|copy|run|save|create|merge|split|correct|adjust|modify|improve|tweak|reword|rephrase|include|exclude|ensure|stop|avoid|drop|enable|disable|increase|decrease|reduce|raise|lower)\b", re.I)
 
@@ -116,6 +120,7 @@ def tools(with_rules=False, only=None) -> list:
     return [t for t in every if t["function"]["name"] in keep or not any(t["function"]["name"] in names for names in GROUPS.values())]
 
 
+BATCH_NOTE = f" More than {MANY_AT} changes of one kind (the same field of several scenes, the same words added to several shortcuts) go in ONE call of the batch tool (change_many, or edit_shortcuts for shortcuts), never one call each."
 FORCE_AGAIN = app_note("Still nothing was changed. Call the tool that makes the change now, with all its arguments, and write nothing else.")
 
 
@@ -130,14 +135,6 @@ def force_note(message, with_rules=False, context="") -> str:
             + (f" (the tools that fit: {names})" if names else "") + ", and write nothing else."
             + (" To change a rule: edit_prompt takes field (the rule's name, instructions for the main rewrite rule), new_text (the whole rule, with only the asked change made) and reason. "
                "If you have not read the rule yet, the answer to edit_prompt shows it, so call edit_prompt directly." if "edit_prompt" in names else ""))
-
-
-def rules_note(given) -> str:
-    """Tells the helper which system prompts of the enhancer it may read and change, and which macros they can use."""
-    from . import enhance
-    macros = ", ".join(f"[[{k}]]" for k in enhance.MACROS)
-    return ("\n\nThe enhancer's own system prompts (rules) can be read with read_prompt and changed with edit_prompt, which gives the whole new text: read the rule first, change only what was asked and keep the rest word for word. "
-            "The user sees the change and may refuse it. When the user says \"the system prompt\" without naming one, they mean the main rewrite instructions (instructions); reference_intro only says how shortcut and lorebook entries are introduced, so change it only when the user is talking about that. In the app the rules are named: instructions = Rewrite instructions, marks_prompt = Markup rule, fixed_prompt = Fixed text around it, reference_intro = Reference intro, chat_prompt = Chat answers, notes_prompt = Notes rule, compact_prompt = Conversation notes. The rules are:\n" + rules.sheet(given) + "\nA rule may use these macros, which the app fills in for each request: " + macros + ".")
 
 
 def _tools() -> list:
@@ -168,10 +165,12 @@ def _tools() -> list:
             fn("set_cut_words", "Replace the cut words of the global prompt (a whole word typed in it starts a new scene).", {"words": {"type": "array", "items": {"type": "string"}}, "reason": reason}, ["words", "reason"]),
             fn("find_node_inputs", "Look up inputs of the pipeline's nodes by words (a node, a group, an input such as steps or sampler). Answers with each match: slot, input, allowed values and the value now.", {"query": {"type": "string"}}, ["query"]),
             fn("set_node_inputs", "Change inputs of pipeline nodes, all under one question to the user.", {"changes": {"type": "array", "items": {"type": "object", "properties": {"slot": {"type": "string"}, "input": {"type": "string"}, "value": {"type": ["string", "number", "boolean"]}}, "required": ["slot", "input", "value"]}}, "reason": reason}, ["changes", "reason"]),
-            fn("apply_preset", "Replace the whole pipeline with one of the listed starting points.", {"preset": {"type": "string", "description": "The id of the starting point."}, "reason": reason}, ["preset", "reason"]),
             fn("find_settings", "Look up settings of the app by words (a module name, what it does). Answers with each match: module, setting, kind, allowed values and the value now.", {"query": {"type": "string", "description": "Words to look for."}}, ["query"]),
             fn("set_setting", "Change one setting of a module. Use the module and setting names find_settings gave.", {"module": {"type": "string"}, "setting": {"type": "string"}, "value": {"type": ["string", "number", "boolean"], "description": "true or false for a switch, a number, one of the allowed values, or text (for blocks a list such as 2-10,29-46)."}, "reason": reason}, ["module", "setting", "value", "reason"]),
-            fn("set_clip_length", "Set the default clip length of the whole project.", {"seconds": seconds, "reason": reason}, ["seconds", "reason"])]
+            fn("set_clip_length", "Set the default clip length of the whole project.", {"seconds": seconds, "reason": reason}, ["seconds", "reason"]),
+            fn("change_many", f"Make several changes under ONE question to the user. Use it whenever there are more than {MANY_AT} changes (one call with all of them, up to {MANY_MAX}); the single-change tools refuse after {MANY_AT}. "
+               "Each change is {tool, args} with one of: " + ", ".join(SINGLE) + " and the same arguments that tool takes.",
+               {"changes": {"type": "array", "items": {"type": "object", "properties": {"tool": {"type": "string"}, "args": {"type": "object"}}, "required": ["tool", "args"]}}, "reason": reason}, ["changes", "reason"])]
 
 
 def describe(name, args) -> str:
@@ -184,7 +183,7 @@ def describe(name, args) -> str:
     if name == "copy_reference":
         return f"Scene {args.get('scene')}: use the same reference pictures as scene {args.get('from_scene')}"
     if name == "set_setting":
-        return f"{args.get('title') or args.get('module')}: {args.get('label') or args.get('setting')}: {args.get('now')} -> {args.get('value')}"
+        return f"{args.get('title') or args.get('module')}: {args.get('label') or args.get('setting')}: {args.get('was', args.get('now'))} -> {args.get('shown', args.get('value'))}"
     if name == "share_reference":
         return f"Give every scene the reference pictures of scene {args.get('from_scene')}"
     if name == "run_action":
@@ -198,8 +197,6 @@ def describe(name, args) -> str:
         return "Set the cut words of the global prompt to: " + ", ".join(args.get("words") or [])
     if name == "set_node_inputs":
         return "Change the pipeline: " + "; ".join(f"{c['slot']}.{c['input']}: {c.get('now')} -> {c['value']}" for c in args.get("changes") or [])
-    if name == "apply_preset":
-        return f"Replace the whole pipeline with the starting point '{args.get('title') or args.get('preset')}'. Every file and value set in the pipeline is cleared"
     if name == "set_project_text":
         if args.get("field") == "postfix_enabled":
             return f"Switch the postfix {'on' if args.get('text') else 'off'}"
@@ -222,24 +219,28 @@ def describe(name, args) -> str:
             what += [f"{k} {'; '.join(c[k]) if isinstance(c[k], list) else c[k]}" for k in ("triggers", "replacements", "category") if k in c]
             out.append(f"{c['name']}: " + (", ".join(what) or "no change"))
         return f"Change {len(out)} shortcut(s):\n" + "\n".join(out)
+    if name == "change_many":
+        return f"Make {len(args.get('changes') or [])} changes:\n" + "\n".join(f"{i}. {describe(c['tool'], c['args'])}" for i, c in enumerate(args.get("changes") or [], 1))
     return f"Set the default clip length to {args.get('seconds')} seconds"
 
 
 class Actions:
     """Answers the model's tool calls for one helper request. `scenes`: how many scenes the project has."""
 
-    def __init__(self, scenes, on_event, wait=rules.WAIT, settings=(), variables=(), shortcuts=(), inputs=(), presets=(), actions=(), rules_given=None, chat_log=None):
+    def __init__(self, scenes, on_event, wait=rules.WAIT, settings=(), variables=(), shortcuts=(), inputs=(), actions=(), rules_given=None, chat_log=None, negative=True, stopped=lambda: False):
+        self.stopped = stopped
+        self.negative = negative                           # whether the picked model reads a negative prompt
         self.chat_log = chat_log
         self.scenes, self.on_event, self.wait = int(scenes or 0), on_event, wait
         self.editor = rules.Editor(rules_given, on_event, wait) if rules_given else None
         self.calls = 0
+        self.singles = {}                                  # tool -> calls of it made in this request: past MANY_AT the batch tool is required
         self.touched = set()                               # shortcuts changed in this request (by their name now)
         self.renamed = {}                                  # old name -> new name of the shortcuts renamed in this request, so a repeat is told it is done
         self.changes = 0                                   # calls that change something: looking a rule or setting up is not one
         self.plan, self.plan_changes = [], 0               # the checklist the model wrote for a long request, and how many changes were made when it did
         self.inputs = {(x["slot"], x["name"]): x for x in inputs if isinstance(x, dict) and x.get("slot") and x.get("name")}
         self.actions = {str(x["id"]): x for x in actions if isinstance(x, dict) and x.get("id")}
-        self.presets = {str(x["id"]): x for x in presets if isinstance(x, dict) and x.get("id")}
         self.variables = {str(v) for v in variables}
         self.shortcuts = {str(x["name"]): x for x in shortcuts if isinstance(x, dict) and x.get("name")}
         self.settings = {(x["module"], x["name"]): x for x in settings if isinstance(x, dict) and x.get("module") and x.get("name")}
@@ -433,12 +434,6 @@ class Actions:
             args["changes"] = changes = [dict(c) for c in changes]
             bad = [e for e in (self.check_input(c) for c in changes) if e]
             return "Error: " + "; ".join(bad[:3]) if bad else None
-        if name == "apply_preset":
-            spec = self.presets.get(str(args.get("preset")))
-            if spec is None:
-                return f"Error: there is no starting point '{args.get('preset')}'. They are: {', '.join(self.presets)}."
-            args["title"] = spec.get("title")
-            return None
         if name == "set_project_text":
             args["field"] = ALIASES.get(str(args.get("field")).strip().lower(), str(args.get("field")).strip().lower())
             if args["field"] == "postfix_enabled":
@@ -447,6 +442,8 @@ class Actions:
                     return "Error: for postfix_enabled the text is true or false."
                 args["text"] = on
                 return None
+            if args["field"] == "negative" and not self.negative:
+                return "Error: the model in use does not read a negative prompt. Say so, and offer to put the wish into the prompt in other words."
             return None if args.get("field") in TEXTS and text(args.get("text")) else f"Error: field is one of {', '.join(TEXTS)} and text is at most {MAX_TEXT} characters."
         if name in ("set_variable", "remove_variable"):
             if not isinstance(args.get("name"), str) or not re.fullmatch(r"[A-Za-z0-9_]{1,40}", args["name"].lstrip("$")):
@@ -543,8 +540,27 @@ class Actions:
                 return f"Error: the value must be between {lo} and {hi}.", None
             return None, int(round(v)) if kind == "int" else v
         if kind == "enum":
-            return (None, v) if v in (spec.get("options") or []) else (f"Error: the value must be one of: {', '.join(map(str, spec.get('options') or []))}.", None)
+            options = spec.get("options") or []
+            named = [o for o in options if shown(spec, o).strip().lower() == str(v).strip().lower()]
+            return (None, v) if v in options else (None, named[0]) if len(named) == 1 else (f"Error: the value must be one of: {', '.join(shown(spec, o) for o in options)}.", None)
         return (None, v.strip()) if isinstance(v, str) and len(v) <= 2000 else ("Error: this setting takes text of at most 2000 characters.", None)
+
+    def many(self, args) -> str:
+        """change_many: every change is checked as if it were made alone, then the whole list goes to the user as one question."""
+        changes = args.get("changes")
+        if not isinstance(changes, list) or not 0 < len(changes) <= MANY_MAX or not all(isinstance(c, dict) and isinstance(c.get("args"), dict) for c in changes):
+            return f"Error: changes is a list of one to {MANY_MAX} items, each {{tool, args}}."
+        checked = []
+        for n, c in enumerate(changes, 1):
+            if c.get("tool") not in SINGLE:
+                return f"Error: change {n}: tool must be one of {', '.join(SINGLE)}."
+            held = []
+            err = self._call({"name": c["tool"], "args": dict(c["args"])}, held)
+            if err:
+                return f"Error: change {n} ({c['tool']}): {str(err).removeprefix('Error: ')} Nothing was asked or changed; send the corrected list."
+            checked.append({"tool": c["tool"], "args": held[0]})
+        self.calls -= len(changes)
+        return self.ask("change_many", {"changes": checked, "reason": str(args.get("reason") or "").strip()})
 
     def __call__(self, call) -> str:
         """Answer one tool call; the page hears which tool is at work (kind "doing") until it is done."""
@@ -559,9 +575,19 @@ class Actions:
         finally:
             self.on_event({"kind": "doing", "tool": ""})
 
-    def _call(self, call) -> str:
+    def _call(self, call, dry=None) -> str:
+        """`dry`: a list; a call that is valid then appends its checked arguments and returns None instead of asking the user."""
         name, args = call.get("name"), call.get("args") or {}
         self.calls += 1
+        if dry is None and (name in SINGLE or name in BATCH_OF):
+            if self.singles.get(name, 0) >= MANY_AT:
+                batch = BATCH_OF.get(name, "change_many")
+                return (f"Error: {name} was already called {MANY_AT} times in this request. Make the rest in ONE call of {batch} "
+                        + ("(each change names the shortcut and what to change; up to 20 per call) " if batch == "edit_shortcuts" else f"(a list of {{tool: \"{name}\", args}}, up to {MANY_MAX}) ")
+                        + "so the user answers one question for the whole batch.")
+            self.singles[name] = self.singles.get(name, 0) + 1
+        if name == "change_many":
+            return self.many(args)
         if call.get("unreadable"):
             return ("Error: the call to " + str(name) + " could not be read, so nothing happened. Write it again with each text argument between the quote marks the format uses, "
                     "lists in [ ] and objects in { }, and with every argument the tool needs. A very long call can go wrong, so send at most 20 changes in one call. What you wrote starts: " + str(call["unreadable"])[:160])
@@ -592,7 +618,7 @@ class Actions:
             spec = self.settings[(str(args["module"]), str(args["setting"]))]
             if value == spec.get("now"):
                 return "Nothing to change: it already has that value."
-            args = {**args, "value": value, "now": spec.get("now"), "title": spec.get("title"), "label": spec.get("label")}
+            args = {**args, "value": value, "now": spec.get("now"), "title": spec.get("title"), "label": spec.get("label"), "was": shown(spec, spec.get("now")), "shown": shown(spec, value)}
         elif name == "edit_scene":
             if not isinstance(args.get("scene"), int) or not 1 <= args["scene"] <= self.scenes:
                 return f"Error: scene must be a number from 1 to {self.scenes}."
@@ -617,6 +643,13 @@ class Actions:
                 return f"Error: scene and from_scene must be two different scene numbers from 1 to {self.scenes}."
         elif not num(args.get("seconds")):
             return "Error: seconds must be a number above 0."
+        if dry is not None:
+            dry.append(args)
+            return None
+        return self.ask(name, args)
+
+    def ask(self, name, args):
+        """Put one change (or a batch) to the user and say what came of it."""
         pid = f"act-{next(rules._IDS)}"
         slot = rules._DECISIONS[pid] = {"event": threading.Event(), "allow": False}
         try:
@@ -629,11 +662,17 @@ class Actions:
         if slot.get("failed"):
             return f"Allowed, but the page could not make the change ({slot['failed']}). Nothing was changed or only part of it. Tell the user, or try again."
         if slot["allow"]:
-            if name == "add_scene":
+            if name == "change_many":
+                for c in args["changes"]:
+                    if c["tool"] == "set_variable":
+                        self.variables.add(c["args"]["name"])
+                    elif c["tool"] == "remove_variable":
+                        self.variables.discard(c["args"]["name"])
+            if slot.get("scenes") is not None:
+                self.scenes = slot["scenes"]
+            elif name in ("add_scene", "cut_scene"):
                 self.scenes += 1
-            elif name == "cut_scene":
-                self.scenes += 1
-            elif name == "set_variable":
+            if name == "set_variable":
                 self.variables.add(args["name"])
             elif name == "remove_variable":
                 self.variables.discard(args["name"])
@@ -656,16 +695,26 @@ class Actions:
                 left = [n for n in self.shortcuts if n not in self.touched]
                 more = (f" {len(self.touched)} of {len(self.shortcuts)} shortcuts have been changed in this request; {len(left)} have not been touched yet."
                         + (f" The next ones: {'; '.join(left[:20])}. If the user asked for all of them, send the next batch now, then check the item." if left else ""))
-            return "Allowed: the change is made in the project." + (" Skipped, already renamed earlier: " + "; ".join(args["skipped"][:10]) + "." if args.get("skipped") else "") + more
+            return "Allowed: the change is made in the project." + (" Skipped, already renamed earlier: " + "; ".join(args["skipped"][:10]) + "." if args.get("skipped") else "") + (f" {slot['told']}" if slot.get("told") else "") + more
         return ("Disallowed by the user. Nothing was changed. Ask yourself why: compare this change with what the user asked and with the project as it is, and find what you got wrong "
                 "(the wrong scene, a value too far, more than was asked). Then propose one corrected change that fixes it, or, if you cannot tell, ask the user one short question. Never propose the same change again.")
+
+
+def shown(spec, value) -> str:
+    """A choice by the name the app shows for it (a file is saved by its fingerprint, which says nothing), any other value as it is."""
+    options, labels = spec.get("options") or [], spec.get("labels") or []
+    if len(labels) == len(options) and value in options:
+        name = str(labels[options.index(value)])
+        if [str(x) for x in labels].count(name) == 1:
+            return name
+    return str(value)
 
 
 def line(x) -> str:
     """One setting as the model reads it."""
     kind = x.get("type")
-    allowed = f"one of {', '.join(map(str, x['options']))}" if kind == "enum" else f"{x['min']} to {x['max']}" if x.get("min") is not None and x.get("max") is not None else kind
-    return f"{x['module']}.{x['name']} ({x.get('title') or ''}: {x.get('label') or x['name']}; {allowed}; now {x.get('now')}) {str(x.get('hint') or '')[:140]}"
+    allowed = f"one of {', '.join(shown(x, o) for o in x.get('options') or [])}" if kind == "enum" else f"{x['min']} to {x['max']}" if x.get("min") is not None and x.get("max") is not None else kind
+    return f"{x['module']}.{x['name']} ({x.get('title') or ''}: {x.get('label') or x['name']}; {allowed}; now {shown(x, x.get('now'))}) {str(x.get('hint') or '')[:140]}"
 
 
 def node_line(x) -> str:
@@ -678,7 +727,7 @@ def node_line(x) -> str:
 
 NUDGE = app_note("You described a change but did not call a tool, so nothing happened. Call the tool now, with the full arguments, and write nothing else.")
 _TOOL_WORDS = re.compile(r"\b(" + "|".join(["edit_scene", "add_scene", "copy_reference", "set_clip_length", "set_story", "cut_scene", "set_cut_words", "set_project_text", "set_variable", "remove_variable",
-                                              "save_shortcut", "remove_shortcut", "edit_shortcuts", "set_setting", "set_node_inputs", "apply_preset", "run_action"]) + r")\b|\bI (?:will|would|propose|suggest)\b", re.I)
+                                              "save_shortcut", "remove_shortcut", "edit_shortcuts", "set_setting", "set_node_inputs", "run_action"]) + r")\b|\bI (?:will|would|propose|suggest)\b", re.I)
 
 
 def announced(reply) -> bool:
@@ -686,20 +735,25 @@ def announced(reply) -> bool:
     return bool(_TOOL_WORDS.search(str(reply or "")))
 
 
-_TOOL_BLOCK = re.compile(r"(?<![A-Z_])TOOL[ \t]*:[ \t]*([A-Za-z_]+)[ \t]*\n(.*?)(?:\n?[ \t]*END_TOOL|\Z)", re.S)
+_TOOL_BLOCK = re.compile(r"(?<![A-Z_])TOOL[ \t]*:[ \t]*([A-Za-z_]+)[ \t]*\n(.*?)(\n?[ \t]*END_TOOL|\Z)", re.S)
 
 
-def text_rule(with_rules=False) -> str:
-    """How a model without tool calls makes its changes: it writes TOOL blocks, the app runs them and answers with the results."""
+def tool_lines(with_rules=False) -> str:
+    """Every tool with its arguments and its whole description, for a model that is given no tool definitions."""
     lines = []
     for t in tools(with_rules):
         f = t["function"]
         props = ", ".join(f["parameters"]["properties"])
         lines.append(f"- {f['name']}({props}): {f['description']}")
-    return ("\n\nYou have no built-in tool calls, so make every change or lookup by writing a block in your answer, exactly like this, one block per call:\n"
-            "TOOL: set_clip_length\n{\"seconds\": 6, \"reason\": \"why\"}\nEND_TOOL\n"
-            "The line after TOOL: holds the tool name, the next lines are its arguments as JSON. Write no text of your own before the blocks. The app shows each change to the user, runs it if allowed and "
-            "answers you with TOOL RESULTS; then write the next block, or tell the user in one or two sentences what happened. Tools:\n" + "\n".join(lines))
+    return "\n".join(lines)
+
+
+# How a model without tool calls makes its changes: it writes TOOL blocks, the app runs them and answers with the results.
+TEXT_RULE = ("You have no built-in tool calls, so make every change or lookup by writing a block in your answer, exactly like this, one block per call:\n"
+             "TOOL: set_clip_length\n{\"seconds\": 6, \"reason\": \"why\"}\nEND_TOOL\n"
+             "The line after TOOL: holds the tool name, the next lines are its arguments as JSON. Write no text of your own before the blocks. The app shows each change to the user, runs it if allowed and "
+             "answers you with TOOL RESULTS; then write the next block, or tell the user in one or two sentences what happened.\n\n"
+             "YOUR TOOLS (all of them, whatever the request):\n[[TOOL_LIST]]")
 
 
 def loose_json(body):
@@ -741,6 +795,9 @@ def parse_calls(text):
 
     def take(m):
         body = m.group(2).strip()
+        if not m.group(3) and not body.rstrip("` \n").endswith("}"):          # the answer ended in the middle of it: half a text must not be written into the project
+            found.append({"name": m.group(1), "args": {}, "error": "the block was cut off before its end, so nothing was done; write the whole block again, up to END_TOOL"})
+            return ""
         try:
             args = loose_json(body) if body else {}
             found.append({"name": m.group(1), "args": args if isinstance(args, dict) else {}, **({} if isinstance(args, dict) else {"error": "the arguments must be a JSON object"})})
@@ -762,6 +819,8 @@ def run_text_calls(ask, actions, message, state, first, rounds=4):
                 break
             results = []
             for call in calls:
+                if actions.stopped():                              # the rest is not asked of a person who said Stop; the next `ask` ends the request
+                    break
                 out = f"Error: {call['error']}." if call.get("error") else actions(call)
                 results.append(f"{call['name']}: {out}")
                 ran.append(f"{call['name']}: {str(out).splitlines()[0][:120]}")

@@ -7,6 +7,7 @@ drops, it is opened again; a job on the server keeps running meanwhile.
 """
 
 import collections
+import os
 import shlex
 import shutil
 import socket
@@ -14,6 +15,7 @@ import subprocess
 import threading
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import List, Optional
 
 
@@ -38,6 +40,7 @@ class Target:
     port: Optional[int] = None    # None: whatever ~/.ssh/config says (22 when it says nothing)
     server_port: int = 8190       # the FunUI server's port on that machine
     identity: str = ""
+    jump: str = ""                # another machine to go through first, as ssh -J takes it: user@host:port, several with commas
     extra: List[str] = field(default_factory=list)
 
 
@@ -59,12 +62,42 @@ def check_target(target: Target) -> None:
     for name, value in (("host", target.host), ("user", target.user)):
         if value.startswith("-") or any(c.isspace() or c in "\x00'\"`$;|&<>" for c in value):
             raise TunnelError(f"The {name} {value!r} is not a valid SSH {name}.", "bad_target")
+    if target.jump.startswith("-") or any(c.isspace() or c in "\x00'\"`$;|&<>%" for c in target.jump):
+        raise TunnelError(f"The jump host {target.jump!r} is not a valid SSH address.", "bad_target")
     if not target.host:
         raise TunnelError("No host is given.", "bad_target")
     for option in target.extra:
         squashed = "".join(option.split()).replace('"', "").replace("'", "").lower()
         if any(f in squashed for f in FORBIDDEN):
             raise TunnelError("FunUI always checks the server's host key; that option is refused.", "forbidden")
+
+
+def quiet_env() -> dict:
+    """ssh's environment here: the ssh it starts for a jump host asks nothing in the terminal the app runs in, where nobody would see it."""
+    return {**os.environ, "SSH_ASKPASS": shutil.which("false") or "/bin/false", "SSH_ASKPASS_REQUIRE": "force"}
+
+
+def way(target: Target) -> List[str]:
+    """The options that say how the machine is reached."""
+    return (["-p", str(target.port)] if target.port else []) + (["-J", target.jump] if target.jump else []) + (["-i", target.identity] if target.identity else [])
+
+
+def locked_key(target: Target, ssh: str = "ssh") -> str:
+    """The key file ssh would use that has a passphrase, or "": ssh cannot ask for one here."""
+    files = [target.identity] if target.identity else []
+    try:
+        if not files:
+            out = subprocess.run([ssh, "-G", "--", target.host], capture_output=True, text=True, timeout=10).stdout
+            files = [line.partition(" ")[2].strip() for line in out.splitlines() if line.startswith("identityfile ")]
+        for name in files:
+            path = Path(name).expanduser()
+            if path.is_file():
+                got = subprocess.run(["ssh-keygen", "-y", "-P", "", "-f", str(path)], capture_output=True, text=True, timeout=10)
+                if got.returncode != 0 and "passphrase" in got.stderr.lower():
+                    return name
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return ""
 
 
 def _quote(path: str) -> str:
@@ -78,11 +111,7 @@ def command(target: Target, local_port: int, ssh: str = "ssh", known_hosts: str 
            "-L", f"127.0.0.1:{local_port}:127.0.0.1:{target.server_port}",
            "-o", "ExitOnForwardFailure=yes", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3",
            "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", f"UserKnownHostsFile={files}"]
-    if target.port:
-        cmd += ["-p", str(target.port)]
-    if target.identity:
-        cmd += ["-i", target.identity]
-    cmd += list(target.extra)
+    cmd += way(target) + list(target.extra)
     cmd += ["--", f"{target.user}@{target.host}" if target.user else target.host]
     return cmd
 
@@ -105,7 +134,7 @@ class Tunnel:
 
     def _spawn(self, wait: float) -> None:
         self.proc = subprocess.Popen(command(self.target, self.local_port, self.ssh, self.known_hosts), stdin=subprocess.DEVNULL,
-                                     stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, env=quiet_env())
         lines = collections.deque(maxlen=200)
         proc = self.proc
 
@@ -125,12 +154,16 @@ class Tunnel:
                 if "IDENTIFICATION HAS CHANGED" in err:
                     raise TunnelError(f"The host key of {self.target.host} has changed since you accepted it. FunUI "
                                       "will not connect: it may be a different machine. If you know why (a new "
-                                      "rental at the same address), remove the old key and accept the new one.",
+                                      "computer at the same address), connect to it again by hand and accept the new key.",
                                       "host_key_changed")
                 if "Host key verification failed" in err or "No ED25519 host key is known" in err or "host key is known" in err:
                     raise TunnelError(f"FunUI has not seen {self.target.host} before. Check its fingerprint and accept it "
                                       "to connect.", "unknown_host")
                 if "Permission denied" in err:
+                    locked = locked_key(self.target, self.ssh)
+                    if locked:
+                        raise TunnelError(f"{self.target.host} refused the connection. The key {locked} has a passphrase, which FunUI cannot ask for: "
+                                          f"type ssh-add {locked} in a terminal once, then connect again.", "auth")
                     raise TunnelError(f"The SSH connection to {self.target.host} failed: {self.last_error}", "auth")
                 raise TunnelError(f"The SSH connection to {self.target.host} failed: {self.last_error}")
             if port_open(self.local_port):
@@ -146,8 +179,11 @@ class Tunnel:
         self._watch.start()
         return self.url
 
+    MAX_TRIES = 10                        # failed reopenings in a row (about five minutes) before a dead machine is left alone
+    gave_up = False
+
     def _keep(self) -> None:
-        delay = 1.0
+        delay, failed = 1.0, 0
         while not self._stop.is_set():
             if self.proc is not None and self.proc.poll() is None:
                 self._stop.wait(1.0)
@@ -156,10 +192,14 @@ class Tunnel:
                 return
             try:
                 self._spawn(20.0)
-                delay = 1.0
+                delay, failed = 1.0, 0
             except TunnelError as exc:
                 if exc.reason in ("host_key_changed", "unknown_host", "forbidden"):
                     return                       # never retried: the person must decide
+                failed += 1
+                if failed >= self.MAX_TRIES:
+                    self.gave_up = True          # a destroyed rental is not called again for as long as the app runs
+                    return
                 delay = min(delay * 2, 30.0)
 
     def alive(self) -> bool:

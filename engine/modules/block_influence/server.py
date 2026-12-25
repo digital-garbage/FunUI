@@ -81,7 +81,8 @@ def sample(run) -> None:
     tally = Tally(n)
 
     def block(inner, i, x):
-        if state.probing:
+        cache = run.values.get("history_cache")
+        if state.probing or (cache is not None and cache.capturing):       # not a step of the clip: Streaming fills its cache
             return inner(x)
         return tally.measure(i, x, inner, video_rows(state.payload))
 

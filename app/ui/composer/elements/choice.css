@@ -28,6 +28,7 @@
 }
 .cx-check-input:focus-visible + .cx-check-face .cx-check-box { border-color: var(--accent); box-shadow: var(--focus-ring); }
 .cx-check-input:disabled + .cx-check-face .cx-check-box { opacity: var(--disabled-opacity); }
+.cx-toggle-input:disabled + .cx-check-face { opacity: var(--disabled-opacity); cursor: default; }
 
 /* The input sits alongside its label, not inside it -- see choice.js. The row
  * is the positioning context; the .cx-check-face label is what you click. */
@@ -44,6 +45,7 @@
 /* min-inline-size, or a long word in a hint pushes the row wider than the panel
    it is in instead of wrapping. */
 .cx-check-text { display: flex; flex-direction: column; gap: var(--sp-1); min-inline-size: 0; }
+.cx-check-icon { color: var(--muted); }
 .cx-check-label { font-size: var(--fs-4); line-height: var(--lh-4); color: var(--text); }
 .cx-checklist {
   display: flex; flex-direction: column;
@@ -68,6 +70,7 @@
 .cx-radio-input:checked + .cx-check-face .cx-radio-dot::after { transform: scale(1); }
 .cx-radio-input:focus-visible + .cx-check-face .cx-radio-dot { border-color: var(--accent); box-shadow: var(--focus-ring); }
 
+.cx-select { text-overflow: ellipsis; }
 .cx-select-md { height: var(--ctl-h-lg); padding: 0 var(--ctl-pad-x-md); font-size: var(--fs-4); }
 .cx-select-sm { height: var(--ctl-h-md); padding: 0 var(--ctl-pad-x-sm); font-size: var(--fs-5); }
 
@@ -78,6 +81,7 @@
   flex-wrap: wrap; max-inline-size: 100%;
 }
 .cx-segment {
+  display: inline-flex; align-items: center; justify-content: center;
   border: 0; background: transparent; color: var(--muted); white-space: nowrap;
   cursor: pointer; font-family: var(--font-ui);
   border-left: var(--bw) solid var(--line);
@@ -131,7 +135,7 @@
 .cx-swatch:disabled { opacity: var(--disabled-opacity); cursor: default; }
 
 .cx-swatch-hex {
-  inline-size: 10ch;
+  inline-size: calc(9ch + 3 * var(--ctl-pad-x-md));          /* "#rrggbbaa" in full */
   font-family: var(--font-mono);
 }
 

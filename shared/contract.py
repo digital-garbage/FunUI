@@ -20,11 +20,11 @@ FIELDS = {
     "contract": "CONTRACT", "id": "ID", "title": "TITLE", "mount": "MOUNT", "side": "SIDE",
     "station": "STATION", "settings": "SETTINGS", "requires": "REQUIRES", "uses": "USES",
     "uses_when": "USES_WHEN", "provides": "PROVIDES", "reads": "READS", "writes": "WRITES",
-    "hooks": "HOOKS", "after": "AFTER", "before": "BEFORE", "category": "CATEGORY",
-    "status": "STATUS", "roles": "ROLES", "switch": "SWITCH",
+    "hooks": "HOOKS", "after": "AFTER", "before": "BEFORE", "category": "CATEGORY", "family": "FAMILY",
+    "status": "STATUS", "roles": "ROLES", "switch": "SWITCH", "clashes": "CLASHES",
 }
 
-CATEGORIES = frozenset({"continuity", "guidance", "conditioning", "sampling", "post", "system"})
+CATEGORIES = frozenset({"continuity", "guidance", "conditioning", "sampling", "post", "system", "model"})
 
 _ID = re.compile(r"^[a-z][a-z0-9_]*$")
 _OWN_VALUE = re.compile(r"^([a-z][a-z0-9_]*)\.([a-z][a-z0-9_]*)$")
@@ -50,10 +50,13 @@ class ModuleDecl:
     after: Tuple[str, ...] = ()       # module ids
     before: Tuple[str, ...] = ()
     category: str = ""
+    family: str = ""                  # modules that belong together share one (Taste, Block): the UI folds them into one row
     status: str = "experimental"
     roles: Tuple[str, ...] = ()
     # The bool setting that switches the module on. None: on whenever it can act.
     switch: str = None
+    # Other modules it cannot run with: {"with": module id, "when": {own settings}, "with_when": {the other's settings}, "say": what to change}.
+    clashes: Tuple[dict, ...] = ()
     source: str = ""
 
     @property
@@ -70,8 +73,9 @@ class ModuleDecl:
             "mount": self.mount, "settings": self.settings, "requires": list(self.requires),
             "uses": list(self.uses), "uses_when": dict(self.uses_when), "provides": list(self.provides),
             "reads": list(self.reads), "writes": list(self.writes), "hooks": list(self.hooks),
-            "after": list(self.after), "before": list(self.before), "category": self.category,
+            "after": list(self.after), "before": list(self.before), "category": self.category, "family": self.family,
             "status": self.status, "roles": list(self.roles), "switch": self.switch,
+            "clashes": [dict(c) for c in self.clashes],
         }
 
 
@@ -145,6 +149,9 @@ def validate(announcement: Dict[str, Any], source: str = "") -> ModuleDecl:
     category = announcement.get("category") or ""
     if category and category not in CATEGORIES:
         raise SchemaError(f"module {module_id!r} has unknown category {category!r}.")
+    family = announcement.get("family") or ""
+    if not isinstance(family, str):
+        raise SchemaError(f"module {module_id!r} has a FAMILY that is not text.")
     status = announcement.get("status", "experimental")
     if status not in vocab.STATUSES:
         raise SchemaError(f"module {module_id!r} has unknown status {status!r}.")
@@ -180,12 +187,20 @@ def validate(announcement: Dict[str, Any], source: str = "") -> ModuleDecl:
     if uses_when:                                      # {} is what to_public() gives for none
         _validate_when(uses_when, f"module {module_id!r}'s uses_when", raw, "")
 
+    clashes = announcement.get("clashes") or ()
+    for clash in clashes:
+        if not isinstance(clash, dict) or not isinstance(clash.get("say"), str) or not _ID.match(str(clash.get("with") or "")):
+            raise SchemaError(f"module {module_id!r}'s CLASHES need the other module's id (with) and what to change (say).")
+        if clash.get("when"):
+            _validate_when(clash["when"], f"module {module_id!r}'s clash with {clash['with']!r}", raw, "")
+
     return ModuleDecl(
         id=module_id, title=title, side=side, station=station, mount=mount, settings=settings,
         requires=_names(announcement, "requires", module_id), uses=_names(announcement, "uses", module_id),
         uses_when=dict(uses_when or {}), provides=provided, reads=reads, writes=writes, hooks=hooks,
-        after=after, before=before, category=category, status=status,
+        after=after, before=before, category=category, family=family.strip(), status=status,
         roles=_names(announcement, "roles", module_id), switch=switch, source=source,
+        clashes=tuple(clashes),
     )
 
 
@@ -217,13 +232,14 @@ class ModelDecl:
     outputs: Tuple[str, ...]          # which of video, audio, picture it makes
     baseline: Dict[str, Any]          # needs + defaults of the minimum valid run
     modes: Dict[str, ModeDecl] = field(default_factory=dict)
+    weights: Tuple[str, ...] = ()     # the weight formats its loader can make at load (besides "stored"); none declared means stored only
     source: str = ""
 
     def to_public(self) -> dict:
         return {
             "family": self.family, "title": self.title, "traits": list(self.traits),
             "components": list(self.components), "outputs": list(self.outputs),
-            "baseline": dict(self.baseline),
+            "baseline": dict(self.baseline), "weights": list(self.weights),
             "modes": {k: {"title": m.title, "adds": list(m.adds), "optional": list(m.optional)}
                       for k, m in self.modes.items()},
         }
@@ -279,12 +295,12 @@ def validate_model(announcement: Dict[str, Any], source: str = "") -> ModelDecl:
     return ModelDecl(
         family=family, title=title, traits=traits, components=components, outputs=outputs,
         baseline={"needs": list(baseline["needs"]), "defaults": dict(defaults_)},
-        modes=modes, source=source)
+        modes=modes, weights=tuple(w for w in _names(announcement, "weights", family) if w != "stored"), source=source)
 
 
 MODEL_FIELDS = {
     "contract": "CONTRACT", "family": "FAMILY", "title": "TITLE", "traits": "TRAITS",
-    "components": "COMPONENTS", "outputs": "OUTPUTS", "baseline": "BASELINE", "modes": "MODES",
+    "components": "COMPONENTS", "outputs": "OUTPUTS", "baseline": "BASELINE", "modes": "MODES", "weights": "WEIGHTS",
 }
 
 

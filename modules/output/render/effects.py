@@ -9,11 +9,14 @@ from __future__ import annotations
 
 from typing import Any
 
+from . import files
+
 # ffmpeg's `reverse` holds every frame of its input in memory (there is no streaming
 # form). Inputs are trimmed to the clip first, so the bound is the clip's own length,
-# but a long imported video would try to buffer gigabytes and take ComfyUI down with it.
-# At 768x768 yuv420p a frame is ~0.9 MB: this cap is roughly 1 GB.
+# but a long imported video would try to buffer gigabytes and take the server down with it.
+# At 768x768 yuv420p a frame is ~0.9 MB: this cap is roughly 1 GB. Bigger pictures are held to the bytes.
 REVERSE_MAX_FRAMES = 1200
+REVERSE_MAX_BYTES = 4 * 2 ** 30
 
 
 def _f(value, default=0.0) -> float:
@@ -59,13 +62,17 @@ def zoompan_z(zoom: str, fx: dict | None, nframes: int) -> str:
         return (f"if(lt(on,{start}),1,"
                 f"if(lt(on,{start + length}),1+{ratio:.6f}*(on-{start})/{length},{end:.6f}))")
     return (f"if(lt(on,{start}),{end:.6f},"
-            f"if(lt(on,{start + length}),{end:.6f}*(1-(on-{start})/{length}),1))")
+            f"if(lt(on,{start + length}),{end:.6f}-{ratio:.6f}*(on-{start})/{length},1))")
 
 
 def crop_inset(fx: dict | None) -> float:
     """The fraction trimmed off EACH edge, 0..0.4. Junk reads as no crop."""
     v = _f((fx or {}).get("crop_inset"))
     return 0.0 if v <= 0 else min(0.4, v)
+
+
+# Clips can come with BT.709 colours (a camera, another program) or BT.601 (what FunUI writes): all are brought to one before they are joined.
+SAME_COLOURS = "out_color_matrix=smpte170m:out_range=tv"
 
 
 def geometry(fx: dict | None, cw: int, ch: int) -> list[str]:
@@ -85,9 +92,9 @@ def geometry(fx: dict | None, cw: int, ch: int) -> list[str]:
         # Even sizes: yuv420p subsamples chroma 2x2 and later filters reject an odd frame.
         out.append(f"crop=trunc(iw*{keep:.6f}/2)*2:trunc(ih*{keep:.6f}/2)*2")
     if fx.get("fit") == "fill":
-        out += [f"scale={cw}:{ch}:force_original_aspect_ratio=increase", f"crop={cw}:{ch}"]
+        out += [f"scale={cw}:{ch}:force_original_aspect_ratio=increase:{SAME_COLOURS}", f"crop={cw}:{ch}"]
     else:
-        out += [f"scale={cw}:{ch}:force_original_aspect_ratio=decrease", f"pad={cw}:{ch}:-1:-1:color=black"]
+        out += [f"scale={cw}:{ch}:force_original_aspect_ratio=decrease:{SAME_COLOURS}", f"pad={cw}:{ch}:-1:-1:color=black"]
     return out
 
 
@@ -98,30 +105,32 @@ def reverse_frames(dur_sec: Any, fps: Any) -> int:
         return 0
 
 
-def reverse_refusal(dur_sec: Any, fps: Any) -> str | None:
+def reverse_refusal(dur_sec: Any, fps: Any, size: tuple[int, int] | None = None) -> str | None:
     """Why reverse cannot run on this clip, or None when it can. Said, never skipped: a
     clip rendered forwards when reverse was asked for is a wrong result that looks right."""
     frames = reverse_frames(dur_sec, fps)
-    if frames <= REVERSE_MAX_FRAMES:
+    limit = min(REVERSE_MAX_FRAMES, int(REVERSE_MAX_BYTES / max(1.0, size[0] * size[1] * 1.5))) if size else REVERSE_MAX_FRAMES
+    if frames <= limit:
         return None
-    secs = REVERSE_MAX_FRAMES / float(fps or 24)
+    secs = limit / float(fps or 24)
+    at = f" at {size[0]}x{size[1]}" if size else ""
     return (f"Reverse needs every frame in memory at once, and this clip is {frames} frames "
-            f"(limit {REVERSE_MAX_FRAMES}, about {secs:.0f}s at {float(fps or 24):g} fps). "
+            f"(limit {limit}{at}, about {secs:.0f}s at {float(fps or 24):g} fps). "
             f"Split the clip and reverse the parts.")
 
 
 def clip_filters(fx: dict | None, cw: int, ch: int, fps: float, dur: float) -> list[str]:
     """Everything one clip goes through before it is joined to the next, in order:
-    reverse, geometry, fixed fps, zoom, blur, fades, then a common pixel format.
+    geometry, fixed fps, reverse, zoom, blur, fades, then a common pixel format.
     Raises ValueError when reverse is asked for and cannot be done."""
     fx = fx or {}
     vf: list[str] = []
+    vf += [files.SQUARE, *geometry(fx, cw, ch), "setsar=1", f"fps={fps:g}"]
     if fx.get("reverse"):
-        refusal = reverse_refusal(dur, fps)
+        refusal = reverse_refusal(dur, fps, (cw, ch))
         if refusal:
             raise ValueError(refusal)
-        vf.append("reverse")                 # before the geometry: the SOURCE is what turns around
-    vf += geometry(fx, cw, ch) + ["setsar=1", f"fps={fps:g}"]
+        vf += ["format=yuv420p", "reverse"]  # after the size and rate are the render's own, so what is held in memory is what was counted; before zoom and fades, which play forwards
     zoom = fx.get("zoom")
     if zoom in ("in", "out") and dur > 0:
         z = zoompan_z(zoom, fx, max(1, round(dur * fps)))

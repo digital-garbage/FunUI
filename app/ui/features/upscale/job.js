@@ -1,7 +1,6 @@
 // One upscale job from queue to result. Pure of the page.
 import { waitJob } from "../../shell/renders.js";
-export { keyOf, swap } from "../../shell/renders.js";
-export const UPSCALED = "funui_upscaled";
+export { keyOf, plays, swap } from "../../shell/renders.js";
 export const RTX = "NVIDIA RTX Super Resolution";           // sent as the model name for that engine; the same string as modules/output/render/rtx.py NAME
 export const RTX_DEFAULTS = { quality: "ULTRA", resize: "scale", scale: 2, width: 1920, height: 1080, strength: 1, tenbit: false };
 const LEVEL = { LOW: "Low", MEDIUM: "Medium", HIGH: "High", ULTRA: "Ultra" };
@@ -17,6 +16,8 @@ export const qualityLabel = (q) => {
 export const keepsSize = (q) => q.startsWith("DENOISE_") || q.startsWith("DEBLUR_");
 
 /** -> the upscaled media, or throws a sentence. `sleep` is injectable so a test need not wait. */
-export async function upscale(api, media, model, sleep, rtx) {
-  return waitJob(api.upscaleJob, (await api.upscale(media, model, rtx)).job_id, sleep, api.stopJob);
+export async function upscale(api, media, model, sleep, rtx, projectId) {
+  return follow(api, (await api.upscale(media, model, rtx, projectId)).job_id, sleep);
 }
+/** Wait for a job that is on its way already. */
+export const follow = (api, id, sleep) => waitJob(api.upscaleJob, id, sleep, api.stopJob, api.toolJobTold);

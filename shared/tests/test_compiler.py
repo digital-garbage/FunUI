@@ -85,7 +85,7 @@ def test_missing_component_file_is_named():
     p = project()
     del p["model"]["files"]["vae"]
     plan = compile_plan(p, [], MODELS, server())
-    assert any("vae file" in r for r in plan.refusals)
+    assert any("VAE file" in r for r in plan.refusals)
 
 
 def test_server_without_the_family_refuses():
@@ -237,3 +237,114 @@ def test_settings_are_fully_resolved_in_the_manifest():
                                                   "options": [{"value": "a", "label": "A"}, {"value": "b", "label": "B"}]}})
     plan = compile_plan(project(settings={"x": {"mode": "b"}}), [m], MODELS, server(["x"]))
     assert plan.manifest["settings"]["x"] == {"amount": 0.5, "mode": "b"}
+
+
+def _with_file(optional):
+    spec = {"type": "model", "kind": "lora", "default": "", "label": "F", **({"optional": True} if optional else {})}
+    return module("x", mount="m", switch="enabled",
+                  settings={"enabled": {"type": "bool", "default": True, "label": "On"}, "file": spec})
+
+
+def test_a_module_whose_file_is_optional_runs_without_one_and_one_with_no_switch_is_left_out():
+    plan = compile_plan(project(), [_with_file(True)], MODELS, server(["x"]))
+    assert "x" in plan.manifest["settings"] and not [i for i in plan.inactive if i[0] == "x"]
+    m = module("x", mount="m", settings={"file": {"type": "model", "kind": "lora", "default": "", "label": "F"}})          # no switch: with no file it is simply not used
+    plan = compile_plan(project(), [m], MODELS, server(["x"]))
+    assert ("x", "no file picked") in plan.inactive and plan.ok
+
+
+def test_a_choice_saved_as_text_for_a_numeric_option_is_that_option():
+    from shared.settings import check_values
+    settings = {"count": {"type": "enum", "default": 1, "label": "How many", "options": [{"value": n, "label": str(n)} for n in (1, 2, 3)]}}
+    clean, problems, notes = check_values("lora", settings, {"count": "2"})
+    assert clean["count"] == 2 and not problems and not notes
+
+
+@pytest.mark.parametrize("key,value", [("size", [1, 2]), ("media", "x"), ("sampling", "x"), ("providers", "x"), ("model", "x")])
+def test_a_project_of_the_wrong_shape_is_refused_not_a_crash(key, value):
+    p = project()
+    p[key] = value
+    plan = compile_plan(p, [], MODELS, server())
+    assert not plan.ok and plan.refusals
+
+
+def test_a_media_item_without_a_hash_is_refused():
+    p = project()
+    p["media"] = {"source_image": [{"name": "a.png"}]}
+    assert not compile_plan(p, [], MODELS, server()).ok
+
+
+@pytest.mark.parametrize("text,ok", [("", False), ("abc", False), ("31-40", True), ("40", True), ("x,40", True)])
+def test_a_block_list_that_names_no_block_is_refused_before_the_job(text, ok):
+    m = module("x", "sample", mount="generation.sampling", switch="enabled", settings={
+        "enabled": {"type": "bool", "default": False, "label": "On"},
+        "blocks": {"type": "text", "model_blocks": True, "default": "31-40", "label": "Blocks", "when": {"enabled": True}}})
+    plan = compile_plan(project(settings={"x": {"enabled": True, "blocks": text}}), [m], MODELS, server(["x"]))
+    assert plan.ok is ok and (ok or "names no block" in plan.refusals[0])
+    assert compile_plan(project(settings={"x": {"enabled": False, "blocks": text}}), [m], MODELS, server(["x"])).ok
+
+
+def test_a_switched_on_part_without_its_file_is_said_before_the_run():
+    on = compile_plan(project(settings={"x": {"enabled": True}}), [_with_file(False)], MODELS, server(["x"]))
+    assert not on.ok and any("no file is picked for F" in r for r in on.refusals)
+    off = compile_plan(project(settings={"x": {"enabled": False}}), [_with_file(False)], MODELS, server(["x"]))
+    assert not any("no file" in r for r in off.refusals)
+
+
+def test_a_required_text_that_is_empty_is_said_before_the_run_only_where_it_applies():
+    m = module("x", mount="m", settings={
+        "mark": {"type": "enum", "default": "off", "label": "M", "options": [{"value": "off", "label": "Off"}, {"value": "text", "label": "Text"}]},
+        "words": {"type": "text", "default": "", "label": "W", "when": {"mark": "text"}, "required": "no text is written."}})
+    said = lambda **v: compile_plan(project(settings={"x": v}), [m], MODELS, server(["x"])).refusals        # noqa: E731
+    assert any("no text is written" in r for r in said(mark="text", words="  "))
+    assert not said(mark="off") and not said(mark="text", words="Fox")
+
+
+def test_two_modules_that_cannot_run_together_are_refused_with_the_way_out():
+    mode = {"type": "enum", "default": "a", "label": "Mode", "options": [{"value": "a", "label": "A"}, {"value": "b", "label": "B"}]}
+    on = {"type": "bool", "default": True, "label": "On"}
+    one = module("one", mount="generation.sampling", switch="enabled", settings={"enabled": on, "mode": mode},
+                 clashes=[{"with": "two", "when": {"mode": "b"}, "with_when": {"mode": ["b"]}, "say": "Switch One or Two off."}])
+    two = module("two", mount="generation.sampling", switch="enabled", settings={"enabled": on, "mode": mode})
+    both = [one, two]
+    def said(**settings):  # noqa: E306
+        return compile_plan(project(settings=settings), both, MODELS, server(["one", "two"])).refusals
+    assert said(one={"mode": "b"}, two={"mode": "b"}) == ["Switch One or Two off."]
+    assert not said(one={"mode": "a"}, two={"mode": "b"}) and not said(one={"mode": "b"}, two={"mode": "a"})
+    assert not said(one={"mode": "b"}, two={"mode": "b", "enabled": False}), "switched off, it is in nobody's way"
+    assert validate({"contract": vocab.CONTRACT_VERSION, **one.to_public()}).clashes == one.clashes
+    with pytest.raises(Exception, match="CLASHES"):
+        module("three", clashes=[{"with": "two"}])
+
+
+def test_more_references_than_the_model_reads_are_refused_before_the_run():
+    reader = {"sd15": model(traits=["unet", "references"], baseline={"needs": ["prompt", "size"], "defaults": {"references": {"image": 9, "video": 3, "audio": 0}}})}
+    def said(*names):  # noqa: E306
+        media = {f"reference_{i + 1}": [{"sha256": H, "name": n}] for i, n in enumerate(names)}
+        return compile_plan(project(media=media), [], reader, server()).refusals
+    assert not said("a.mp4", "b.mov", "c.webm", "d.png")
+    assert said("a.mp4", "b.mp4", "c.mp4", "d.mp4") == ["SD 1.5 reads at most 3 clips as references in one scene, and this one has 4. Take 1 out."]
+    assert said("a.wav") == ["SD 1.5 reads no sounds as references. Take it out."]
+
+
+def test_saved_values_that_no_longer_fit_never_stop_a_run_and_typed_ones_do():
+    from shared.settings import check_values
+    options = lambda *names: [{"value": n, "label": n} for n in names]      # noqa: E731
+    settings = {"method": {"type": "enum", "default": "plain", "options": options("plain", "file"), "renamed_options": {"old": "file"}},
+                "file": {"type": "enum", "default": "a.pth", "options": options("a.pth"), "when": {"method": "file"}},
+                "kept": {"type": "enum", "default": "", "keep_missing": True, "options": options("")},
+                "amount": {"type": "float", "default": 0.5, "min": 0.0, "max": 1.0}}
+    assert check_values("m", settings, {"method": "plain", "file": "gone.pth"})[0]["file"] == "a.pth"      # hidden by the other choice: said nowhere
+    clean, problems, notes = check_values("m", settings, {"method": "file", "file": "gone.pth"})
+    assert (clean["file"], problems, len(notes)) == ("a.pth", [], 1)
+    assert check_values("m", settings, {"method": "old"})[0]["method"] == "file"
+    clean, problems, notes = check_values("m", settings, {"kept": "gone.png"})
+    assert (clean["kept"], problems, len(notes)) == ("gone.png", [], 1)
+    clean, problems, notes = check_values("m", settings, {"amount": 9})
+    assert clean["amount"] == 0.5 and len(problems) == 1
+
+
+@pytest.mark.parametrize("role, runs", [("source_image", True), ("last_image", True), ("motion_context", False), ("reference_2", True), ("other", False)])
+def test_a_shot_with_a_picture_needs_no_text(role, runs):
+    plan = compile_plan(project(prompt="", media={role: [{"sha256": "a" * 64, "name": "p.png"}]}), [], MODELS, server())
+    assert ("The prompt is empty." not in plan.refusals) == runs

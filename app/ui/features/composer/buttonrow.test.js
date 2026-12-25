@@ -12,12 +12,12 @@ test("the Composer button ends the row, after the Sampler, even when another fea
     const app = { project: { pref: () => false, setPref() {} }, on: () => () => {}, editorSettings: [], inputHooks: [], hasModule: () => true, api: {}, generate: null };
     const off = feature.setup({ host, app });
     const names = () => [...host.children].map((n) => n.textContent);
-    assert.deepEqual(names(), ["◆ Composer"]);
+    assert.deepEqual(names(), ["Composer"]);
     const later = document.createElement("button"), sampler = document.createElement("button");
-    later.textContent = "Later"; sampler.textContent = "⏱ Sampler"; sampler.dataset.row = "sampler";
+    later.textContent = "Later"; sampler.textContent = "Sampler"; sampler.dataset.row = "sampler";
     host.append(sampler, later);
     await new Promise((r) => setTimeout(r, 20));
-    assert.deepEqual(names(), ["Later", "⏱ Sampler", "◆ Composer"]);
+    assert.deepEqual(names(), ["Later", "Sampler", "Composer"]);
     off();
   } finally { delete globalThis.MutationObserver; teardownDom(); }
 });

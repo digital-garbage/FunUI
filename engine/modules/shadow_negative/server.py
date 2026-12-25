@@ -139,7 +139,7 @@ def sample(run) -> None:
 
     def prepared(x):
         if live["neg"] is None or live["neg"].dtype != x.dtype or live["neg"].device != x.device:
-            emb = got[0].to(device=x.device, dtype=next(dit.parameters()).dtype)
+            emb = got[0].to(device=x.device, dtype=getattr(dit, "dtype", None) or torch.float32)     # as the prompt's own is read
             live["neg"] = dit.preprocess_text_embeds(emb)[0].to(device=x.device, dtype=x.dtype)
         return live["neg"]
 

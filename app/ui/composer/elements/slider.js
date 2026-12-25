@@ -6,7 +6,6 @@
 
 import { define } from "../internals/register.js";
 import { el } from "../internals/el.js";
-import { uid } from "../internals/ids.js";
 
 const pct = (v, min, max) => (max === min ? 0 : ((v - min) / (max - min)) * 100);
 
@@ -22,7 +21,7 @@ function makeRange({ value, min, max, step, disabled, label, describedBy }) {
   const paint = () => input.style.setProperty("--fill", `${pct(Number(input.value), min, top)}%`);
   paint();
   input.addEventListener("input", paint);
-  return { input, paint, setMax(next) { top = next; input.max = String(next); paint(); } };
+  return { input, paint, setMax(next) { if (next === top) return; top = next; input.max = String(next); paint(); } };
 }
 
 function sliderBase(cls, { value = 0, min = 0, max = 1, step = 0.01, onChange, onCommit, disabled, label } = {}) {
@@ -38,6 +37,9 @@ function sliderBase(cls, { value = 0, min = 0, max = 1, step = 0.01, onChange, o
   };
 }
 
+/** A comma is a decimal point ("0,5", "1,250"), or splits thousands ("1,000") on a slider that goes that high. */
+export const plainNumber = (text, thousands) => { const t = String(text).trim(); return thousands && /^-?[1-9]\d{0,2}(,\d{3})+(\.\d+)?$/.test(t) ? t.replaceAll(",", "") : t.replace(",", "."); };
+
 /**
  * The number beside a slider. Apple: a wide range wants its exact value shown and
  * typeable. Typing sets the slider (clamped to its range) and reports like a drag.
@@ -49,8 +51,10 @@ function valueField(base, props, format) {
              disabled: props.disabled },
   });
   out.value = format(base.value);
+  // wide enough for its longest value with the unit, so it never cuts one off nor changes size as the slider moves
+  out.style.inlineSize = `${Math.max(8, ...[base.input.min, base.input.max, base.value].map((v) => format(Number(v)).length + 2))}ch`;
   const apply = () => {
-    const typed = parseFloat(String(out.value).replace(",", "."));
+    const typed = parseFloat(plainNumber(out.value, Number(base.input.max) >= 1000));
     if (!Number.isFinite(typed)) { out.value = format(base.value); return; }
     const lo = Number(base.input.min), hi = Number(base.input.max);
     const v = Math.min(hi, Math.max(lo, typed));
@@ -70,7 +74,7 @@ for (const size of ["md", "sm"]) {
 
 define("slider", "readout", ({ unit = "", precision = 2, ...props } = {}) => {
   const base = sliderBase("cx-slider cx-slider-md cx-slider-readout", props);
-  const format = (v) => `${Number(v).toFixed(precision)}${unit}`;
+  const format = (v) => `${Number(v).toFixed(precision)}${typeof unit === "function" ? unit(Number(v)) : unit}`;      // a function gives the unit for the value shown, as it moves
   const out = valueField(base, props, format);
   base.input.addEventListener("input", () => { out.value = format(base.input.value); });
   base.node.append(out);

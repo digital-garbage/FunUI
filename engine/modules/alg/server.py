@@ -67,6 +67,6 @@ def sample(run) -> None:
         if live["blurred"]:
             run.note(f"loosened the starting image (amount {strength:g}, until sigma {threshold:g}) on {live['blurred']} model call(s)")
         else:
-            run.note("off this run: there is no pinned start picture to loosen (or the noise never reached the threshold)")
+            run.note("off this run: there is no First frame to loosen (or the noise never reached the threshold)")
 
     run.hooks.add("step_after", report)

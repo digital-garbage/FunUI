@@ -23,9 +23,9 @@ function listOf(raw, max) {
   return out;
 }
 
-define("tags", "editor", ({ value = [], suggestions = [], placeholder = "Add a tag", label, onChange, maxTags } = {}) => {
+define("tags", "editor", ({ value = [], suggestions = [], placeholder = "Add a tag", label, onChange, maxTags, maxChars } = {}) => {
   let tags = listOf(value, maxTags);
-  const input = el("input", { cls: ["cx-tags-input", "cx-focusable"], attrs: { type: "text", placeholder, id: uid("tags"), "aria-label": label || placeholder, autocomplete: "off" } });
+  const input = el("input", { cls: ["cx-tags-input", "cx-focusable"], attrs: { type: "text", placeholder, id: uid("tags"), "aria-label": label || placeholder, autocomplete: "off", maxlength: maxChars } });
   const node = el("div", { cls: "cx-tags", attrs: { role: "group", "aria-label": label }, children: [input] });
 
   const chips = () => [...node.querySelectorAll(".cx-tag")];
@@ -47,7 +47,7 @@ define("tags", "editor", ({ value = [], suggestions = [], placeholder = "Add a t
   function add(raw) {
     let changed = false;
     for (const piece of String(raw).split(/[,\n]/)) {
-      const tag = clean(piece);
+      const tag = clean(clean(piece).slice(0, maxChars));       // a pasted list goes past the field's own limit
       if (tag && !tags.includes(tag) && !full()) { tags.push(tag); changed = true; }
     }
     if (changed) { draw(); commit(); }
@@ -102,6 +102,9 @@ define("tags", "editor", ({ value = [], suggestions = [], placeholder = "Add a t
     node,
     get: () => [...tags],
     setValue(next) { tags = listOf(next, maxTags); draw(); },
+    add,
+    /** The tags, with what is still being typed counted in: for a button that takes them as they are. */
+    flush() { if (add(input.value)) input.value = ""; return [...tags]; },
     focus: () => input.focus(),
     destroy() { if (picker) picker.destroy(); node.remove(); },
   };

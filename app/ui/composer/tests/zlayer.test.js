@@ -29,7 +29,7 @@ test("peers stack within their rung and never reach the next one", () => {
   const a = claim("modal");
   const b = claim("modal");
   assert.ok(b.z > a.z);
-  assert.ok(b.z < baseOf("toast"));
+  assert.ok(b.z < baseOf("popover"));
 });
 
 test("releasing frees the slot for reuse", () => {
@@ -81,7 +81,7 @@ test("raise() works when the rung is nearly full", () => {
   mid.raise();
   const peers = hs.filter((h) => h.live && h !== mid).map((h) => h.z);
   assert.ok(mid.z > Math.max(...peers), "raise must put it above every peer");
-  assert.ok(mid.z < baseOf("toast"), "and still inside its own rung");
+  assert.ok(mid.z < baseOf("autocomplete"), "and still inside its own rung");
 });
 
 test("releasing a middle claim keeps the order of the rest", () => {
@@ -106,4 +106,11 @@ test("exhausting a rung is loud, not silently wrapped", () => {
   // Reusing a slot would hide the leak and stack two things at one z.
   for (let i = 0; i < SLOTS; i += 1) claim("popover");
   assert.throws(() => claim("popover"), /is full/);
+});
+
+test("a toast sits above a modal and the corner notices sit below it", () => {
+  assert.ok(baseOf("toast") > baseOf("modal"));
+  assert.ok(baseOf("notices") < baseOf("modal"));
+  assert.ok(baseOf("notices") > baseOf("floatingWindow"));
+  assert.ok(baseOf("toast") > baseOf("popover"));
 });

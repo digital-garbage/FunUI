@@ -13,6 +13,8 @@ import subprocess
 import tempfile
 import uuid
 
+from shared.video import COLOURS, KEYFRAMES
+
 CHUNK = 8                # frames per call, at most
 CHUNK_PIXELS = 2_000_000   # ...and at most this many input pixels per call: a big upscale of 1080p is gigabytes per frame
 
@@ -31,19 +33,15 @@ def ffmpeg() -> str:
 
 
 def comfy_dir(kind: str) -> str | None:
-    """The output or temp folder: the app's own, else ComfyUI's, else None."""
+    """The output or temp folder the app keeps, or None when none is set."""
     from . import config
     if config.LOCAL_DIRS.get(kind):
         return str(config.LOCAL_DIRS[kind])
-    try:
-        import folder_paths
-        return folder_paths.get_output_directory() if kind == "output" else folder_paths.get_temp_directory()
-    except Exception:                         # noqa: BLE001 -- tests, headless
-        return None
+    return None
 
 
 def comfy_path(filename, subfolder="", kind="output", dir_of=None) -> str | None:
-    """The file ComfyUI calls (filename, subfolder, kind), or None if the name does not
+    """The file (filename, subfolder, kind), or None if the name does not
     resolve to a place under that folder."""
     if not isinstance(filename, str) or not filename:
         return None
@@ -90,9 +88,15 @@ def scaled_fps(fps, k):
     return f"{int(num) * k}/{den or 1}"
 
 
-def stream_file(src, dst, upscale, interrupted=lambda: None, fps_factor=1):
+def _said(f) -> str:
+    f.seek(0)
+    return f.read().decode(errors="replace")
+
+
+def stream_file(src, dst, upscale, interrupted=lambda: None, fps_factor=1, part=False):
     """Stream `src` through `upscale` ([B,H,W,3] float 0-1 -> same, larger, or more frames when `fps_factor` > 1)
-    into `dst`, played at `fps_factor` times the source's frame rate so the length and the sound stay in step.
+    into `dst` (`part`: one piece of a longer video, made so that pieces put end to end as they are keep picture and sound together),
+    played at `fps_factor` times the source's frame rate so the length and the sound stay in step.
     Returns the frames written. `interrupted()` raises to stop between chunks."""
     import numpy as np
     import torch
@@ -102,7 +106,7 @@ def stream_file(src, dst, upscale, interrupted=lambda: None, fps_factor=1):
     exe = ffmpeg()
     # The decoder's complaints go to a file, not away: ffmpeg exits 0 on a video that was cut short, and the only
     # sign is what it printed ("partial file"). Read after the last frame; a file avoids a full pipe stalling it.
-    problems = tempfile.TemporaryFile()
+    problems, complaints = tempfile.TemporaryFile(), tempfile.TemporaryFile()       # the decoder's and the encoder's
     dec = subprocess.Popen([exe, "-v", "error", "-i", src, "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
                            stdout=subprocess.PIPE, stderr=problems)
     enc, frames = None, 0
@@ -121,24 +125,24 @@ def stream_file(src, dst, upscale, interrupted=lambda: None, fps_factor=1):
                 cmd = [exe, "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24",
                        "-s", f"{ow}x{oh}", "-r", scaled_fps(fps, fps_factor), "-i", "-"]
                 if has_sound:
-                    cmd += ["-i", src, "-map", "0:v:0", "-map", "1:a:0", "-c:a", "aac", "-b:a", "192k"]
-                cmd += ["-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-c:v", "libx264", "-crf", "16",
-                        "-pix_fmt", "yuv420p", "-movflags", "+faststart", dst]
-                enc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+                    cmd += ["-i", src, "-map", "0:v:0", "-map", "1:a:0", *(["-c:a", "pcm_s16le"] if part else ["-c:a", "aac", "-b:a", "192k"])]
+                cmd += ["-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-c:v", "libx264", "-crf", "16", *(["-bf", "0"] if part else []),
+                        "-pix_fmt", "yuv420p", *COLOURS, *KEYFRAMES, *(["-f", "mov"] if part else ["-movflags", "+faststart"]), dst]
+                enc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=complaints)
             try:
                 enc.stdin.write(y.tobytes())
             except BrokenPipeError:                        # the encoder died: its own message says why
                 enc.wait()
-                raise ClipError(f"ffmpeg could not encode the video: {enc.stderr.read().decode(errors='replace')[-500:]}") from None
+                raise ClipError(f"ffmpeg could not encode the video: {_said(complaints)[-500:]}") from None
             frames += y.shape[0]
             tail = y[-1:]
-        if enc is not None and fps_factor > 1:         # the last picture has no partner to blend with: hold it, so frames = source x factor and the length stays
+        if enc is not None and fps_factor > 1 and not part:         # a piece of a longer video has a next piece to blend with. The last picture has no partner to blend with: hold it, so frames = source x factor and the length stays
             hold = np.repeat(tail, fps_factor - 1, axis=0)
             try:
                 enc.stdin.write(hold.tobytes())
             except BrokenPipeError:
                 enc.wait()
-                raise ClipError(f"ffmpeg could not encode the video: {enc.stderr.read().decode(errors='replace')[-500:]}") from None
+                raise ClipError(f"ffmpeg could not encode the video: {_said(complaints)[-500:]}") from None
             frames += hold.shape[0]
         dec.wait()
         problems.seek(0)
@@ -149,14 +153,15 @@ def stream_file(src, dst, upscale, interrupted=lambda: None, fps_factor=1):
             raise ClipError(f"no frames could be read from {os.path.basename(src)}")
         interrupted()                                      # a stop that came during the last read is still a stop
         enc.stdin.close()
-        err = enc.stderr.read().decode(errors="replace")
         if enc.wait() != 0:
-            raise ClipError(f"ffmpeg could not encode the video: {err[-500:]}")
+            raise ClipError(f"ffmpeg could not encode the video: {_said(complaints)[-500:]}")
         interrupted()                                      # ... and one that came while the encoder flushed: the file is removed below
         problems.close()
+        complaints.close()
         return frames
     except BaseException:
         problems.close()
+        complaints.close()
         for p in (dec, enc):
             if p is not None and p.poll() is None:
                 p.kill()
@@ -176,23 +181,6 @@ def stream_file(src, dst, upscale, interrupted=lambda: None, fps_factor=1):
             dec.kill()
 
 
-def last_frame_name(video_file: str) -> str:
-    """The lossless copy of a render's last picture, kept in ComfyUI's temp folder (Save Video writes it; the carry reads it)."""
-    return "funui_last_" + os.path.splitext(os.path.basename(video_file))[0] + ".png"
-
-
-def inherit_last_frame(old_file: str, new_file: str) -> None:
-    """A file made from `old_file` (upscaled, interpolated) continues from the same picture: the one the sampler made, taken before
-    this step touched it. The copy is under the new file's name so the carry finds it. Nothing to inherit, or no temp folder: nothing happens."""
-    try:
-        folder = comfy_dir("temp")
-        src = os.path.join(folder or "", last_frame_name(old_file))
-        if folder and os.path.isfile(src):
-            shutil.copyfile(src, os.path.join(folder, last_frame_name(new_file)))
-    except OSError:
-        pass
-
-
 def raw_name(video_file: str) -> str:
     return "funui_raw_" + os.path.splitext(os.path.basename(video_file))[0] + ".json"
 
@@ -200,7 +188,7 @@ def raw_name(video_file: str) -> str:
 def inherit_raw(old: dict, new_file: str) -> None:
     """A file made from `old` ({filename, subfolder, type}: upscaled, interpolated) remembers which file holds the frames exactly as the
     sampler made them, taken before any upscale or interpolation, so a following shot can continue from those. The note is kept
-    under the new file's name in ComfyUI's temp folder. Nothing to note, or no temp folder: nothing happens."""
+    under the new file's name in the temp folder. Nothing to note, or no temp folder: nothing happens."""
     try:
         folder = comfy_dir("temp")
         if folder:
@@ -236,9 +224,59 @@ def free_name(out_dir, filename, model):
     """A name for a file made from `filename` (upscaled, interpolated) that no file has had before. A number alone would be
     handed out again once the earlier file is deleted, and the page and the browser know a video by its name: they would
     show the deleted one. The random part makes the name this file's alone."""
-    stem = os.path.splitext(os.path.basename(filename))[0]
-    tag = os.path.splitext(os.path.basename(model))[0]
+    def short(text, limit):                     # a disk takes 255 bytes for a name; a file made from a file made from a file only grows
+        return text.encode("utf-8")[:limit].decode("utf-8", "ignore")
+    stem = short(os.path.splitext(os.path.basename(filename))[0], 120)
+    tag = short(os.path.splitext(os.path.basename(model))[0], 60)
     name = f"{stem}_{tag}_{uuid.uuid4().hex[:8]}.mp4"
     while os.path.exists(os.path.join(out_dir, name)):
         name = f"{stem}_{tag}_{uuid.uuid4().hex[:8]}.mp4"
     return name
+
+
+def parts_name(video_file: str) -> str:
+    return "funui_parts_" + os.path.splitext(os.path.basename(video_file))[0] + ".json"
+
+
+def note_parts(video_file: str, shas: list) -> None:
+    """A video made of pieces the backend still holds remembers them (under its name in the temp folder), so a tool can work on the pieces
+    where they are instead of sending the whole video again. Nothing to note, or no temp folder: nothing happens."""
+    try:
+        folder = comfy_dir("temp")
+        if folder and shas:
+            with open(os.path.join(folder, parts_name(video_file)), "w", encoding="utf-8") as fh:
+                json.dump(list(shas), fh)
+    except OSError:
+        pass
+
+
+def parts_of(video_file: str) -> list:
+    """The pieces `note_parts` kept for this file ([] when there are none)."""
+    try:
+        folder = comfy_dir("temp")
+        with open(os.path.join(folder or "", parts_name(video_file)), encoding="utf-8") as fh:
+            got = json.load(fh)
+        return [x for x in got if isinstance(x, str)] if isinstance(got, list) else []
+    except (OSError, ValueError):
+        return []
+
+
+def join_files(files: list, dest, folder) -> None:
+    """Pieces of one video put end to end as they are (no re-encoding of the picture), into the MP4 `dest`. The pieces carry their sound without
+    loss, so they join without a gap or an overlap, and the sound is turned into AAC once, over the whole: one start, one clock for picture
+    and sound. No file in between: no container takes every codec with plain samples (MOV refuses AV1). Raises ClipError when
+    ffmpeg refuses."""
+    token = uuid.uuid4().hex[:8]
+    listing = os.path.join(str(folder), f".join-{token}.txt")
+    try:
+        with open(listing, "w", encoding="utf-8") as fh:
+            fh.write("".join("file '" + os.path.abspath(str(f)).replace("'", "'\\''") + "'\n" for f in files))
+        done = subprocess.run([ffmpeg(), "-loglevel", "error", "-y", "-f", "concat", "-safe", "0", "-i", listing, "-map", "0:v:0", "-c:v", "copy",
+                               "-map", "0:a:0?", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", "-f", "mp4", str(dest)], capture_output=True)
+        if done.returncode != 0 or not os.path.isfile(str(dest)):
+            raise ClipError("the pieces of the video could not be joined here: " + done.stderr.decode(errors="replace")[-300:])
+    finally:
+        try:
+            os.remove(listing)
+        except OSError:
+            pass

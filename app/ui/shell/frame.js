@@ -72,12 +72,14 @@ export function build(root) {
   // A taller height the person dragged to is kept; a shorter one is not allowed.
   let need = 0;
   const floor = (k) => k === "--timeline-h" ? need : size[k][0];
+  // In a short window (or a zoomed page) the picture keeps its part of the height; lanes that do not fit are scrolled to.
+  const MONITOR = 0.48, room = () => { const h = main.node.clientHeight; return h > 0 ? Math.max(120, Math.round(h * (1 - MONITOR))) : Infinity; };
   // Only what the person set, or what the lanes need, is written; the side columns keep their stylesheet widths until dragged.
-  const apply = () => { for (const k in size) { const v = saved[k] ? Math.max(floor(k), saved[k]) : k === "--timeline-h" ? need : 0; v ? css.setProperty(k, v + "px") : css.removeProperty(k); } };
+  const apply = () => { for (const k in size) { const v = k === "--timeline-h" ? Math.max(need, Math.min(saved[k] || 0, main.node.clientHeight - 160)) : saved[k]; v ? css.setProperty(k, v + "px") : css.removeProperty(k); } };
   const measure = () => {
     const zone = main.node.children[1], nle = zone && zone.querySelector(".cx-nle"), stage = nle && nle.querySelector(".cx-nle-stage");
     if (!stage || document.documentElement.classList.contains("fp-peek")) return;          // nothing drawn yet, or the timeline is folded to its strip
-    const next = Math.min(size["--timeline-h"][1], Math.round(window.innerHeight * 0.6), Math.ceil(zone.offsetHeight - nle.clientHeight + stage.offsetHeight + (nle.offsetHeight - nle.clientHeight)));
+    const next = Math.min(size["--timeline-h"][1], room(), Math.ceil(zone.offsetHeight - nle.clientHeight + stage.offsetHeight + (nle.offsetHeight - nle.clientHeight)));
     if (next > 0 && next !== need) { need = next; apply(); }
   };
   let queued = false;

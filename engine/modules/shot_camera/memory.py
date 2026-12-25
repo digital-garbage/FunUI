@@ -7,15 +7,20 @@ Silent until MIN_PROMPTS prompts have been seen: one prompt's words are not a ha
 seen again counts nothing, so regenerating does not inflate a word.
 
 Self-contained: no dependency on the host pack. One store per user, at
-`<ComfyUI user dir>/shot_camera/focus_memory.json` (else `~/.shot_camera/focus_memory.json`);
+`$FUNUI_DATA/shot_camera/focus_memory.json` (else `~/.funui/shot_camera/focus_memory.json`);
 the SHOT_CAMERA_MEMORY environment variable names another file. Delete the file to forget.
 """
 
+import contextlib
+import copy
 import json
+import logging
 import math
 import functools
 import os
 import threading
+
+log = logging.getLogger(__name__)
 
 MIN_PROMPTS = 3
 FREQ_W = 0.6            # max bonus: reorders near-equals, never outranks an owned part
@@ -26,8 +31,48 @@ MIN_SHOTS_FOR_RATE = 10 # shots reviewed before "how often the user wants a move
 WORD_RATE_W = 0.5       # max bonus/penalty a word earns from the ratings of runs that aimed at it
 
 
+_PATH = None
+
+
+def set_path(path) -> None:
+    """Keep the memory in this file (the app does: the memory belongs to the person's computer, not to a backend)."""
+    global _PATH
+    _PATH = str(path) if path else None
+
+
+_ACTIVE = threading.local()      # a run on a backend works on the memory it was sent with, in memory, and writes nothing to disk
+
+
+@contextlib.contextmanager
+def using(snapshot):
+    """A run's own copy of the memory: reads and writes go to it, and what changed is journaled for the app to replay on its own copy.
+    -> the journal, a list of [call, arguments]."""
+    _ACTIVE.store, _ACTIVE.journal = copy.deepcopy(snapshot if isinstance(snapshot, dict) else {}), []
+    try:
+        yield _ACTIVE.journal
+    finally:
+        _ACTIVE.store = _ACTIVE.journal = None
+
+
+def replay(journal) -> None:
+    """The changes a run made to its copy, made to this memory."""
+    for call, args in journal or []:
+        if call == "observe":
+            observe(*args)
+        elif call == "record_run":
+            record_run(*args)
+
+
+def _journal(call, *args) -> None:
+    journal = getattr(_ACTIVE, "journal", None)
+    if journal is not None:
+        journal.append([call, list(args)])
+
+
 def _path():
-    """Where the camera's memory lives: the backend's own data folder (FUNUI_DATA), so it survives restarts."""
+    """Where the camera's memory lives: the file the app set, else the backend's own data folder (FUNUI_DATA)."""
+    if _PATH:
+        return _PATH
     override = os.environ.get("SHOT_CAMERA_MEMORY")
     if override:
         return override
@@ -47,13 +92,44 @@ def _locked(fn):
     return run
 
 
-def _read():
+def _keep_copy(path):
+    """A damaged memory is copied aside before anything is saved over it, each different damage once. -> whether it is kept."""
     try:
-        with open(_path(), "r", encoding="utf-8") as f:
-            data = json.load(f)
-    except (OSError, ValueError):
+        with open(path, "rb") as f:
+            raw = f.read()
+        n = 1
+        while os.path.exists(kept := f"{path}.bad{n if n > 1 else ''}"):
+            with open(kept, "rb") as f:
+                if f.read() == raw:
+                    return True
+            n += 1
+        with open(kept, "wb") as f:
+            f.write(raw)
+    except OSError:
+        return False
+    log.warning("the camera memory was damaged and starts over; a copy was kept as %s", os.path.basename(kept))
+    return True
+
+
+def _read():
+    store = getattr(_ACTIVE, "store", None)
+    _ACTIVE.unread = False
+    try:
+        if store is not None:
+            data = copy.deepcopy(store)
+        else:
+            with open(_path(), "r", encoding="utf-8") as f:
+                data = json.load(f)
+    except FileNotFoundError:
         return {}
+    except OSError as exc:                  # there, but not to be had right now: nothing is learned rather than written over it
+        _ACTIVE.unread = True
+        log.warning("the camera memory could not be read (%s); nothing new is learned until it can", exc)
+        return {}
+    except ValueError:
+        data = None
     if not isinstance(data, dict):
+        _ACTIVE.unread = store is None and not _keep_copy(_path())
         return {}
     for key in _DICTS:                     # a hand-edited file of the wrong shape reads as "nothing learned there"
         if key in data and not isinstance(data[key], dict):
@@ -389,6 +465,11 @@ def reframe_chance(chance):
 
 
 def _save(data):
+    if getattr(_ACTIVE, "store", None) is not None:
+        _ACTIVE.store = copy.deepcopy(data)
+        return
+    if getattr(_ACTIVE, "unread", False):
+        return
     path = _path()
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
@@ -406,6 +487,7 @@ def observe(prompt_hash, lemmas, project=""):
     feed focus infusion). -> prompts seen so far (0 = nothing kept)."""
     if not lemmas:
         return 0
+    _journal("observe", prompt_hash, list(lemmas), project)
     data = _read()
     key = f"{project}:{prompt_hash}" if project else prompt_hash
     hashes = data.get("hashes") or []
@@ -434,6 +516,7 @@ MAX_RUNS = 64
 @_locked
 def record_run(prompt_id, chose):
     """What one run chose ({"views": [...], "arms": [...]}), kept until it is rated."""
+    _journal("record_run", str(prompt_id), chose)
     data = _read()
     runs = data.get("runs") or {}
     runs[str(prompt_id)] = chose
@@ -447,7 +530,7 @@ def _sign(rating, axis):
 
 
 @_locked
-def on_rating(prompt_id, rating, axis=None):
+def on_rating(prompt_id, rating, axis=None, faults=None):
     """A clip was rated: the views and camera choices of the run that made it share the credit or the blame.
     Changing or clearing the rating takes the earlier lesson back first, so the last word counts and a
     forgotten rating leaves nothing behind. -> choices now rated."""
@@ -456,16 +539,42 @@ def on_rating(prompt_id, rating, axis=None):
     run = (data.get("runs") or {}).get(pid)
     if not isinstance(run, dict):
         return 0
-    before, sign = (data.get("rated") or {}).get(pid, 0), _sign(rating, axis)
+    before = (data.get("rated") or {}).get(pid, 0)
+    # Preserve the old scalar format for whole-clip votes. Their original
+    # arm weights must also be used when reversing pre-upgrade feedback.
+    sign = dict(faults) if faults else _sign(rating, axis)
     if before == sign:
         return 0
-    taught = [(lemma, phrase) for lemma, phrase in _detail_pairs(run, sign) if phrase] if sign else []
+
+    def apply(verdict, undo=False):
+        weight = -1.0 if undo else 1.0
+        if isinstance(verdict, dict):
+            composition = -1 if "composition" in verdict else 1
+            motion = -1 if "motion" in verdict else 1
+            moves, layout = [], []
+            for arm in run.get("arms") or []:
+                if isinstance(arm, str):
+                    (moves if arm.startswith(("move:", "style:")) else layout).append(arm)
+            # Insufficient motion cannot be blamed on choosing to add a move,
+            # nor excessive motion on choosing to leave the camera still.
+            if verdict.get("motion") in ("missing", "little"):
+                moves = [a for a in moves if a != "move:yes"]
+            elif verdict.get("motion") == "excessive":
+                moves = [a for a in moves if a != "move:no"]
+            # Views and framing should survive a complaint about movement.
+            # Detailed votes give no evidence about added prose.
+            return (rate_views(run.get("views"), composition, weight)
+                    + rate_arms(layout, composition, weight)
+                    + rate_arms(moves, motion, weight)), []
+        pairs = ((data.get("lessons") or {}).get(pid) if undo else
+                 [(lemma, phrase) for lemma, phrase in _detail_pairs(run, verdict) if phrase])
+        return (rate_views(run.get("views"), verdict, weight)
+                + rate_arms(run.get("arms"), verdict, weight)
+                + _apply_detail_lesson(run, verdict, undo=undo, pairs=pairs)), pairs
+
     if before:
-        rate_views(run.get("views"), before, -1.0)
-        rate_arms(run.get("arms"), before, -1.0)
-        _apply_detail_lesson(run, before, undo=True, pairs=(data.get("lessons") or {}).get(pid))
-    n = (rate_views(run.get("views"), sign) + rate_arms(run.get("arms"), sign)
-         + _apply_detail_lesson(run, sign, pairs=taught)) if sign else 0
+        apply(before, undo=True)
+    n, taught = apply(sign) if sign else (0, [])
     data = _read()
     lessons = data.setdefault("lessons", {})
     if taught:

@@ -5,6 +5,8 @@ import { list } from "../../shell/project.js";
 const SEEN = "funui_welcomed";
 const card = (title, sub, onClick) => c.tile.action({ title, sub, onClick });
 
+const short = (name) => { const all = [...String(name)]; return all.length > 40 ? `${all.slice(0, 39).join("").trimEnd()}…` : all.join(""); };          // a button is one line
+
 export default {
   id: "welcome",
   mount: "menubar.right",
@@ -30,14 +32,15 @@ export default {
       const recent = app.project.project;
       const done = () => { markSeen(); if (win) win.close("done"); };
       const tiles = c.grid.pair({ children: [
-        card("Update", "Pull the newest version from origin, install missing requirements and restart the backend (after a running generation finishes)", () => app.maintenance.update()), card("Switch branch", "Pick another branch", () => app.maintenance.switchBranch()),
+        card("Update", "Pull the newest version from origin, install missing requirements and restart the backend (a running generation and the waiting ones are stopped)", () => app.maintenance.update()), card("Switch branch", "Pick another branch", () => app.maintenance.switchBranch()),
         card("Restart backend", "Reload the backend without updating", () => app.maintenance.restart()), card("Rollback update", "Undo the last update", () => app.maintenance.rollback())] });
       win = c.modal.generic({
         title: "Welcome to FunUI", size: "lg",
         body: c.region.stack({ gap: "md", children: [
           c.hint.default({ text: "Multi-scene video on a real timeline." }),
-          c.button.lg({ label: "Begin", tone: "primary", onClick: done }),
-          ...(recent ? [c.button.md({ label: `Continue with “${recent.name}”`, onClick: done })] : []),
+          c.button.lg({ label: "Show me around", tone: "primary", title: "A short tour: writing a prompt, making a video, and what each part of the screen is for", onClick: () => { done(); setTimeout(() => app.say("tour.start"), 300); } }),
+          c.hint.default({ text: "Or on your own: click a clip on the timeline, write its prompt on the right, press Generate." }),
+          c.button.md({ label: recent ? `Continue with “${short(recent.name)}”` : "Begin without the tour", onClick: done }),
           c.button.md({ label: "Load an existing project", tone: "ghost", onClick: load }),
           tiles,
         ] }),

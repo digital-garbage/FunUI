@@ -11,6 +11,8 @@ import collections
 import logging
 from pathlib import Path
 
+from backend.attention import needs_dense
+
 from . import veda_core as core
 
 log = logging.getLogger(__name__)
@@ -69,6 +71,8 @@ def make_attention(st, rs, bundle, min_seq_len, attend=None):
         layout, layer = info.get("layout"), info.get("block_index")
         if q.ndim != 4 or q.shape[0] != 1 or q.shape != k.shape or q.shape != v.shape:
             return dense("not H3's packed self-attention")
+        if needs_dense(info):
+            return dense("weighted words or a limited window")
         if q.shape[2] < min_seq_len:
             return dense("shorter than the shortest input sped up")
         if layout is None or getattr(layout, "seq_len", None) != q.shape[2]:

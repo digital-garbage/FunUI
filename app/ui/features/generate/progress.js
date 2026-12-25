@@ -16,17 +16,23 @@ export default {
     let since = 0;
     const draw = () => {
       const s = g.state(), working = s.phase === QUEUED || s.phase === RUNNING;
-      if (working && !since) since = Date.now();
+      if (working && !since) since = s.started ? s.started * 1000 : Date.now();
+      if (working && s.started) since = s.started * 1000;
       if (!working) since = 0;
       bar.setHidden(!working);
       if (!working) { return; }
       const pr = s.progress;
       bar.setValue(pr && pr.max ? (pr.value / pr.max) * 100 : 0);
-      bar.setText(`${s.phase === QUEUED ? "Queued" : pr && pr.max ? `Step ${pr.value}/${pr.max}` : "Running"} · ${elapsed(Date.now() - since)}`);
-
+      const names = { card: "Waiting for the card: a training, an upscale or another run is using it", load: "Loading model", prepare: "Preparing inputs", sample: "Sampling", decode: "Decoding", post: "Finishing video", save: "Saving", disk_full: "The backend's disk is full: free some room there and the finished result is saved", transfer: "Transferring result" };
+      const link = app.link ? app.link.phase() : "connected";
+      const label = ["none", "away", "reconnecting"].includes(link) ? "The backend does not answer" : s.stopping ? "Stopping" : s.phase === QUEUED ? "Queued" : names[s.node] || "Preparing";
+      const turn = app.runner && app.runner.turn && app.runner.turn();       // which scene of a run of several, before what can be cut off
+      const other = app.runner && app.runner.elsewhere && app.runner.elsewhere();       // the name of the run's project while another one is open
+      const where = (other ? `“${other.length > 24 ? `${other.slice(0, 23).trimEnd()}…` : other}”: ` : "") + (turn && !s.stopping ? `Scene ${turn.scene}, ${turn.left ? `${turn.left} after it` : "the last one"} · ` : "");
+      bar.setText(`${where}${label}${pr && pr.max ? ` · Step ${pr.value}/${pr.max}` : ""} · ${elapsed(Date.now() - since)}`);
     };
     const off = g.subscribe(draw);
-    const timer = setInterval(() => { if (since) draw(); }, 1000);       // the clock ticks between ComfyUI's messages
+    const timer = setInterval(() => { if (since) draw(); }, 1000);       // the clock ticks between the backend's messages
     draw();
     return () => { off(); clearInterval(timer); bar.destroy(); };
   },

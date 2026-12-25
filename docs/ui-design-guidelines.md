@@ -1,10 +1,10 @@
 # UI design guidelines
 
-How FunUI looks and behaves, and why. Read this before you add a screen, a setting or a kit element. For the element list see [UI kit reference](ui-kit-reference.md). For where a feature plugs in see [Writing a UI feature](writing-a-ui-feature.md).
+How FunUI looks and behaves, and why. Read this before you add a screen, a setting or a kit element. For the element list see [UI kit reference](ui-kit-reference.md).
 
 ## Principles
 
-1. **Hide, do not warn.** If a feature cannot work (its module is missing, the model lacks a trait, it failed to load), it is not drawn. No grey button, no "unavailable" chip. A person never sees a control that cannot be used. The one place that explains absence is the Log.
+1. **Never offer what cannot work.** A feature whose module is missing, or that failed to load, is not drawn, and the Log says why. A feature the person could expect here but that this backend or model cannot run is greyed out in Models & Pipeline, and its page says the reason. Settings that hang on a switch are greyed out, not hidden, while it is off.
 2. **The screen is the truth.** Generate reads the live UI state. A module never reads the UI, and the UI never keeps a second copy of what the project already stores.
 3. **Every control that changes the output is visible.** Nothing that alters a result hides behind a mode, a tab you did not open or a default you cannot see. Advanced does not mean secret.
 4. **Never disrupt input.** A value the person is typing is not replaced under their hands. A panel redraw keeps focus and the caret. A toast never steals focus.
@@ -89,7 +89,7 @@ The kit is built the way a grid system is: you pick a step from a scale, and the
 - Windows (`floating.window`, modals, popovers) are bounded by the viewport in both axes and come fully back on screen when it shrinks.
 - Settings rows in a stack, a modal or a popover form one card with seams; do not add your own spacing around them.
 
-**Checking it.** `npm test` has a ratchet (`rule_kit_uses_the_scale.test.js`) that fails when element CSS gains a literal pixel size. `cd app && npm run test:viewport` opens the real app in Chromium and Firefox (whichever are installed) at 1280x720, 1024x1024, 1366x768, 1920x1080, 2560x1440 and the vertical 768x1024, 720x1280, 1080x1920, against a stub server (`app/e2e/stub.mjs`), and fails on page overflow, a window outside the viewport, or a timeline lane cut off. It needs Playwright browsers, so it is not part of `npm test`.
+**Checking it.** `npm test` has a ratchet (`kit_uses_the_scale.test.js`) that fails when element CSS gains a literal pixel size. `cd app && npm run test:viewport` opens the real app in Chromium and Firefox (whichever are installed) at 1280x720, 1024x1024, 1000x700, 1366x768, 1920x1080, 2560x1440 and the vertical 768x1024, 720x1280, 1080x1920, against a stub server (`app/e2e/stub.mjs`), and fails on page overflow, a window outside the viewport, or a timeline lane cut off. It needs Playwright browsers, so it is not part of `npm test`.
 
 **Adding an element so it adapts.** Use `cx-` classes and tokens only. Let it be a flex or grid child that can shrink (`min-inline-size: 0`). Put a row of controls in a `toolbar`, not in your own flex box. If it needs a size, add a token to `tokens.css` and use that. Then run the viewport test and look at the element in the catalogue at a narrow width.
 
@@ -98,6 +98,10 @@ The kit is built the way a grid system is: you pick a step from a scale, and the
 - Build layout with `region.stack`, `splitPane`, `panel`, `toolbar`, `group` and `workspace`, not with ad hoc CSS.
 - Align on the spacing scale. Related things sit close (`--sp-1`, `--sp-2`), separate groups sit apart (`--sp-4` and up).
 - Media grids use `gallery` and its density control (`internals/density.js`, 0 to 4 columns, remembered per gallery id in `localStorage` as `cx.density.<id>`, always wrapped in try/catch because storage can be blocked).
+- **Order.** Controls that serve one purpose sit together. First the choice that decides what the feature does, then the settings of that choice, then the settings that apply whatever was chosen, most important first.
+- **Lines.** A line goes under a group's title and between two options, never between an option and its own field. Pass `under: true` to a field, row or toggle that belongs to the option above it.
+- **Greyed, not gone.** A setting whose switch is off stays in its place with `disabled: true`. A setting of another mode is left out.
+- A field has a visible label. Anything whose purpose is not plain at first sight has a `hint`.
 - Text never forces the layout wider. Long names truncate with the full name in the title. Numbers that change use tabular figures.
 - Support narrow windows: a panel scrolls inside itself, the page does not scroll sideways.
 
@@ -136,9 +140,9 @@ Never call `alert`, `confirm` or `prompt`. They block the page, cannot be themed
 
 ## Overlays and layers
 
-`z-index` is written in one place only: `internals/zlayer.js`. Elements ask for a layer; they never pick a number.
+The `z-index` of everything that floats over the page is given out in one place: `internals/zlayer.js`. Elements ask for a layer; they never pick a number. Inside one element, a small `z-index` (1 to 5) may order its own parts.
 
-Order, low to high: `local`, `dropline`, `sticky`, `menubar`, `backdrop`, `wizard`, `floatingWindow`, `modal`, `popover`, `toast`, `autocomplete`, `tour`. Each rung owns a block of 100 slots, so peers stack inside a rung and never cross into the next.
+Order, low to high: `local`, `dropline`, `sticky`, `menubar`, `backdrop`, `wizard`, `floatingWindow`, `notices`, `modal`, `popover`, `toast`, `autocomplete`, `tour`. Each rung owns a block of 100 slots, so peers stack inside a rung and never cross into the next.
 
 - A modal is above every floating window, because nothing behind it may be used.
 - Autocomplete is above a modal on purpose: it opens from a field that is often inside one.
@@ -155,12 +159,12 @@ Order, low to high: `local`, `dropline`, `sticky`, `menubar`, `backdrop`, `wizar
 
 ## Words in the UI
 
-Dex's rule is plain words. Apply it to every label, hint, error and toast.
+Use plain words. Apply it to every label, hint, error and toast.
 
 - Short and plain. A label is a noun or a short verb phrase ("Steps", "Save project").
 - A hint is one sentence that says what the setting does for the result, not how it works inside ("Keeps the first picture's look through the clip").
 - Sentence case. No ending full stop on a label. A hint ends with one.
-- A plain hyphen. No em dash or en dash anywhere in the repo, docs and code strings included. Existing code comments still contain some; do not add more.
+- A plain hyphen. No em dash or en dash anywhere in the repo, docs and code strings included.
 - An error says what happened and what to do next ("The seed must be a whole number"). It never shows a stack trace or an internal name.
 - Do not promise what is only likely. Not "always", not "guaranteed". Say "usually" or describe the setting.
 - Do not describe a feature by its mechanism first. Lead with what the person gets.
@@ -173,7 +177,7 @@ Dex's rule is plain words. Apply it to every label, hint, error and toast.
 - [ ] Every string is passed as text. A name containing `<b>` shows as `<b>`.
 - [ ] Looks right in dark and light, at a narrow width, with reduced motion on.
 - [ ] Usable by keyboard alone; Escape closes the top overlay only.
-- [ ] If the feature cannot load, nothing is drawn and the Log says why.
+- [ ] If the feature cannot load, nothing is drawn and the Log says why. If this backend cannot run it, it is greyed out with the reason.
 - [ ] Text follows the word rules above, and has no long dashes.
 - [ ] Nothing a person is typing is overwritten by a redraw.
-- [ ] `npm test` passes (see [Testing](testing.md)); a new element has a demo in the catalogue.
+- [ ] `npm test` passes; a new element has a demo in the catalogue and a row in `ui-kit-reference.md`.

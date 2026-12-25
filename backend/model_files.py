@@ -15,13 +15,14 @@ from typing import Dict, Iterable, List, Optional, Tuple
 
 from . import weights
 
-# ComfyUI folder names and the kind of file FunUI expects in each.
+# the backend folder names and the kind of file FunUI expects in each.
 COMFY_FOLDERS = {
     "checkpoints": "checkpoint", "diffusion_models": "denoiser", "unet": "denoiser",
     "text_encoders": "text_encoder", "clip": "text_encoder", "vae": "vae", "loras": "lora",
-    "upscale_models": "upscaler", "latent_upscale_models": "upscaler", "h3_correctors": "corrector", "pi_h3": "pi_adapter", "ptd": "ptd_adapter", "veda": "veda_predictor",
+    "upscale_models": "upscaler", "latent_upscale_models": "upscaler", "h3_correctors": "corrector", "pi_h3": "pi_adapter", "ptd": "ptd_adapter", "veda": "veda_predictor", "spark": "spark_adapter",
 }
 SUFFIXES = (".safetensors", ".sft", ".gguf")
+TORCH_ARCHIVES = (".pt",)        # SparkStreamer's adapter: read only with weights_only, listed for the Streaming module (a LoRA picker never takes it)
 MAX_FILES = 20000            # a folder list pointing at a whole disk must not make every scan endless
 GUESSES = ("~/ComfyUI", "~/comfy/ComfyUI", "~/Documents/ComfyUI", "/workspace/ComfyUI", "/opt/ComfyUI", "/ComfyUI")
 
@@ -42,7 +43,7 @@ class ModelFile:
         out = {"name": self.name or self.path.name, "kind": self.kind,
                "source": "comfyui" if self.source.startswith("comfyui") else self.source,
                "size": self.size, "sha256": self.sha256}
-        if self.kind in ("checkpoint", "denoiser", "text_encoder", "vae"):
+        if self.kind in ("checkpoint", "denoiser", "text_encoder", "vae", "corrector"):
             key = (self.size, self.mtime_ns)
             if self._fits_key != key:                 # the header is read once per file version
                 from . import identify
@@ -78,6 +79,8 @@ def extra_paths(install: Path) -> List[Tuple[Path, str]]:
         import yaml
         config = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     except Exception:
+        import logging
+        logging.getLogger(__name__).warning("%s could not be read, so its model folders are not listed", path)
         return out
     if not isinstance(config, dict):
         return out
@@ -110,6 +113,14 @@ def _unchanged(f: ModelFile) -> bool:
         return True
     f.sha256 = None
     return False
+
+
+def _called(f: ModelFile, name: str, folders: int = 6) -> List[str]:
+    """The name alone, then with one folder more each time."""
+    out, parts = [name], list(f.path.parent.parts)
+    while parts and len(out) <= folders:
+        out.append(f"{parts.pop().strip('/')}/{out[-1]}")
+    return out
 
 
 class Library:
@@ -151,7 +162,12 @@ class Library:
                 if len(found) >= MAX_FILES:
                     break
                 for name in sorted(names):
-                    if not name.lower().endswith(SUFFIXES) or (name.lower().endswith(".gguf") and kind != "denoiser"):
+                    low, file_kind = name.lower(), kind
+                    if low.endswith(TORCH_ARCHIVES):
+                        if kind not in ("lora", "spark_adapter"):
+                            continue
+                        file_kind = "spark_adapter"       # a .pt in the loras or spark folder is an adapter of that kind, never a LoRA
+                    elif not low.endswith(SUFFIXES) or (low.endswith(".gguf") and kind != "denoiser"):
                         continue                         # a .gguf is read for the denoiser only
                     path = Path(root) / name
                     try:
@@ -164,7 +180,7 @@ class Library:
                     old = self.files.get(real)
                     same = old is not None and old.size == st.st_size and old.mtime_ns == st.st_mtime_ns
                     # shown under the name it has in the folder (a link keeps its own name)
-                    found[real] = ModelFile(real, kind, source, st.st_size, old.sha256 if same else None,
+                    found[real] = ModelFile(real, file_kind, source, st.st_size, old.sha256 if same else None,
                                             st.st_mtime_ns, name=path.name)
         with self._lock:
             self.files = found
@@ -211,6 +227,8 @@ class Library:
         """Hash every file not hashed yet (run in the background, so listings gain names over time)."""
         with self._lock:
             files = [f for f in self.files.values() if f.sha256 is None]
+        big = ("checkpoint", "denoiser", "text_encoder", "vae")
+        files.sort(key=lambda f: (f.kind in big, f.size))              # what a picker waits on (adapters, LoRAs, small files) is named before the big checkpoints
         for f in files:
             if stop is not None and stop.is_set():
                 return
@@ -220,5 +238,31 @@ class Library:
                 continue
 
     def listing(self) -> List[dict]:
+        return [shown for _f, shown in self.named()]
+
+    def named(self) -> List[tuple]:
+        """Every file under a name of its own. Different files of the same name all carry their folders, as many as tell them apart, so that a file added
+        later never takes over the name another one was picked by; a second copy of the same bytes is left out. `also`: the longer and shorter names a
+        file may have been picked by while other files were here."""
         with self._lock:
-            return [f.to_public() for f in sorted(self.files.values(), key=lambda f: (f.kind, f.path.name.lower()))]
+            files = sorted(self.files.values(), key=lambda f: (f.kind, f.path.name.lower()))
+        out, groups = [], {}
+        for f in files:
+            shown = f.to_public()
+            group = groups.setdefault((f.kind, shown["name"]), [])
+            twin = next((s for g, s in group if f.sha256 is not None and f.sha256 == g.sha256), None)
+            if twin is not None:
+                twin["also"] += [n for n in _called(f, twin["name"]) if n not in twin["also"]]
+                continue
+            shown["also"] = _called(f, shown["name"])
+            group.append((f, shown))
+            out.append((f, shown))
+        for group in groups.values():
+            if len(group) < 2:
+                continue
+            for f, shown in group:
+                others = [set(_called(g, s["name"], 99)) for g, s in group if g is not f]
+                shown["other"] = next((n for n in _called(f, shown["name"], 99)[1:] if not any(n in o for o in others)), None)
+            for f, shown in group:
+                shown["name"] = shown.pop("other") or str(f.path)
+        return out

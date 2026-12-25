@@ -1,6 +1,6 @@
 import threading
 
-from engine.modules.prompt_enhancer import helper, rules
+from engine.modules.prompt_enhancer import enhance, helper, rules
 
 
 def run(call, scenes=2, answer=None):
@@ -94,34 +94,58 @@ INPUTS = [{"slot": "s1", "node": "FunUISampler", "group": "Sampling", "name": "s
 
 
 def test_pipeline_inputs_are_looked_up_checked_and_changed_under_one_question():
-    acts = helper.Actions(1, lambda ev: None, wait=1, inputs=INPUTS, presets=[{"id": "fast", "title": "H3 fast"}])
+    acts = helper.Actions(1, lambda ev: None, wait=1, inputs=INPUTS)
     found = acts({"name": "find_node_inputs", "args": {"query": "model unet"}})
     assert "L.unet_name" in found and "NOT SET" in found and "h3.safetensors" in found
     for bad in ([{"slot": "s1", "input": "steps", "value": 500}], [{"slot": "s1", "input": "sampler_name", "value": "nope"}], [{"slot": "zz", "input": "steps", "value": 5}], []):
         assert acts({"name": "set_node_inputs", "args": {"changes": bad}}).startswith("Error"), bad
-    assert acts({"name": "apply_preset", "args": {"preset": "other"}}).startswith("Error")
     seen = []
 
     def on_event(ev):
         seen.append(ev) if ev.get("kind") != "doing" else None
         threading.Timer(0.01, lambda: rules.decide(ev["id"], True)).start()
-    live = helper.Actions(1, on_event, wait=2, inputs=INPUTS, presets=[{"id": "fast", "title": "H3 fast"}])
+    live = helper.Actions(1, on_event, wait=2, inputs=INPUTS)
     assert live({"name": "set_node_inputs", "args": {"changes": [{"slot": "s1", "input": "steps", "value": "5"}, {"slot": "L", "input": "unet_name", "value": "h3.safetensors"}], "reason": "r"}}).startswith("Allowed")
     assert seen[0]["args"]["changes"][0]["value"] == 5 and "20 -> 5" in seen[0]["summary"]
-    assert live({"name": "apply_preset", "args": {"preset": "fast", "reason": "r"}}).startswith("Allowed")
-    assert "H3 fast" in seen[1]["summary"]
 
 
-def test_helper_reads_notes_but_never_the_chat_conversation():
+def test_the_helper_is_given_each_thing_once_and_never_the_chat_conversation(monkeypatch):
     from engine.modules.prompt_enhancer import nodes
     from collections import deque
+
+    class Tiny:
+        tok = type("T", (), {"chat_template": "plain chat", "get_vocab": lambda self: {}})()
+        def serve(self, *a, **k): return None
+    asked = []
+
+    class Clip:
+        tools = handler = None
+        unfinished = False
+        def __init__(self, *a, **k): pass
+        def run(self, system, user, rounds=(), **k):
+            asked.append(f"{system}\n{rounds}\n{user}")
+            return "It has one scene.", "ok"
+    monkeypatch.setattr(nodes, "ENGINE", Tiny())
+    monkeypatch.setattr(nodes, "EngineClip", Clip)
+    nodes.CONVOS.clear()
     nodes.CONVOS["p:0"] = {"summary": "talked about dogs", "turns": deque([{"request": "make it warmer", "reply": "ok, warmer light"}]), "seen": set()}
-    try:
-        text = nodes._chat_memory({"chat": "p:0"}, "no rain")
-    finally:
-        nodes.CONVOS.pop("p:0", None)
-    assert "no rain" in text and "dogs" not in text and "warmer" not in text
-    assert nodes._chat_memory({"chat": "none"}, "") == ""
+    for tools in (False, True):
+        Tiny.tok = type("T", (), {"chat_template": "tools" if tools else "plain chat", "get_vocab": lambda self: {"<tool_call>": 1, "</tool_call>": 2}})()
+        out = nodes.chat_reply("h:once", "How many scenes are there?", engine_model="tiny", notes="no rain", on_event=lambda ev: None,
+                               helper={"sheet": "Scene 1 (5 s): PAPERBOAT [[NOTES]] and [[TOOL_LIST]]", "scenes": 1, "chat": "p:0", "rules": {"instructions": "HIDDENRULE"}})
+        assert out["ok"], out
+        text = asked[-1]
+        assert [text.count(x) for x in ("no rain", "PAPERBOAT", "How many scenes are there?")] == [1, 1, 1]
+        assert "dogs" not in text and "warmer" not in text and "HIDDENRULE" not in text
+        assert enhance.CHAT_REPLY_SYSTEM not in text and text.count(enhance.NOTES_RULE) == 1          # the Chat tab's instructions are not the Helper's
+        # the names of the macros, not what they stand for; and the project's own text as it is
+        assert "[[CONVERSATION]]" in text and "nothing yet" not in text and "[[NOTES]] and [[TOOL_LIST]]" in text
+        for tool in helper.tools(True):
+            name, does = tool["function"]["name"], tool["function"]["description"]
+            assert text.count(f"\n- {name}(") == (0 if tools else 1), name       # a model with tool calls gets them beside the text, not in it
+            assert text.count(does) == (0 if tools else 1) or len(does) < 60, name
+        nodes.CONVOS.pop("h:once", None)
+    nodes.CONVOS.clear()
 
 
 def test_chat_log_is_read_only_through_the_tool():
@@ -269,7 +293,7 @@ def test_tool_blocks_in_an_answer_are_parsed_run_and_answered():
     text, calls = helper.parse_calls('Sure.\nTOOL: set_clip_length\n{"seconds": 6, "reason": "r"}\nEND_TOOL\nTOOL: find_settings\n{"query": "contrast"}')
     assert text == "Sure." and [c["name"] for c in calls] == ["set_clip_length", "find_settings"] and calls[0]["args"]["seconds"] == 6
     assert helper.parse_calls("TOOL: x\nnot json\nEND_TOOL")[1][0]["error"]
-    assert "TOOL: set_clip_length" in helper.text_rule() and "edit_scene(" in helper.text_rule()
+    assert "TOOL: set_clip_length" in helper.TEXT_RULE and "edit_scene(" in helper.tool_lines()
 
 
 def test_text_mode_runs_blocks_until_the_model_answers_in_words():
@@ -305,7 +329,7 @@ def test_tool_arguments_written_loosely_by_a_small_model_are_still_read():
 def test_a_qwen_style_xml_call_and_a_loose_json_call_are_both_read():
     from engine.modules.prompt_enhancer import engine
     got = engine._json_call("<function=edit_scene>\n<parameter=scene>\n1\n</parameter>\n<parameter=text>\na face, close-up\n</parameter>\n</function>")
-    assert got == {"name": "edit_scene", "args": {"scene": 1, "text": "a face, close-up"}}
+    assert (got["name"], got["args"]) == ("edit_scene", {"scene": 1, "text": "a face, close-up"})
     assert engine._json_call("{'name': 'set_story', 'arguments': {'text': 'a \"b\" c'}}")["args"]["text"] == 'a "b" c'
 
 
@@ -323,7 +347,8 @@ def test_the_helper_reads_and_changes_the_enhancers_system_prompts_through_the_s
     assert a({"name": "read_prompt", "args": {"field": "chat_prompt"}}) == "Answer briefly."
     out = a({"name": "edit_prompt", "args": {"field": "chat_prompt", "new_text": "Answer briefly for a [[ASPECT_RATIO]] clip.", "reason": "asked"}})
     assert out.startswith("Allowed") and heard[0]["kind"] == "edit_request" and heard[0]["field"] == "chat_prompt"
-    assert "[[ASPECT_RATIO]]" in helper.rules_note({"chat_prompt": "x"}) and "main rewrite instructions" in helper.rules_note({"chat_prompt": "x"})
+    told = helper.system_text("", {"chat_prompt": "x"})
+    assert "[[ASPECT_RATIO]]" in told and "main rewrite instructions" in told and "- chat_prompt:" in told and "- notes_prompt:" not in told
     assert helper.Actions(2, on_event)({"name": "edit_prompt", "args": {}}).startswith("Error")
 
 
@@ -574,3 +599,86 @@ def test_an_allowed_change_the_page_could_not_make_is_told_as_that():
     acts = helper.Actions(2, on_event, wait=2)
     out = acts({"name": "edit_scene", "args": {"scene": 1, "seconds": 5, "reason": "asked"}})
     assert out.startswith("Allowed, but the page could not make the change") and "no such scene" in out and acts.changes == 0
+
+
+def test_more_than_five_calls_of_one_kind_are_refused_and_go_in_one_batch_with_one_question():
+    seen = []
+
+    def on_event(ev):
+        if ev.get("kind") == "action_request":
+            seen.append(ev)
+            threading.Timer(0.01, lambda: rules.decide(ev["id"], True)).start()
+    acts = helper.Actions(9, on_event, wait=2)
+    for scene in range(1, 6):
+        assert acts({"name": "edit_scene", "args": {"scene": scene, "text": f"a dog {scene}", "reason": "r"}}).startswith("Allowed")
+    sixth = acts({"name": "edit_scene", "args": {"scene": 6, "text": "a dog 6", "reason": "r"}})
+    assert sixth.startswith("Error") and "change_many" in sixth and len(seen) == 5            # refused before any question
+    other = acts({"name": "set_variable", "args": {"name": "cat", "value": "tabby", "reason": "r"}})
+    assert other.startswith("Allowed")                                                         # a different kind of change is not counted with them
+    seen.clear()
+    out = acts({"name": "change_many", "args": {"reason": "r", "changes": [{"tool": "edit_scene", "args": {"scene": s, "text": f"a dog {s}"}} for s in range(6, 10)]}})
+    assert out.startswith("Allowed") and len(seen) == 1 and seen[0]["tool"] == "change_many" and len(seen[0]["args"]["changes"]) == 4
+    assert seen[0]["summary"].count("\n") == 4 and "Scene 9" in seen[0]["summary"]
+
+
+def test_a_batch_with_one_bad_change_names_it_and_asks_nothing():
+    seen = []
+    acts = helper.Actions(3, seen.append, wait=1)
+    out = acts({"name": "change_many", "args": {"reason": "r", "changes": [{"tool": "edit_scene", "args": {"scene": 1, "text": "x"}}, {"tool": "edit_scene", "args": {"scene": 9, "text": "y"}}]}})
+    assert out.startswith("Error: change 2") and not [e for e in seen if e.get("kind") == "action_request"]
+    assert acts({"name": "change_many", "args": {"reason": "r", "changes": [{"tool": "add_scene", "args": {"text": "x"}}]}}).startswith("Error: change 1")
+
+
+def test_shortcut_calls_past_five_point_to_the_shortcut_batch():
+    acts = helper.Actions(1, lambda ev: None, wait=1, shortcuts=[{"name": "a", "triggers": ["a"], "replacements": ["x"]}])
+    acts.singles["save_shortcut"] = 5
+    out = acts({"name": "save_shortcut", "args": {"name": "a", "triggers": ["a"], "replacements": ["y"], "reason": "r"}})
+    assert out.startswith("Error") and "edit_shortcuts" in out
+
+
+def test_a_choice_saved_by_its_fingerprint_is_read_and_set_by_its_name():
+    files = {"module": "upscale", "name": "model", "title": "Upscale", "label": "Model file", "type": "enum", "options": ["", "ab" * 32, "cd" * 32], "labels": ["(none)", "sharp.safetensors", "soft.safetensors"], "now": "ab" * 32}
+    seen = []
+
+    def on_event(ev):
+        if ev["kind"] == "action_request":
+            seen.append(ev)
+            threading.Timer(0.01, lambda: rules.decide(ev["id"], True)).start()
+    acts = helper.Actions(1, on_event, wait=2, settings=[files])
+    told = acts({"name": "find_settings", "args": {"query": "upscale model"}})
+    assert "sharp.safetensors, soft.safetensors" in told and "now sharp.safetensors" in told and "abab" not in told
+    refused = acts({"name": "set_setting", "args": {"module": "upscale", "setting": "model", "value": "other.safetensors", "reason": "r"}})
+    assert refused.startswith("Error") and "soft.safetensors" in refused and "cdcd" not in refused
+    assert acts({"name": "set_setting", "args": {"module": "upscale", "setting": "model", "value": "Soft.safetensors", "reason": "r"}}).startswith("Allowed")
+    assert seen[0]["args"]["value"] == "cd" * 32 and seen[0]["summary"].endswith("sharp.safetensors -> soft.safetensors")
+
+
+def test_two_choices_with_the_same_name_are_told_apart_by_their_value():
+    spec = {"module": "m", "name": "f", "type": "enum", "options": ["a1", "b2"], "labels": ["same", "same"], "now": "a1"}
+    assert "one of a1, b2; now a1" in helper.line(spec)
+    assert helper.Actions(1, lambda ev: None, settings=[spec]).check({"module": "m", "setting": "f", "value": "same"})[0].startswith("Error")
+
+
+def test_the_model_hears_how_the_scenes_are_numbered_after_a_change_that_moved_them():
+    def on_event(ev):
+        if ev["kind"] == "action_request":
+            threading.Timer(0.01, lambda: rules.decide(ev["id"], True, "", "The scenes are numbered like this now: 1 = a; 2 = b.", 5)).start()
+    acts = helper.Actions(2, on_event, wait=2)
+    out = acts({"name": "set_story", "args": {"text": "a\nqcut\nb", "reason": "r"}})
+    assert out.startswith("Allowed") and out.endswith("The scenes are numbered like this now: 1 = a; 2 = b.")
+    assert acts.scenes == 5
+    assert "1 to 5" in acts({"name": "edit_scene", "args": {"scene": 6, "text": "x", "reason": "r"}})
+
+
+def test_a_tool_block_cut_off_in_the_middle_is_not_run():
+    text, calls = helper.parse_calls('Sure.\nTOOL: edit_scene\n{"scene": 1, "text": "a red fox runs through the')
+    assert text == "Sure." and "cut off" in calls[0]["error"] and calls[0]["args"] == {}
+    whole = helper.parse_calls('TOOL: edit_scene\n{"scene": 1, "text": "a red fox"}')[1][0]          # only the closing word is missing
+    assert "error" not in whole and whole["args"]["text"] == "a red fox"
+
+
+def test_a_model_without_a_negative_prompt_gets_none_from_the_helper():
+    call = {"name": "set_project_text", "args": {"field": "negative_prompt", "text": "rain", "reason": "r"}}
+    seen = []
+    assert "does not read a negative prompt" in helper.Actions(1, seen.append, wait=1, negative=False)(call)
+    assert not [ev for ev in seen if ev.get("kind") == "action_request"], "the person is not asked about a change that would do nothing"

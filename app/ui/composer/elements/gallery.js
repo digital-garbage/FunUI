@@ -10,7 +10,9 @@
 // one bin in three views.
 
 import { define, lookup } from "../internals/register.js";
+import { sweep } from "../internals/sweep.js";
 import { el } from "../internals/el.js";
+import { glyphNode } from "../internals/icons.js";
 import { applyDensity, recallCols, rememberCols, normaliseCols } from "../internals/density.js";
 import { wireDragReorder } from "../internals/dragReorder.js";
 
@@ -21,7 +23,7 @@ const STRIP_TITLES = { local: "Only on this computer", both: "On this computer a
 
 function thumbOf(item, cls = "cx-cell-thumb", marks = true) {
   const thumb = el("div", { cls });
-  const glyph = () => el("span", { cls: "cx-cell-glyph", text: item.icon || "▦", attrs: { "aria-hidden": "true" } });
+  const glyph = () => glyphNode(item.icon || "image", "cx-cell-glyph");
   if (item.thumb) {
     // Decorative: the caption or the row's name carries it, so an alt would
     // just make a screen reader say everything twice.
@@ -69,10 +71,11 @@ function collection({ items = [], empty = EMPTY, selection = [], onActivate, onC
       if (!entry) {
         const cell = cellFor(item, chosen.has(item.id));
         cell.addEventListener("click", () => { if (onActivate) onActivate(item); });
-        if (onContext) {
+        if (item.pinned) cell.classList.add("cx-cell-add");       // an action tile ("＋ add"), pinned first: not a thing, so not draggable or in the context menu
+        if (onContext && !item.pinned) {
           cell.addEventListener("contextmenu", (e) => { e.preventDefault(); onContext(item, e); });
         }
-        if (drag) {       // { type, data(item) }: a tile that can be dropped elsewhere
+        if (drag && !item.pinned) {       // { type, data(item) }: a tile that can be dropped elsewhere
           cell.draggable = true;
           cell.addEventListener("dragstart", (e) => { e.dataTransfer.setData(drag.type, JSON.stringify(drag.data(item))); e.dataTransfer.effectAllowed = "copy"; });
         }
@@ -95,6 +98,16 @@ function collection({ items = [], empty = EMPTY, selection = [], onActivate, onC
     get value() { return [...chosen]; },
     setValue(next) { chosen.clear(); for (const v of next || []) chosen.add(v); draw(); },
     setItems(next) { items = next || []; draw(); },
+    cells: () => items.filter((item) => !item.pinned && kept.has(item.id)).map((item) => [item.id, kept.get(item.id).cell]),
+  };
+}
+
+/** Many tiles picked by pulling a rectangle over them: `setSweep({ onStart, onSweep(ids) })` turns it on, `setSweep(null)` off. Tiles cannot be dragged elsewhere meanwhile. */
+function sweeping(node, api) {
+  let off = null;
+  return (how) => {
+    if (Boolean(how) === Boolean(off)) return;
+    if (off) { off(); off = null; } else off = sweep(node, { cells: api.cells, ...how });
   };
 }
 
@@ -117,6 +130,7 @@ define("gallery", "adaptive", (props = {}) => {
     get value() { return api.value; },
     setValue: api.setValue,
     setItems: api.setItems,
+    setSweep: sweeping(node, api),
     setCols(next) {
       const n = normaliseCols(next);
       applyDensity(grid, n);
@@ -152,6 +166,7 @@ define("gallery", "icons", (props = {}) => {
     get value() { return api.value; },
     setValue: api.setValue,
     setItems: api.setItems,
+    setSweep: sweeping(node, api),
     destroy: () => node.remove(),
   };
 });
@@ -178,20 +193,24 @@ define("gallery", "list", (props = {}) => {
     get value() { return api.value; },
     setValue: api.setValue,
     setItems: api.setItems,
+    setSweep: sweeping(node, api),
     destroy: () => node.remove(),
   };
 });
 
-/** Rows of a name and what it is, nothing to look at: a list of projects. */
+/** Rows of a name and what it is, nothing to look at: a list of projects. `short`: a long list scrolls inside a part of the window's height. */
 define("gallery", "rows", (props = {}) => {
-  const body = el("div", { cls: "cx-pick-rows", attrs: { role: "listbox" } });
+  const body = el("div", { cls: ["cx-pick-rows", props.short ? "cx-pick-rows-short" : null], attrs: { role: "listbox" } });
   const api = collection(props, body, (item, on) => el("button", {
     cls: ["cx-pick-row", on ? "cx-on" : null, "cx-focusable"],
-    attrs: option(on),
+    attrs: { ...option(on), ...(item.title ? { title: item.title } : {}) },
     children: [el("span", { cls: "cx-pick-name", text: item.label }),
       item.hint ? el("span", { cls: "cx-pick-hint", text: item.hint }) : null].filter(Boolean),
   }));
-  return { node: body, get value() { return api.value; }, setValue: api.setValue, setItems: api.setItems, destroy: () => body.remove() };
+  return { node: body, get value() { return api.value; }, setValue: api.setValue, setItems: api.setItems,
+    /** Scrolls the list alone until the chosen row is in sight. */
+    showValue() { const on = body.querySelector(".cx-on"); if (on) body.scrollTop = Math.min(on.offsetTop - body.offsetTop, Math.max(body.scrollTop, on.offsetTop - body.offsetTop + on.offsetHeight - body.clientHeight)); },
+    destroy: () => body.remove() };
 });
 
 /** Large clickable cards: the wizard's "what are you making?" choices. */
@@ -299,13 +318,23 @@ define("ruler", "default", ({ marks = [], total = 1, label } = {}) => {
   return { node, set, destroy: () => node.remove() };
 });
 
+/** Which cell of a cols x rows grid over the picture itself (not the bars beside it) a point falls in, or null. */
+export function cellAt(video, x, y, cols = 4, rows = 4) {
+  const rect = video.getBoundingClientRect();
+  const scale = Math.min(rect.width / video.videoWidth, rect.height / video.videoHeight);
+  const axis = (v, box, size, n) => Math.floor(n * ((v - box / 2) / (size * scale) + .5));
+  const col = axis(x - rect.left, rect.width, video.videoWidth, cols);
+  const row = axis(y - rect.top, rect.height, video.videoHeight, rows);
+  return col >= 0 && col < cols && row >= 0 && row < rows ? row * cols + col : null;
+}
+
 /**
  * The result, big. One image or one video, or an empty state before there is
  * either -- because "nothing has been generated" and "the picture failed to
  * load" have to look different, and a bare <img> with a broken src looks like
  * neither.
  */
-define("viewer", "media", ({ src, kind = "image", empty = "Nothing yet", onError, controls = true, loop = true } = {}) => {
+define("viewer", "media", ({ src, kind = "image", empty = "Nothing yet", onError, controls = true, loop = true, short = false } = {}) => {
   const stage = el("div", { cls: "cx-viewer-stage" });
   let current = null;
   let currentKind = kind;
@@ -321,8 +350,15 @@ define("viewer", "media", ({ src, kind = "image", empty = "Nothing yet", onError
     mediaEl.style.filter = l.filter || "";
     mediaEl.style.objectFit = l.fit || "";
     mediaEl.style.opacity = l.opacity == null ? "" : String(l.opacity);
+    // `box`: the picture as it lies in a frame of another shape. Sizes follow the stage by themselves (container units), so a resize needs no redraw.
+    const b = l.box, part = (x) => `${(x * 100).toFixed(3)}%`;
+    stage.classList.toggle("cx-viewer-framed", Boolean(b));
+    mediaEl.style.inlineSize = b ? `calc(min(100cqw, 100cqh * ${b.frame.toFixed(5)}) * ${b.wide.toFixed(5)})` : "";
+    mediaEl.style.aspectRatio = b ? b.picture.toFixed(5) : "";
+    mediaEl.style.clipPath = b && (b.cut[0] > 0.0005 || b.cut[1] > 0.0005) ? `inset(${part(b.cut[1])} ${part(b.cut[0])})` : "";
   }
 
+  // `preload: auto`: Firefox otherwise reads only the start of the file until Play, then drops frames in the first seconds while it catches up.
   function show(next, nextKind = kind, file = null) {
     current = next || null;
     currentKind = nextKind;
@@ -335,7 +371,7 @@ define("viewer", "media", ({ src, kind = "image", empty = "Nothing yet", onError
       return;
     }
     const media = nextKind === "video"
-      ? el("video", { cls: "cx-viewer-media", attrs: { src: current, controls: controls ? "" : undefined, loop: loop ? "" : undefined, playsinline: "" } })
+      ? el("video", { cls: "cx-viewer-media", attrs: { src: current, preload: "auto", controls: controls ? "" : undefined, loop: loop ? "" : undefined, playsinline: "" } })
       : el("img", { cls: "cx-viewer-media", attrs: { src: current, alt: "" } });
     mediaEl = media;
     // A failed load is reported rather than left as a broken icon: the file is
@@ -354,7 +390,47 @@ define("viewer", "media", ({ src, kind = "image", empty = "Nothing yet", onError
   }
 
   show(src, kind);
-  const node = el("div", { cls: "cx-viewer", children: stage });
+  const node = el("div", { cls: ["cx-viewer", short && "cx-viewer-short"], children: stage });
+  let endGrid = () => {};
+
+  // The hit surface lies above the video and covers only the picture, not the bars beside it.
+  function pickCells({ cols = 4, rows = 4, value = null, onPick } = {}) {
+    endGrid();
+    const video = mediaEl;
+    let cell = value;
+    const marker = el("div", { cls: "cx-viewer-cell" });
+    const surface = el("div", { cls: "cx-viewer-grid", children: marker });
+    marker.style.width = 100 / cols + "%";
+    marker.style.height = 100 / rows + "%";
+    const paint = () => {
+      if (!video.videoWidth || !video.videoHeight) return;
+      const rect = video.getBoundingClientRect(), parent = node.getBoundingClientRect();
+      const scale = Math.min(rect.width / video.videoWidth, rect.height / video.videoHeight);
+      const w = video.videoWidth * scale, h = video.videoHeight * scale;
+      Object.assign(surface.style, { display: "block", width: w + "px", height: h + "px",
+        left: rect.left - parent.left + (rect.width - w) / 2 + "px",
+        top: rect.top - parent.top + (rect.height - h) / 2 + "px" });
+      marker.style.display = cell == null ? "none" : "block";
+      if (cell != null) {
+        marker.style.left = (cell % cols) * (100 / cols) + "%";
+        marker.style.top = Math.floor(cell / cols) * (100 / rows) + "%";
+      }
+    };
+    const resize = typeof ResizeObserver === "function" ? new ResizeObserver(paint) : null;
+    resize?.observe(video);
+    video.addEventListener("loadedmetadata", paint);
+    surface.addEventListener("click", (event) => {
+      const hit = cellAt(video, event.clientX, event.clientY, cols, rows);
+      if (hit === null) return;
+      cell = hit;
+      paint();
+      onPick?.(hit);
+    });
+    node.append(surface);
+    paint();
+    endGrid = () => { resize?.disconnect(); video.removeEventListener("loadedmetadata", paint); surface.remove(); endGrid = () => {}; };
+    return endGrid;
+  }
   return {
     node,
     get value() { return current; },
@@ -365,7 +441,7 @@ define("viewer", "media", ({ src, kind = "image", empty = "Nothing yet", onError
     get file() { return currentFile; },
     /** The <video>/<img> element on screen, or null. */
     get element() { return mediaEl; },
-    /** { transform, filter, fit: "contain" | "cover", opacity } -> how the picture is drawn now; null clears it. Kept across sources. */
+    /** { transform, filter, fit: "contain" | "cover", opacity, box: { frame, picture, wide, cut } } -> how the picture is drawn now; null clears it. Kept across sources. */
     setLook(next) { look = next || null; paintLook(); },
     setValue: (next) => show(next, kind),
     setSource: (next, nextKind, file) => show(next, nextKind || kind, file),
@@ -383,7 +459,9 @@ define("viewer", "media", ({ src, kind = "image", empty = "Nothing yet", onError
       canvas.getContext("2d").drawImage(mediaEl, 0, 0);
       return new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
     },
-    destroy: () => { show(null); node.remove(); },
+    /** Lets a click mark one cell of a grid over the video: `onPick(cell)`, counted by rows. Returns what takes it away again. */
+    pickCells,
+    destroy: () => { endGrid(); show(null); node.remove(); },
   };
 });
 
@@ -391,7 +469,7 @@ define("viewer", "media", ({ src, kind = "image", empty = "Nothing yet", onError
  * A layer over its parent that shows one file (a picture, a clip with controls, a sound with controls) and a close button.
  * `show({ src, kind })` opens it, `close()` shuts it and gives the connection back. The parent is whatever it is appended to.
  */
-define("viewer", "cover", ({ onClose, label = "Close preview" } = {}) => {
+define("viewer", "cover", ({ onClose, onError, label = "Close preview" } = {}) => {
   const layer = el("div", { cls: "cx-viewer-cover" });
   layer.hidden = true;
   let media = null;
@@ -405,7 +483,7 @@ define("viewer", "cover", ({ onClose, label = "Close preview" } = {}) => {
     release(); layer.hidden = true;
     if (was && onClose) onClose();
   };
-  const x = lookup("iconButton", "sm")({ icon: "✕", label, onClick: close });
+  const x = lookup("iconButton", "sm")({ icon: "close", label, onClick: close });
   layer.append(x.node);
   return {
     node: layer,
@@ -415,6 +493,9 @@ define("viewer", "cover", ({ onClose, label = "Close preview" } = {}) => {
       if (!src) { layer.hidden = true; return; }
       const tag = kind === "image" ? "img" : kind === "audio" ? "audio" : "video";
       media = el(tag, { cls: ["cx-viewer-cover-media", `cx-viewer-cover-${tag}`], attrs: { src, controls: tag === "img" ? undefined : "", autoplay: tag === "img" ? undefined : "", alt: tag === "img" ? "" : undefined } });
+      const mine = media, failed = () => { if (onError && media === mine) onError(kind); };
+      media.addEventListener("error", failed);
+      if (tag === "video") media.addEventListener("loadedmetadata", () => { if (!mine.videoWidth) failed(); });          // its sound plays, its pictures cannot
       layer.replaceChildren(media, x.node);
       layer.hidden = false;
     },

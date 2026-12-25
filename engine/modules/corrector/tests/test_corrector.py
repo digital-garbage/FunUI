@@ -71,3 +71,36 @@ def test_strength_zero_and_no_file_leave_the_run_alone(tmp_path):
     for kw in ({"file": "x", "strength": 0.0}, {"file": ""}):
         video, _, run = go(tmp_path, **kw)
         assert torch.equal(video, plain_v)
+
+
+def test_the_fast_path_turns_the_big_layers_into_int8_ones_with_nearly_the_same_answer(tmp_path):
+    from backend.quant import Int8RotLinear
+    kw = dict(video_channels=8, text_dim=256, width=256, depth=2, heads=4, head_dim=64, time_embed_dim=8)
+    torch.manual_seed(0)
+    net = Corrector(Config(**kw)).eval()
+    for p in net.parameters():
+        torch.nn.init.normal_(p, 0, 0.05)
+    path = tmp_path / "wide.safetensors"
+    save_file({k: v.contiguous() for k, v in net.state_dict().items()}, str(path), metadata={"h3_corrector": json.dumps({**kw, "patch": [1, 2, 2]})})
+    plain, fast = server.load(path), server.load(path, fast=True, big=0)
+    assert not any(isinstance(m, Int8RotLinear) for m in plain.modules())
+    assert sum(isinstance(m, Int8RotLinear) for m in fast.modules()) >= 8
+    latent, velocity, text = torch.randn(1, 8, 3, 6, 6), torch.randn(1, 8, 3, 6, 6), torch.randn(1, 4, 256)
+    with torch.no_grad():
+        a = plain(latent, velocity, 0.7, 0.5, text)
+        b = fast(latent, velocity, 0.7, 0.5, text)
+    assert (a - b).abs().max() < 0.1 * a.abs().max().clamp(min=1e-3)
+
+
+def test_a_streamed_chunk_is_corrected_with_the_words_it_was_sampled_with(tmp_path, monkeypatch):
+    read = []
+    real = server.fix
+    monkeypatch.setattr(server, "fix", lambda net, x, guess, sigma, nxt, text, *rest: (read.append(text.clone()), real(net, x, guess, sigma, nxt, text, *rest))[1])
+    _v, _a, run = go(tmp_path, steps=1, file="f")
+    other = torch.ones_like(run.values["prompt"])
+    run.values["chunk_prompt"] = other
+    model = tiny_h3()
+    cond = H3Conditioning(other, torch.tensor([1, 1, 1, 1]))
+    model.denoise(cond, [torch.Size([1, 8, 3, 6, 6]), torch.Size([1, 6, 2, 5])], 3, run.hooks.state.sigmas, steppers.STEPPERS["euler"], run.hooks.stepper(),
+                  torch.device("cpu"), wrap=run.hooks.wrap, state=run.hooks.state, run_hooks=run.hooks)
+    assert torch.equal(read[0], run.values["prompt"]) and torch.equal(read[-1], other)

@@ -11,9 +11,12 @@ plan put there run in plan order. Whatever they register lives on the job's RunH
 is gone when the job ends.
 """
 
+from core import log_policy
+
 import importlib
 import logging
 import pkgutil
+import time
 from dataclasses import dataclass, field
 from typing import Any, Dict, List
 
@@ -53,7 +56,7 @@ def feature_modules() -> Dict[str, Any]:
             why = f"its server part did not load ({type(exc).__name__}: {exc})"
         if why:
             UNAVAILABLE[decl.id] = why
-            log.info("module %s not offered here: %s", decl.id, why)
+            log_policy.detail(log, "module %s not offered here: %s", decl.id, why)
             continue
         out[decl.id] = (decl, name)
     return out
@@ -77,10 +80,7 @@ class ModuleRun:
     def capture(self, name: str, tensor, finished: bool = False) -> None:
         """Something the client keeps beside this run until it is rated (a learning feature's record of the run).
         Kept only when the job finishes. Small things (a few KB), or a clip latent of a few MB; one over MAX_CAPTURE is
-        left out with a note, so a large clip never costs the run. During a Second pass nothing is kept again (the record is of the
-        first pass, the one the schedule-shaped records describe), unless `finished`: a record of the finished clip itself."""
-        if getattr(getattr(self.hooks, "state", None), "later_pass", False) and not finished:
-            return
+        left out with a note, so a large clip never costs the run. `finished`: a record of the finished clip itself."""
         if self.captures is not None:
             try:
                 self.captures.setdefault(self.id, {})[str(name)] = encode_array(tensor)
@@ -92,7 +92,12 @@ class ModuleRun:
         self.notes.append(text)
         if self.sink is not None:
             self.sink(text)
-        log.info("%s: %s", self.id, text)
+        if log_policy.generation_report(text):
+            log.info("%s: %s", self.id, text)
+        elif log_policy.alert(text):
+            log.warning("%s: %s", self.id, text)
+        else:
+            log_policy.detail(log, "%s: %s", self.id, text)
 
 
 MAX_CAPTURE = 16 << 20         # bytes of one captured array (a banked clip latent is the large one)
@@ -119,6 +124,8 @@ class Stations:
 
     def __init__(self, manifest: dict, installed: Dict[str, Any]):
         self.steps = []
+        self.idle: Dict[str, Any] = {}               # a module's idle(settings): True when, with these settings, it would change nothing
+        self.checks: Dict[str, Any] = {}             # a module's check(settings, plan, model_file): raises ValueError for what cannot run
         self.titles: Dict[str, str] = {}
         settings = manifest.get("settings") or {}
         for step in manifest.get("plan") or []:
@@ -133,11 +140,69 @@ class Stations:
             if fn is None:
                 raise ValueError(f"{decl.title} has nothing to run at the {station} station.")
             self.steps.append((station, module_id, fn, dict(settings.get(module_id) or {})))
+            self.idle[module_id] = getattr(server, "idle", None)
+            self.checks[module_id] = getattr(server, "check", None)
             self.titles[module_id] = decl.title
         self.notes: List[str] = []
         self.done: List[str] = []
         self.learned: Dict[str, Any] = dict(manifest.get("learned") or {})
         self.captures: Dict[str, Dict[str, dict]] = {}
+
+    def check(self, model_file) -> None:
+        """What only the files can tell, asked before anything is loaded: a module's `check(its settings, {module id: settings}, model_file)`
+        raises ValueError when this run cannot work. `model_file(sha)` gives a file's path."""
+        plan = {module_id: settings for _at, module_id, _fn, settings in self.steps}
+        for station, module_id, _fn, settings in self.steps:
+            if self.checks.get(module_id) is None:
+                continue
+            try:
+                self.checks[module_id](settings, plan, model_file)
+            except (ValueError, FileNotFoundError) as exc:
+                from .jobs import JobFailed
+                raise JobFailed(str(exc), stage=station, module=module_id, refused=True) from exc
+
+    def has(self, *stations: str) -> bool:
+        """Whether the plan has a module that joins any of these stations."""
+        return any(at in stations for at, *_rest in self.steps)
+
+    def enhancements(self):
+        """Enabled modules, excluding settings the module declares idle."""
+        for _, key, _, settings in self.steps:
+            idle = self.idle.get(key)
+            try:
+                if idle and idle(settings):
+                    continue
+            except Exception:
+                pass
+            yield self.titles[key]
+
+    def busy(self, *stations: str) -> bool:
+        """Whether a module at these stations would change anything: one that says it is idle with its settings is not counted."""
+        for at, module_id, _fn, settings in self.steps:
+            if at in stations:
+                idle = self.idle.get(module_id)
+                try:
+                    if idle is not None and idle(settings):
+                        continue
+                except Exception:  # noqa: BLE001 -- a module that cannot tell is taken as busy
+                    pass
+                return True
+        return False
+
+    def unreached(self) -> list:
+        """The "station:module" steps that never ran, leaving out modules that say they are idle with their settings (nothing was lost by skipping them)."""
+        out = []
+        for at, module_id, _fn, settings in self.steps:
+            if f"{at}:{module_id}" in self.done:
+                continue
+            idle = self.idle.get(module_id)
+            try:
+                if idle is not None and idle(settings):
+                    continue
+            except Exception:  # noqa: BLE001 -- a module that cannot tell is taken as needed
+                pass
+            out.append(f"{at}:{module_id}")
+        return out
 
     def join(self, station: str, ctx, hooks, **values) -> None:
         for at, module_id, fn, settings in self.steps:
@@ -148,11 +213,23 @@ class Stations:
                             values=values.get("values") if values.get("values") is not None else {},
                             sink=lambda text, title=title: self.notes.append(f"{title}: {text}"),
                             learned=dict(self.learned.get(module_id) or {}), captures=self.captures)
+            began = time.monotonic()
             try:
                 fn(run)
+                if time.monotonic() - began > 2:
+                    log.info("%s: took %.0f s (%s)", title, time.monotonic() - began, station)
             except (ValueError, FileNotFoundError) as exc:
+                import logging
                 from .jobs import JobFailed
-                raise JobFailed(str(exc), stage=station, module=module_id) from None
+                logging.getLogger(__name__).warning("The module %s refused at the %s station: %s", module_id, station, exc, exc_info=True)
+                raise JobFailed(str(exc) or f"{type(exc).__name__} with no message", stage=station, module=module_id, refused=True) from exc
+            except Exception as exc:  # noqa: BLE001 -- any other crash of a module is named after the module
+                from .jobs import Cancelled, JobFailed, Paused, _Stop
+                if isinstance(exc, (JobFailed, Cancelled, Paused, _Stop, MemoryError)) or type(exc).__name__ in ("OutOfMemoryError", "OutOfMemory"):
+                    raise                         # stops, memory and finished failures keep their own handling
+                import logging
+                logging.getLogger(__name__).exception("The module %s failed at the %s station", module_id, station)
+                raise JobFailed(f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__, stage=station, module=module_id) from exc
             self.done.append(f"{station}:{module_id}")
 
 
@@ -173,6 +250,11 @@ def module_routes() -> list:
             if made is None or (getattr(server, "unavailable", None) and server.unavailable()):
                 continue
             mount, rows = made()
+        except ModuleNotFoundError as exc:
+            if exc.name == f"{name}.server" or f"'{name}.server'" in str(exc):           # no server part by design (a client-side module): nothing to say
+                continue
+            log.warning("module %s routes left out: %s", name, exc)
+            continue
         except Exception as exc:                       # noqa: BLE001 -- a module without routes just has none
             log.warning("module %s routes left out: %s", name, exc)
             continue

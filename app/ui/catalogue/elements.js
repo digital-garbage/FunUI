@@ -97,7 +97,7 @@ function render(sideBySide) {
   if (missing.length) {
     const s = el("section", "cat-section");
     s.append(el("h2", null, "Registered but not shown"));
-    s.append(el("p", null, `${missing.join(", ")} — add a demo to catalogue/demos.js.`));
+    s.append(el("p", null, `${missing.join(", ")} - add a demo to catalogue/demos.js.`));
     page.append(s);
   }
 }

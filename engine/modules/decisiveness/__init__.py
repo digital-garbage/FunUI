@@ -1,6 +1,6 @@
 """Decisiveness: a temperature for what the model draws (Temporal Score Rescaling).
 
-Ported from v5. Xu et al., arXiv 2510.01184. Each step's prediction is split into "the picture" and "the noise it
+Xu et al., arXiv 2510.01184. Each step's prediction is split into "the picture" and "the noise it
 thinks is left"; scaling the noise part by r = (eta * s^2 + 1) / (eta * s^2 / k + 1), eta = ((1 - sigma) / sigma)^2,
 samples from a sharper (k > 1: more committed, less varied) or broader (k < 1) version of what the model learned.
 k = 1 is exactly off. Near pure noise r -> 1, so it cannot disturb the first steps.

@@ -3,16 +3,20 @@
   border: var(--bw) solid var(--line); border-radius: var(--ctl-r);
   background: var(--grad-raise); color: var(--text);
   font-family: var(--font-ui); font-weight: var(--fw-medium);
-  white-space: nowrap; cursor: pointer;
+  white-space: nowrap; cursor: pointer; max-inline-size: 100%;
   transition: background var(--dur-1) var(--ease-standard),
               border-color var(--dur-1) var(--ease-standard),
               color var(--dur-1) var(--ease-standard);
 }
+.cx-btn-label { overflow: hidden; text-overflow: ellipsis; }          /* a label longer than its place is cut, never drawn over the edge */
 .cx-btn-xl { height: var(--ctl-h-xl); padding: 0 var(--ctl-pad-x-xl); font-size: var(--fs-4); }
 .cx-btn-lg { height: var(--ctl-h-lg); padding: 0 var(--ctl-pad-x-lg); font-size: var(--fs-5); }
 .cx-btn-md { height: var(--ctl-h-md); padding: 0 var(--ctl-pad-x-md); font-size: var(--fs-5); }
 .cx-btn-menu { height: var(--ctl-h-menu); padding: 0 var(--sp-4); font-size: var(--fs-5); }
 .cx-btn-sm { height: var(--ctl-h-sm); padding: 0 var(--ctl-pad-x-sm); font-size: var(--fs-6); }
+
+/* only an icon: a square, the same as every other icon button of its height */
+.cx-btn:not(.cx-btn-has-more):has(> :is(.cx-btn-icon, .cx-btn-spin)):has(> .cx-btn-label:empty) { aspect-ratio: 1; padding: 0; gap: 0; flex: none; }
 
 .cx-btn:hover:not(:disabled) { border-color: var(--line-hover); background: var(--hover); }
 .cx-btn:active:not(:disabled) { border-color: var(--line-active); }
@@ -36,10 +40,21 @@
 .cx-btn-danger { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 30%, var(--line)); }
 .cx-btn-danger:hover:not(:disabled) { background: color-mix(in srgb, var(--danger) 12%, transparent); border-color: var(--danger); }
 
-.cx-btn-ghost { background: transparent; border-color: transparent; color: var(--muted); }
+.cx-btn-ghost { background: var(--press-rest); border-color: var(--press-edge); color: var(--muted); }
 .cx-btn-ghost:hover:not(:disabled) { background: var(--hover); color: var(--text); }
 
-.cx-btn-icon { line-height: 1; }
+/* plain: a text button with no edge at rest, for a quiet action inside a card */
+.cx-btn-plain { background: transparent; border-color: transparent; color: var(--muted); }
+.cx-btn-plain:hover:not(:disabled) { background: var(--hover); color: var(--text); }
+
+.cx-btn[aria-expanded] .cx-btn-icon { color: var(--text); transition: transform var(--dur-1) var(--ease-standard); }
+.cx-btn[aria-expanded] .cx-icon { inline-size: var(--sp-7); block-size: var(--sp-7); stroke-width: 2.5; }
+.cx-btn[aria-expanded="true"] .cx-btn-icon { transform: rotate(90deg); }
+@media (prefers-reduced-motion: reduce) { .cx-btn[aria-expanded] .cx-btn-icon { transition: none; } }
+.cx-btn-icon { line-height: 1; display: inline-flex; align-items: center; justify-content: center; pointer-events: none; }
+/* Icons: outline only, painted in the text colour, so they follow the theme and every state a control has. */
+.cx-icon { inline-size: 1.25em; block-size: 1.25em; flex: none; display: block; fill: none; stroke: currentColor; stroke-width: var(--icon-stroke); stroke-linecap: round; stroke-linejoin: round; }
+.cx-empty-icon, .cx-cell-glyph, .cx-wheel-icon, .cx-seg-icon, .cx-check-icon { display: inline-flex; align-items: center; justify-content: center; }
 .cx-btn-label:empty { display: none; }
 
 .cx-icon-btn {
@@ -50,7 +65,9 @@
 }
 .cx-icon-btn-md { width: var(--ctl-h-md); height: var(--ctl-h-md); font-size: var(--fs-4); }
 .cx-icon-btn-sm { width: var(--ctl-h-icon); height: var(--ctl-h-icon); font-size: var(--fs-6); }
+.cx-icon-btn-toolbar { width: var(--ctl-h-sm); height: var(--ctl-h-sm); font-size: var(--fs-5); }
 .cx-icon-btn-micro { width: var(--ctl-h-icon-sm); height: var(--ctl-h-icon-sm); font-size: var(--fs-7); }
+.cx-icon-btn:not(:disabled) { background: var(--press-rest); border-color: var(--press-edge); }
 .cx-icon-btn:hover:not(:disabled) { background: var(--hover); color: var(--text); }
 .cx-icon-btn[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); }
 .cx-icon-btn:disabled { opacity: var(--disabled-opacity); cursor: default; }
@@ -71,12 +88,23 @@
   position: relative; z-index: 1;              /* its border wins over its neighbours' */
 }
 
+/* the triangle on a button that can do its thing in more ways: the button's own end, set off by a thin line */
+.cx-btn-has-more { padding-inline-end: 0; }
+.cx-btn-more {
+  align-self: stretch; display: inline-flex; align-items: center; padding-inline: var(--sp-3);
+  border-inline-start: var(--bw) solid color-mix(in srgb, currentColor 30%, transparent);
+  border-start-end-radius: inherit; border-end-end-radius: inherit;
+}
+.cx-btn:not(:disabled) > .cx-btn-more:hover { background: color-mix(in srgb, currentColor 14%, transparent); }
+
 .cx-btn-spin {
-  width: var(--ctl-icon-xs); height: var(--ctl-icon-xs); border-radius: var(--r-pill);
+  box-sizing: border-box; flex: none; inline-size: 1.25em; block-size: 1.25em; border-radius: var(--r-pill);          /* as large as the icon it stands for */
   border: var(--bw-2) solid color-mix(in srgb, currentColor 30%, transparent);
   border-top-color: currentColor;
   animation: cx-spin 800ms linear infinite;
 }
+.cx-btn.cx-turning { opacity: 1; color: var(--accent-text); }
+.cx-turning .cx-btn-icon { animation: cx-spin 1400ms linear infinite; }
 @keyframes cx-spin { to { transform: rotate(360deg); } }
 /* Render: the teal one, as v4 had it -- the output side of Generate. */
 .cx-btn-render {
@@ -84,5 +112,8 @@
   color: var(--on-teal); border-color: var(--teal); font-weight: var(--fw-semibold);
 }
 .cx-btn-render:hover:not(:disabled) { filter: brightness(1.08); }
+
+.cx-btn-good { color: var(--good); border-color: var(--good); background: color-mix(in srgb, var(--good) 15%, transparent); font-weight: var(--fw-semibold); }
+.cx-btn-good:hover:not(:disabled) { background: color-mix(in srgb, var(--good) 25%, transparent); }
 
 .cx-btn.cx-on, .cx-rail-item.cx-on { font-weight: var(--fw-semibold); }

@@ -1,16 +1,17 @@
 """Server side of the SD 1.5 model: read a checkpoint, encode prompts, denoise, decode."""
 
+from functools import partial
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 import torch
 
-from backend import weights
+from backend import attention, weights
 from backend.sampling.discrete import DiscreteEps
 
 from . import clip as clip_mod
 from . import tokenizer as tok_mod
-from .unet import UNet
+from .unet import CrossAttention, UNet, sdpa
 from .vae import SCALE, AutoencoderKL
 
 UNET, CLIP, VAE = "model.diffusion_model.", "cond_stage_model.transformer.", "first_stage_model."
@@ -35,7 +36,8 @@ def check(path) -> None:
 class SD15:
     family = "sd15"
 
-    def __init__(self, path, dtype: torch.dtype = torch.float32, attend=None):
+    def __init__(self, path, dtype: torch.dtype = torch.float32, attend=None, stop=lambda: None):
+        """`stop` runs between the parts and raises when the run was stopped."""
         check(path)
         self.path, self.dtype = Path(path), dtype
         self.sampling = DiscreteEps()
@@ -43,7 +45,9 @@ class SD15:
         self.unet = UNet(**({"attend": attend} if attend else {})).to(dtype).eval()
         self.clip = clip_mod.ClipL().float().eval()          # text encoding stays in float32
         self.vae = AutoencoderKL().to(dtype).eval()
+        stop()
         weights.assign(self.unet, weights.load(path, UNET), WHAT[UNET])
+        stop()
         state = weights.load(path, CLIP)
         state.pop("text_model.embeddings.position_ids", None)
         state.pop("text_projection.weight", None)
@@ -147,11 +151,16 @@ def run(manifest, ctx) -> dict:
     key = ("sd15", sha, str(ctx.dtype))
     hit = ctx.cache.get(key)
     if hit is None:
-        model = SD15(ctx.model_file(sha), dtype=ctx.dtype)
+        model = SD15(ctx.model_file(sha), dtype=ctx.dtype, stop=ctx.check_cancel)
         names = ctx.cache.add(key, model, model.parts())
     else:
         model, names = hit
     hooks = ctx.hooks
+    provider = getattr(hooks.state, "attention", attention.SDPA)
+    attend = sdpa if provider == attention.SDPA else partial(sdpa, kernel=attention.function(provider))
+    for layer in model.unet.modules():
+        if isinstance(layer, CrossAttention):
+            layer.attend = attend
     ctx.join("load", model=model)
 
     ctx.check_cancel()

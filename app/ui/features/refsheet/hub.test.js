@@ -65,6 +65,10 @@ test("it is hidden when the server has no refsheet module, and the button opens 
   await new Promise((r) => setTimeout(r, 20));
   assert.deepEqual(sent, { title: "", rows: 2, cols: 3, format: "1:1", width: 512, slots: [{ picture: "a", label: undefined }] });
   assert.ok(said.includes("media"));                  // the media bin redraws on "media"
+  button.click();                                     // opened again: what was filled in is still there, in a grid of the chosen columns
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(buttons("Change: front.png").length, 1);
+  assert.equal(document.querySelector(".cx-grid-fixed").style.getPropertyValue("--grid-cols"), "3");
   mounted[0].teardown();
   assert.equal(host.textContent, "");
 });

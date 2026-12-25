@@ -91,9 +91,74 @@ def test_a_failing_kernel_gives_way_to_full_attention_and_says_so(monkeypatch):
     assert any("failed once" in n and "no room" in n for n in sink)
 
 
+def test_a_kernel_that_really_failed_is_not_tried_again_in_the_run(monkeypatch):
+    calls = []
+
+    def boom(*a):
+        calls.append(1)
+        raise RuntimeError("no room")
+    monkeypatch.setattr(core, "_ck_attention", boom)
+    monkeypatch.setattr(core, "spans", lambda payload: (None, [], []))
+    hooks, _sink = install(monkeypatch, min_seq_len=32, dense_steps="")
+    step(hooks, 0, 2, [qkv(), qkv()])
+    tried = len(calls)
+    out = step(hooks, 1, 2, [qkv(), qkv()])
+    assert tried >= 1 and len(calls) == tried and all(o[0] == "dense" for o in out)
+
+
+def test_one_out_of_memory_is_retried_and_does_not_make_the_run_dense(monkeypatch):
+    import torch
+    calls = []
+    real = core._ck_attention
+
+    def once(*a):
+        calls.append(1)
+        if len(calls) == 1:
+            raise torch.OutOfMemoryError("workspace")
+        return real(*a)
+    monkeypatch.setattr(core, "_ck_attention", once)
+    monkeypatch.setattr(torch.cuda, "empty_cache", lambda: None)
+    monkeypatch.setattr(core, "spans", lambda payload: (None, [], []))
+    hooks, sink = install(monkeypatch, min_seq_len=32, dense_steps="")
+    out = step(hooks, 0, 1, [qkv(), qkv()])
+    assert len(calls) >= 3 and out[0][0] != "dense"
+
+
 def test_h3_passes_attention_and_block_hooks_into_the_model():
     from engine.models.h3 import dit
     import inspect
     params = inspect.signature(dit.MiniMaxH3.forward if hasattr(dit, "MiniMaxH3") else
                                next(c for c in vars(dit).values() if inspect.isclass(c) and "_run_blocks" in vars(c)).forward).parameters
     assert "attend" in params and "block" in params
+
+
+def test_weighted_words_and_a_window_run_full_attention(monkeypatch):
+    monkeypatch.setattr(core, "_ck_attention", lambda st, cfg, q, k, v, *a: (v * 2, 4, 0))
+    monkeypatch.setattr(core, "spans", lambda payload: (None, [], []))
+    hooks, _ = install(monkeypatch, min_seq_len=32, dense_steps="")
+    q, k, v = qkv()
+    hooks.state.step, hooks.state.steps = 0, 1
+    asked = []
+    attend = hooks.wrap("attention", lambda q, k, v, info=None: asked.append(info) or q)
+    call = lambda **extra: hooks.wrap("model_call", lambda x, s: attend(q, k, v, {"layout": None, **extra}))(None, None)
+    call()
+    assert not asked
+    call(windowed=True)
+    assert len(asked) == 1
+    assert call(key_bias=torch.zeros(1, 1, 1, 64, dtype=q.dtype)).shape == v.shape and len(asked) == 1
+
+
+def test_the_log_names_the_real_reason_when_nothing_was_sparsified():
+    import types
+    import torch
+    from engine.modules.sla import server
+    notes = []
+    st = {"dense": 0, "calls": 0, "dense_now": True, "spans": None, "layer": 0, "failed": None, "history": {}}
+    cfg = {"block_size": 64, "references": "heavy", "min_seq_len": 0, "engine": "comfy_kitchen"}
+    attend = server.make_attention(st, cfg, types.SimpleNamespace(payload=None))
+    q = torch.zeros(1, 2, 8, server.core.H3_HEAD_DIM, dtype=torch.bfloat16)
+    attend(lambda *a: None, q, q, q, {})
+    st["dense_now"] = False
+    attend(lambda *a: None, q.float(), q.float(), q.float(), {})
+    server._summary(types.SimpleNamespace(note=notes.append), st, cfg, None)
+    assert "1 on a step set to full attention" in notes[0] and "1 of a shape or number format" in notes[0] and "0 tokens" not in notes[0]

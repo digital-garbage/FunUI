@@ -19,21 +19,12 @@ the leverage, so the picture change goes where it is clean and the nudge is smal
 Averaged over the blocks the feature uses it is 1 (within about 1% when the limits below bite), so a strength slider keeps its meaning.
 """
 
-import json
 import math
 import time
 
 import torch
 import torch.nn.functional as F
 
-from backend import datadir
-
-def folder():
-    return datadir.path() / "block_map"
-
-
-def switch():
-    return datadir.path() / "block_map.enabled"
 KINDS = ("attention", "residual")
 DELTA = 0.1                      # the size of a probe nudge
 GROUP_SIZE = 5                   # blocks nudged together
@@ -42,22 +33,6 @@ LOW, HIGH = 0.25, 3.0            # a multiplier stays inside these
 REFERENCE = 0.5                  # a nudge the typical block is taken to handle without harm ...
 HEADROOM = 3.0                   # ... times this is the most picture change any block is let produce
 FLAT = 0.10                      # leverage spread under this, and fragility spread under 0.05: nothing to aim at
-
-problem = None                   # why nothing was measured, for the panel
-
-
-def enabled() -> bool:
-    try:
-        return switch().read_text().strip() == "1"
-    except OSError:
-        return False
-
-
-def set_enabled(on: bool) -> bool:
-    switch().parent.mkdir(parents=True, exist_ok=True)
-    switch().write_text("1" if on else "0")
-    return bool(on)
-
 
 def groups(n):
     """[(first, stop)] blocks per probe group."""
@@ -72,10 +47,6 @@ def point_of(step, steps):
         if step == min(steps - 1, int(round(p * (steps - 1)))):
             return i
     return None
-
-
-def path_of(n):
-    return folder() / f"{int(n)}_blocks.json"
 
 
 def response(base, probed, delta=DELTA):
@@ -157,30 +128,6 @@ def result(state):
             out[kind] = {"leverage": [[None if c is None else c[0] for c in row] for row in cells],
                          "fragility": [[None if c is None else c[1] for c in row] for row in cells]}
     return out
-
-
-def save(res):
-    folder().mkdir(parents=True, exist_ok=True)
-    path = path_of(res["blocks"])
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(res))
-    tmp.replace(path)
-
-
-def load(n):
-    try:
-        return json.loads(path_of(n).read_text())
-    except (OSError, ValueError):
-        return None
-
-
-def clear(n=None):
-    paths = [path_of(n)] if n is not None else list(folder().glob("*_blocks.json")) if folder().exists() else []
-    for p in paths:
-        try:
-            p.unlink()
-        except OSError:
-            pass
 
 
 def _interp(xs, ys, x):

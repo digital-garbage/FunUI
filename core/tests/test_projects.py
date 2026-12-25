@@ -213,6 +213,28 @@ def test_a_put_cannot_rename_its_own_target(server):
     assert target["name"] == "Overwritten"
 
 
+def test_a_save_from_an_older_copy_gets_the_newer_project_back_instead(server):
+    _, made = _request(server, "POST", "/fun/api/projects", {"name": "Two windows"})
+    url = f"/fun/api/projects/{made['id']}"
+    status, newer = _request(server, "PUT", url, {**made, "name": "Renamed"})
+    assert status == 200
+    status, said = _request(server, "PUT", url, {**made, "negative": "blur"})
+    assert status == 409 and said["project"] == newer
+    assert _request(server, "GET", url)[1] == newer, "nothing was written over it"
+    assert _request(server, "PUT", url, {**said["project"], "negative": "blur"})[1]["name"] == "Renamed"
+
+
+def test_a_full_disk_is_said_in_words(server, monkeypatch):
+    _, made = _request(server, "POST", "/fun/api/projects", {"name": "Full"})
+
+    def full(_project):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(projects, "save", full)
+    for method, path, body in (("PUT", f"/fun/api/projects/{made['id']}", made), ("POST", "/fun/api/projects", {"name": "Another"})):
+        status, said = _request(server, method, path, body)
+        assert (status, said["problems"]) == (500, ["No space left on device."])
+
+
 def test_a_body_that_is_not_an_object_is_refused(server):
     _, made = _request(server, "POST", "/fun/api/projects", {"name": "Shape"})
     for body in ([], "text", 7):
@@ -253,6 +275,14 @@ def test_a_downloaded_project_imports_back_as_a_new_one(server):
     status, listed = _request(server, "GET", "/fun/api/projects")
     assert sorted(p["id"] for p in listed["projects"]) == sorted([made["id"], imported["id"]]), \
         "the import did not land as a project of its own"
+
+
+def test_importing_a_damaged_project_says_what_was_left_out(server):
+    status, imported = _request(server, "POST", "/fun/api/projects/import",
+                                {"name": "Hurt", "timeline_order": "abc", "scenes": [{"text": "one", "references": {"a": 5}}, {"text": "two"}]})
+    assert status == 200
+    assert imported["unread"] == ["timeline_order", "scene 1 references"]
+    assert [s["text"] for s in imported["scenes"]] == ["one", "two"]
 
 
 def test_importing_a_project_never_reuses_its_old_id(server):
@@ -358,26 +388,17 @@ def test_a_project_with_no_settings_has_an_empty_one(store):
     assert projects.create("Fresh").video == {}
 
 
-def test_a_scene_keeps_a_crop_and_a_rating(store):
+def test_a_scene_keeps_a_rating(store):
     made = projects.create("Rated")
-    made.scenes = [projects.Scene(text="a cat", length=48, rating="liked")]
+    made.scenes = [projects.Scene(text="a cat", rating="liked")]
     projects.save(made)
 
     back = projects.get(made.id).scenes[0]
-    assert back.length == 48
     assert back.rating == "liked"
 
 
 def test_a_scene_field_read_back_is_never_trusted():
-    scene = projects.Scene.from_dict({
-        "length": "48",           # a number that arrived as text
-        "rating": 7,              # not a label
-    })
-    assert scene.length == 48
-    assert scene.rating == ""
-
-    for junk in (0, -4, True, None, "soon", 999_999):
-        assert projects.Scene.from_dict({"length": junk}).length is None, junk
+    assert projects.Scene.from_dict({"rating": 7}).rating == ""              # not a label
 
 
 def test_a_scenes_source_image_and_references_survive_a_round_trip(store):
@@ -476,11 +497,13 @@ def test_a_fresh_project_has_no_variables():
     assert projects.Project().variables == []
 
 
-def test_a_variable_with_no_name_is_dropped():
+def test_a_variable_without_a_name_keeps_its_value_and_changes_no_prompt():
+    from core import shortcuts
     p = projects.Project.from_dict({"variables": [
-        {"name": "", "value": "x"}, {"name": "  ", "value": "y"}, {"name": "ok", "value": "z"},
+        {"name": "", "value": "x"}, {"name": " $ ", "value": ""}, {"value": 5}, {"name": "ok", "value": "z"},
     ]})
-    assert p.variables == [{"name": "ok", "value": "z"}]
+    assert p.variables == [{"name": "", "value": "x"}, {"name": "ok", "value": "z"}]
+    assert shortcuts.resolve_variables("$ok costs $ 5 and $", p.variables) == "z costs $ 5 and $"
 
 
 def test_a_leading_dollar_in_a_saved_variable_name_is_stripped():
@@ -533,19 +556,28 @@ def _v4():
 
 
 def test_a_v4_project_comes_back_whole():
-    """Every field v4 wrote -- timeline edits, audio and overlay lanes, renders, the pipeline --
+    """What a person made in v4 -- timeline edits, audio and overlay lanes, renders, the pipeline --
     survives a save and a read. A dropped field would be the editor silently losing work."""
+    # settings of v4 that nothing in the app reads, the Story (derived from the scenes now), and removed scenes, which leave nothing behind
+    unread = {"global_prompt", "scene_ghosts", "created_at", "seed", "max_scenes", "intro_transition", "negative_prompt", "conditioning_slot", "sampler_slot",
+              "generation_mode", "studio_inputs", "sampler_inputs", "h3_references", "refinement_key", "keep_original_audio", "guide_settings",
+              "continuity_settings", "generation_meta"}
+    unread_scene = {"transition_to_next", "width", "height", "guides", "scene_archive"}
     raw = _v4()
     back = projects.Project.from_dict(raw).to_dict()
     gone = {k for k in raw if k not in back}
-    assert gone == {"global_prompt"}, gone           # the Story is derived from the scenes now
+    assert gone <= unread, gone - unread
     for key in raw:
-        if key in ("global_prompt", "id", "updated_at", "scenes", "editor_settings"):
+        if key in gone or key in ("id", "updated_at", "scenes", "editor_settings"):
             continue
         assert back[key] == raw[key], key
     assert back["editor_settings"] == raw["editor_settings"]
     for mine, theirs in zip(back["scenes"], raw["scenes"]):
         for key, want in theirs.items():
+            if key == "source":
+                want = {k: want.get(k) for k in ("type", "media_ref")}
+            elif key in unread_scene:
+                continue
             assert mine[key] == want, (theirs["id"], key)
 
 
@@ -566,14 +598,13 @@ def test_timeline_fields_are_checked_not_trusted():
         "audio_volume": "loud", "frames": -3, "fps": 0, "frames_mode": "sideways", "source_in": -1,
         "source_dur": float("nan"), "gap_after_sec": True, "transition_frames": 1.5e9,
         "effects": {"blur": 0.2, "x" * 99: 1, "nested": {"a": 1}, "ok": "fill"},
-        "source": {"type": "nope", "guide_strength": 7, "media_ref": ["x"]},
-        "guides": ["a", {"k": 1}, 3], "gen_unit_id": "../x", "excluded": "yes"})
+        "source": {"type": "nope", "media_ref": ["x"]},
+        "gen_unit_id": "../x", "excluded": "yes"})
     assert (s.audio_volume, s.frames, s.fps, s.frames_mode) == (1.0, None, None, "project")
     assert (s.source_in, s.source_dur, s.gap_after_sec, s.transition_frames) == (0.0, None, 0.0, None)
     assert s.effects == {"blur": 0.2, "ok": "fill"}
-    assert s.source == {"type": "carry", "media_ref": None, "target": None, "frame_ref": None,
-                        "guide_strength": None}
-    assert s.guides == [{"k": 1}] and s.gen_unit_id is None and s.excluded is False
+    assert s.source == {"type": "carry", "media_ref": None}
+    assert s.gen_unit_id is None and s.excluded is False
 
 
 def test_a_reused_copy_stays_reused_through_a_save():
@@ -583,14 +614,36 @@ def test_a_reused_copy_stays_reused_through_a_save():
     assert projects.Scene.from_dict({"id": "x", "reused": "yes"}).reused is False
 
 
-def test_free_form_project_fields_must_be_the_right_shape_and_size():
+def test_free_form_project_fields_must_be_the_right_shape_and_size(monkeypatch):
+    monkeypatch.setattr(projects, "MAX_BLOB", 4096)
     p = projects.Project.from_dict({
         "audio_tracks": [{"id": "a"}, "x", 3], "overlay_tracks": "nope", "models": [1],
-        "scene_renders": {"s": "x" * (5 * 1024 * 1024)}, "timeline_order": ["a", "../b", 4],
-        "num_frames_per_scene": 0, "width": "wide", "generation_mode": "weird", "references": ["m1", "", 7]})
+        "scene_renders": {"s": "x" * 5000}, "timeline_order": ["a", "../b", 4],
+        "num_frames_per_scene": 0, "width": "wide", "references": ["m1", "", 7]})
     assert p.audio_tracks == [{"id": "a"}] and p.overlay_tracks == []
     assert p.models == {"slots": []} and p.scene_renders == {} and p.timeline_order == ["a"]
-    assert (p.num_frames_per_scene, p.width, p.generation_mode, p.references) == (97, 768, "i2v", ["m1"])
+    assert (p.num_frames_per_scene, p.width, p.references) == (97, 768, ["m1"])
+
+
+def test_every_take_of_a_long_project_is_kept():
+    takes = {f"s{i}": [{"media": {"filename": f"{i}_{k}.mp4"}, "text": "x" * 2000} for k in range(24)] for i in range(100)}
+    assert projects.Project.from_dict({"scene_variants": takes}).scene_variants == takes
+
+
+def test_a_new_project_starts_at_a_length_and_rate_the_model_makes():
+    from engine.models import h3
+    d, p = h3.BASELINE["defaults"], projects.Project()
+    assert (p.num_frames_per_scene, p.frame_rate) == (d["length"], d["fps"])
+    step, base = d["length_grid"]
+    assert p.num_frames_per_scene % step == base
+
+
+def test_each_model_starts_at_a_size_it_says_it_takes():
+    from engine.models import h3, h3_image, sd15
+    for model in (h3, h3_image, sd15):
+        d = model.BASELINE["defaults"]
+        step, smallest, largest = d["size_grid"]
+        assert all(side % step == 0 and smallest <= side <= largest for side in (d["width"], d["height"], smallest, largest)), model.FAMILY
 
 
 def test_a_project_fixed_references_survive_a_round_trip_and_bad_ones_are_dropped():
@@ -615,6 +668,13 @@ def test_video_input_is_cleaned_and_survives_a_round_trip():
     again = Project.from_dict(p.to_dict())
     assert again.video_input == p.video_input and again.video_input_from == "scene"
     assert Project.from_dict({"video_input_from": "x"}).video_input_from == "auto"
+
+
+def test_video_input_values_never_set_start_where_the_page_starts_them():
+    from core.projects import Project
+    assert (lambda v: (v["fps"], v["multiple_of"], v["every_nth"], v["width"]))(Project.from_dict({"video_input": {"on": True, "skip_first": 7}}).video_input) == (24, 32, 1, 0)
+    assert Project.from_dict({"video_input": {"on": False, "fps": 0, "multiple_of": 1}}).video_input["multiple_of"] == 32, "saved while it started at the limits"
+    assert Project.from_dict({"video_input": {"on": True, "multiple_of": 1}}).video_input["multiple_of"] == 1, "chosen"
 
 
 def test_resolution_basis_old_projects_keep_the_pixel_count_rule_and_new_ones_start_on_short_side():
@@ -650,13 +710,146 @@ def test_a_scene_keeps_its_own_prefix_even_an_empty_one():
     assert [s["anchor"] for s in projects.Project.from_dict(p.to_dict()).to_dict()["scenes"]] == [None, "", "warm", None]
 
 
-def test_picture_fit_is_crop_unless_the_project_says_a_known_fit():
-    assert projects.Project.from_dict({"name": "old"}).picture_fit == "crop"
-    assert projects.Project.from_dict({"picture_fit": "weird"}).picture_fit == "crop"
-    assert projects.Project.from_dict({"picture_fit": "pad"}).picture_fit == "pad"
-
-
 def test_a_scenes_first_and_last_frame_survive_a_round_trip_and_a_bad_id_is_dropped(store):
     scene = projects.Scene.from_dict({"text": "x", "first_frame": "abcdef012345", "last_frame": "not an id"})
     assert scene.first_frame == "abcdef012345" and scene.last_frame is None
     assert projects.Scene.from_dict(scene.to_dict() if hasattr(scene, "to_dict") else __import__("dataclasses").asdict(scene)).first_frame == "abcdef012345"
+
+
+def test_a_saved_separated_audio_track_keeps_its_position_and_source_when_detached():
+    scene = "a" * 12
+    p = projects.Project.from_dict({"scenes": [{"id": scene, "audio_separated": True}], "audio_tracks": [
+        {"id": "track", "kind": "separated", "scene_id": scene, "start_sec": 4, "pinned_bin_ref": "b" * 12,
+         "pinned_in_sec": 2, "pinned_dur": 3, "full_dur": 5, "offset_sec": 1},
+    ]})
+    assert p.audio_tracks == [{"id": "track", "kind": "detached", "start_sec": 4, "pinned_bin_ref": "b" * 12,
+                              "source_in_sec": 2, "source_dur": 3, "source_end_sec": 7}]
+    assert not p.scenes[0].audio_separated and p.scenes[0].audio_volume == 0
+    assert projects.Project.from_dict(p.to_dict()).audio_tracks == p.audio_tracks
+
+
+def test_an_infinite_number_in_a_project_file_costs_the_field_not_the_project():
+    from core import projects
+    p = projects.Project.from_dict({"name": "Hero", "scenes": [{"id": "s1"}], "video": {"width": float("inf"), "height": 512}, "updated_at": "soon"})
+    assert p.name == "Hero" and p.updated_at == 0.0
+
+
+def test_a_part_that_can_not_be_kept_leaves_a_copy_of_the_file(tmp_path, monkeypatch):
+    monkeypatch.setattr(projects.config, "PROJECTS_DIR", tmp_path)
+    monkeypatch.setattr(projects, "MAX_BLOB", 2000)
+    whole = projects.create("fine")
+    projects.get(whole.id)
+    assert not list(tmp_path.glob("*.bad")), "a file read in full needs no copy"
+    for field, value in (("scenes", {"s1": {"id": "s1"}}), ("scenes", "oops"), ("scene_variants", {"s1": [{"text": "x" * 3000}]})):
+        made = projects.create("damaged")
+        path = tmp_path / f"{made.id}.json"
+        data = json.loads(path.read_text())
+        data[field] = value
+        path.write_text(json.dumps(data))
+        projects.save(projects.get(made.id))
+        assert json.loads((tmp_path / f"{made.id}.json.bad").read_text())[field] == value
+
+
+def test_a_value_replaced_by_a_default_and_a_second_damage_both_leave_a_copy(tmp_path, monkeypatch):
+    monkeypatch.setattr(projects.config, "PROJECTS_DIR", tmp_path)
+    made = projects.create("damaged")
+    path = tmp_path / f"{made.id}.json"
+    whole = json.loads(path.read_text())
+    copies = lambda: sorted(p.name for p in tmp_path.glob("*.bad*"))
+    path.write_text(json.dumps(dict(whole, frame_rate="fast")))
+    projects.get(made.id)
+    projects.get(made.id)
+    assert copies() == [f"{made.id}.json.bad"], "the same file is copied once"
+    scene = dict(whole["scenes"][0] if whole["scenes"] else {"id": "s1"}, audio_volume="loud")
+    path.write_text(json.dumps(dict(whole, scenes=[scene])))
+    projects.get(made.id)
+    assert copies() == [f"{made.id}.json.bad", f"{made.id}.json.bad2"]
+
+
+def test_two_writers_at_once_never_lose_or_break_a_project(store):
+    import threading
+    made, errors = projects.create("race"), []
+
+    def write():
+        try:
+            for _ in range(60):
+                projects.save(made)
+                assert projects.get(made.id) is not None
+        except Exception as exc:  # noqa: BLE001
+            errors.append(exc)
+    threads = [threading.Thread(target=write) for _ in range(3)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert not errors and not list(projects._path(made.id).parent.glob("*.tmp"))
+
+
+def test_a_project_file_answers_to_its_own_name_whatever_id_is_inside(store):
+    import json
+    made = projects.create("copied")
+    path = projects._path(made.id)
+    path.write_text(json.dumps({**json.loads(path.read_text()), "id": "NOT-AN-ID"}))
+    assert projects.get(made.id).id == made.id
+
+
+def test_what_every_scene_starts_with_survives_a_round_trip_and_bad_ids_are_dropped():
+    good, other = "111111111111", "222222222222"
+    p = projects.Project.from_dict({"fixed_first_frame": good, "fixed_last_frame": other, "every_references": [good, "bad", 3, good, other]})
+    again = projects.Project.from_dict(p.to_dict())
+    assert (again.fixed_first_frame, again.fixed_last_frame, again.every_references) == (good, other, [good, other])
+    p = projects.Project.from_dict({"fixed_first_frame": "bad", "fixed_last_frame": 4, "every_references": "no list"})
+    assert (p.fixed_first_frame, p.fixed_last_frame, p.every_references) == (None, None, [])
+
+
+def test_a_project_file_that_cannot_be_read_is_said_when_the_list_leaves_it_out(store):
+    from core import log
+    kept = projects.save(projects.Project())
+    for name, text in (("aaaaaaaaaaaa", "{broken"), ("bbbbbbbbbbbb", "[]")):
+        (projects._dir() / f"{name}.json").write_text(text, encoding="utf-8")
+    before = len(log.history())
+    assert [p["id"] for p in projects.listing()] == [kept.id]
+    projects.listing()
+    said = [r["message"] for r in log.history()[before:]]
+    assert len(said) == 2 and all("could not be read" in m for m in said), "each once, however often the list is shown"
+    assert (projects._dir() / "aaaaaaaaaaaa.json.bad").read_text(encoding="utf-8") == "{broken"
+
+
+#: Prompts saved by an older version: nothing shows them, and they are kept so that saving the project does not delete what a person wrote.
+KEPT_UNSHOWN = {"prompt_templates", "active_prompt_template"}
+
+
+def test_every_field_of_a_project_and_a_scene_is_used_by_the_app():
+    """A field that nothing outside this store reads or writes is a setting that reaches nothing."""
+    import dataclasses
+    import re
+    from pathlib import Path
+    root = Path(projects.__file__).resolve().parents[1]
+    files = [f for d, kind in (("app/ui", "*.js"), ("client", "*.py"), ("core", "*.py"), ("modules", "*.py")) for f in (root / d).rglob(kind)
+             if "test" not in f.name and not {"tests", "catalogue", "node_modules"} & set(f.parts) and f.name not in ("projects.py", "legacy.py")]
+    words = set(re.findall(r"\w+", "\n".join(f.read_text(encoding="utf-8") for f in files)))
+    unused = {f.name for kind in (projects.Project, projects.Scene) for f in dataclasses.fields(kind)} - words
+    assert unused == KEPT_UNSHOWN
+
+
+def test_what_scenes_had_before_a_picture_for_all_is_kept_through_a_save():
+    before = {"first_frame": {"s1": "m", "s2": None}, "references": {"m": ["s1"]}}
+    p = projects.Project.from_dict({"before_all": {**before, "junk": 3}})
+    assert p.before_all == before and projects.Project.from_dict(p.to_dict()).before_all == before
+    assert projects.Project.from_dict({"before_all": "x"}).before_all == {}
+
+
+def test_what_a_newer_version_wrote_is_saved_again_as_it_came():
+    raw = projects.Project(id="p" * 12, name="x", scenes=[projects.Scene(id="s" * 12, text="a")]).to_dict()
+    assert "newer" not in raw and "newer" not in raw["scenes"][0]
+    raw["future"], raw["scenes"][0]["lens"] = {"a": 1}, 35
+    again = projects.Project.from_dict(projects.Project.from_dict(raw).to_dict()).to_dict()
+    assert again["future"] == {"a": 1} and again["scenes"][0]["lens"] == 35 and "newer" not in again
+
+
+def test_a_hand_edited_project_opens_and_every_scene_keeps_to_itself():
+    got = projects.Project.from_dict({"scenes": [{"id": "s" * 12, "text": "a"}, {"id": "s" * 12, "text": "b"}],
+                                      "audio_tracks": [{"kind": "separated", "pinned_media": "a", "pinned_dur": 1, "scene_id": []}],
+                                      "scene_variants": {"s": "no list", "t": [1, {"media": {}}]}, "scene_renders": {"s": 3}})
+    assert got.scenes[0].id == "s" * 12 != got.scenes[1].id and [s.text for s in got.scenes] == ["a", "b"]
+    assert got.audio_tracks[0]["kind"] == "detached" and got.scene_variants == {"t": [{"media": {}}]} and got.scene_renders == {}

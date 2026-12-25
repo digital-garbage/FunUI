@@ -3,8 +3,10 @@
 // v4 had seven copies of measure-flip-clamp-and-dismiss, one per feature. This
 // is the one, and everything anchored is built on it.
 
+import { answered } from "../internals/answered.js";
 import { define } from "../internals/register.js";
 import { el } from "../internals/el.js";
+import { glyphNode } from "../internals/icons.js";
 import { mount, unmount } from "../internals/portal.js";
 import { claimFor } from "../internals/zlayer.js";
 import { push } from "../internals/dismiss.js";
@@ -16,11 +18,13 @@ function nodeOf(control, where) {
   throw new TypeError(`${where} takes a Composer element handle, not a ${typeof control}.`);
 }
 
-function floatOn(rung, cls, { anchor, side = "bottom", align = "start", gap = 6, onClose, closeOnOutside = true, content, role, label }) {
+function floatOn(rung, cls, { anchor, side = "bottom", align = "start", gap = 6, onClose, closeOnOutside = true, keepFocus = false, content, role, label }) {
   const anchorNode = anchor && anchor.node ? anchor.node : anchor;
   const node = el("div", { cls, attrs: { role, "aria-label": label } });
   const layer = claimFor(rung, node);
   if (content) node.append(content);
+  // For help beside a text box: a click in here leaves the caret where it is.
+  if (keepFocus) node.addEventListener("mousedown", (e) => e.preventDefault());
 
   // Mounted before measuring: a hidden element measures 0x0 and lands in the
   // corner, which is the classic "my menu appears top-left" bug.
@@ -62,36 +66,93 @@ function floatOn(rung, cls, { anchor, side = "bottom", align = "start", gap = 6,
   return handle;
 }
 
-define("popover", "anchored", ({ body, ...rest } = {}) =>
-  floatOn("popover", "cx-popover", { ...rest, content: nodeOf(body, "popover.anchored"), role: "dialog" }));
+/** `rung: "tour"` puts a callout above the corner notices, so a note never covers the tour's Next button. `outline` frames the anchor while it is open. */
+define("popover", "anchored", ({ body, rung = "popover", wide = false, narrow = false, outline = false, onClose, ...rest } = {}) => {
+  const framed = outline ? (rest.anchor && rest.anchor.node) || rest.anchor : null;
+  if (framed) framed.classList.add("cx-outlined");
+  return floatOn(rung, wide ? "cx-popover cx-popover-wide" : narrow ? "cx-popover cx-popover-narrow" : "cx-popover", { ...rest, onClose: (why) => { if (framed) framed.classList.remove("cx-outlined"); if (onClose) onClose(why); }, content: nodeOf(body, "popover.anchored"), role: "dialog" });
+});
 
+/**
+ * The rows of a menu. Besides a plain `label`, a row can be:
+ *   { heading } / { separator } / { text }   a title, a line, a small note under the rows it belongs to
+ *   { checked: true|false }                  a choice that can be on: a check mark, or the empty place for one
+ *   { busy: true }                           not known yet: greyed, with a turning mark until setItems brings the answer
+ *   { items: [...] }                         a menu of its own that opens beside the row, on hover or a click
+ */
 function menuList(items, onPick, close) {
   const list = el("div", { cls: "cx-menu", attrs: { role: "menu" } });
+  let sub = null, over = null, timer = 0;
+  const closeSub = () => { clearTimeout(timer); if (sub) sub.close("parent"); };
+  list.closeSub = closeSub;
+  const openSub = (row, item) => {
+    clearTimeout(timer);
+    if (sub && over === row) return;
+    closeSub();
+    const mine = floatOn("popover", "cx-popover cx-popover-menu", { anchor: row, side: "right", align: "start", gap: 2, role: "menu", label: item.label,
+      onClose: () => { row.classList.remove("cx-open"); row.setAttribute("aria-expanded", "false"); inner.closeSub(); if (sub === mine) sub = over = null; } });
+    const inner = menuList(item.items, onPick, close);
+    mine.node.append(inner);
+    mine.node.addEventListener("pointerenter", () => clearTimeout(timer));
+    mine.reposition();
+    sub = mine; over = row;
+    row.classList.add("cx-open");
+    row.setAttribute("aria-expanded", "true");
+  };
   for (const item of items) {
+    if (item.text) { list.append(el("div", { cls: "cx-menu-text", text: item.text })); continue; }
     if (item.heading) { list.append(el("div", { cls: "cx-menu-heading", text: item.heading })); continue; }
     if (item.separator) { list.append(el("div", { cls: "cx-menu-sep", attrs: { role: "separator" } })); continue; }
-    list.append(el("button", {
+    const more = Array.isArray(item.items), can = !item.disabled && !item.busy, choice = typeof item.checked === "boolean";
+    const row = el("button", {
       cls: ["cx-menu-item", "cx-focusable", item.danger ? "cx-danger" : null],
-      attrs: { type: "button", role: "menuitem", disabled: item.disabled },
+      attrs: { type: "button", role: choice ? "menuitemcheckbox" : "menuitem", disabled: !can, title: item.title, "aria-checked": choice ? String(item.checked) : undefined,
+               "aria-busy": item.busy ? "true" : undefined, "aria-haspopup": more ? "menu" : undefined, "aria-expanded": more ? "false" : undefined },
       children: [
-        item.icon ? el("span", { cls: "cx-menu-icon", text: item.icon, attrs: { "aria-hidden": "true" } }) : null,
+        choice ? el("span", { cls: "cx-menu-check", children: item.checked ? glyphNode("check", "cx-btn-icon") : null }) : null,
+        item.icon ? glyphNode(item.icon, "cx-menu-icon") : null,
         el("span", { cls: "cx-menu-label", text: item.label }),
         item.hint ? el("span", { cls: "cx-menu-hint", text: item.hint }) : null,
+        item.busy ? el("span", { cls: "cx-btn-spin", attrs: { "aria-hidden": "true" } }) : null,
+        more ? glyphNode("chevronRight", "cx-menu-more") : null,
       ].filter(Boolean),
-      on: { click: () => { close(); if (onPick) onPick(item.id); } },
-    }));
+      on: { click: () => { if (more) return void openSub(row, item); close(); if (onPick) onPick(item.id); } },
+    });
+    // The menu beside a row stays while the pointer crosses another row on its way there.
+    row.addEventListener("pointerenter", () => {
+      if (more && can && !sub) return void openSub(row, item);
+      clearTimeout(timer);
+      if (sub && over !== row) timer = setTimeout(() => (more && can ? openSub(row, item) : closeSub()), SUBMENU_GRACE);
+    });
+    list.append(row);
   }
   return list;
 }
 
-define("menu", "dropdown", ({ items = [], onPick, ...rest } = {}) => {
+/** ms a side menu stays open after the pointer moved onto another row. */
+const SUBMENU_GRACE = 220;
+
+/** Puts the rows into an open menu; `setItems` swaps them while it is open, for what was not known when it opened. */
+function fillMenu(handle, items, pick) {
+  const onPick = answered(pick);
+  let list = null;
+  handle.setItems = (next) => {
+    if (list) { list.closeSub(); list.remove(); }
+    list = menuList(next || [], onPick, () => handle.close("picked"));
+    handle.node.append(list);
+    handle.reposition();
+  };
+  handle.closeSub = () => list && list.closeSub();
+  handle.setItems(items);
+  return handle;
+}
+
+define("menu", "dropdown", ({ items = [], onPick, onClose, ...rest } = {}) => {
   const handle = floatOn("popover", "cx-popover cx-popover-menu", {
     ...rest, role: "menu",
-    content: null,
+    content: null, onClose: (why) => { handle.closeSub(); if (onClose) onClose(why); },
   });
-  handle.node.append(menuList(items, onPick, () => handle.close("picked")));
-  handle.reposition();
-  return handle;
+  return fillMenu(handle, items, onPick);
 });
 
 /**
@@ -104,11 +165,9 @@ define("menu", "dropdown", ({ items = [], onPick, ...rest } = {}) => {
 define("menu", "context", ({ x = 0, y = 0, items = [], onPick, onClose } = {}) => {
   const point = { getBoundingClientRect: () => ({ x, y, width: 0, height: 0, top: y, left: x, right: x, bottom: y }) };
   const handle = floatOn("popover", "cx-popover cx-popover-menu", {
-    anchor: point, onClose, role: "menu",
+    anchor: point, role: "menu", onClose: (why) => { handle.closeSub(); if (onClose) onClose(why); },
   });
-  handle.node.append(menuList(items, onPick, () => handle.close("picked")));
-  handle.reposition();
-  return handle;
+  return fillMenu(handle, items, onPick);
 });
 
 /**
@@ -165,7 +224,7 @@ define("autocomplete", "default", ({ input, source, onPick, minChars = 1 } = {})
 
   const draw = (items) => {
     current = items;
-    if (!items.length) { close(); return; }
+    if (!items.length || !field.isConnected) { close(); return; }       // a box that was just redrawn has no place to open at
     if (!live) {
       live = floatOn("autocomplete", "cx-popover cx-autocomplete", {
         anchor: field, side: "bottom", align: "start", gap: 2,
@@ -181,7 +240,8 @@ define("autocomplete", "default", ({ input, source, onPick, minChars = 1 } = {})
           el("span", { cls: "cx-menu-label", text: item.label }),
           item.hint ? el("span", { cls: "cx-menu-hint", text: item.hint }) : null,
         ].filter(Boolean),
-        on: { click: () => { if (onPick) onPick(item); close(); } },
+        on: { mousedown: (e) => e.preventDefault(),          // the cursor stays in the field, so typing goes on where it was
+              click: () => { if (onPick) onPick(item); close(); } },
       }));
     });
     live.reposition();
@@ -234,10 +294,9 @@ define("splitButton", "md", ({ label, onClick, items = [], onPick, tone = "neutr
   arrow.addEventListener("click", () => {
     if (menu) { menu.close("toggle"); menu = null; return; }
     menu = floatOn("popover", "cx-popover cx-popover-menu", {
-      anchor: arrow, side: "bottom", align: "end", onClose: () => { menu = null; },
+      anchor: arrow, side: "bottom", align: "end", onClose: () => { if (menu) menu.closeSub(); menu = null; },
     });
-    menu.node.append(menuList(items, onPick, () => { if (menu) menu.close("picked"); }));
-    menu.reposition();
+    fillMenu(menu, items, onPick);
   });
 
   const node = el("div", { cls: "cx-split-btn", children: [main, arrow] });

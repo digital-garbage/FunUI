@@ -19,7 +19,6 @@ function load(posts, opts = {}) {
         if (bad >= 0) { const e = new Error(`slot ${bad} has no node`); throw e; } for (const [id, edits] of Object.entries(body.inputs || {})) { const sl = body.slots.find((x) => x.id === id); if (sl) sl.inputs = { ...sl.inputs, ...edits }; }
         return { slots: body.slots, incomplete: [], refused: [], queueable: true }; },
       modules: async () => ({ modules: [] }),
-      probeFamily: async () => ({}),
   };
   lastApi = API;
   return createPipelineState(API, { answerMs: opts.answerMs });
@@ -82,7 +81,7 @@ test("an answer about the previous project's pipeline does not overwrite the one
   assert.strictEqual(PS.slots()[0].inputs.file, "B-file");
 });
 
-test("nothing loaded (ComfyUI unreachable) leaves slots null, never an empty pipeline", async () => {
+test("nothing loaded (server unreachable) leaves slots null, never an empty pipeline", async () => {
   const PS = load([]);
   lastApi.pipeline = async () => { throw new Error("down"); };
   const P2 = createPipelineState(lastApi);
@@ -290,6 +289,23 @@ test("a value edit is in the live slots at once, before any save answers", async
   const sink = () => PS.slots().find((x) => x.id === "cfg").inputs.values;
   PS.setAllOff(true);
   assert.strictEqual(JSON.parse(sink())._off.all, true);
+  const copied = PS.keepOn(structuredClone(PS.slots()), "alg");
+  assert.deepStrictEqual(JSON.parse(copied.find((x) => x.id === "cfg").inputs.values)._off.keep, ["alg"], "a run about one module says so in its own copy");
+  assert.strictEqual(JSON.parse(sink())._off.keep, undefined, "the project keeps what it had");
+  await PS.setAllOff(false);
+  const plain = PS.plainRun(structuredClone(PS.slots()));
+  assert.deepStrictEqual([JSON.parse(plain.find((x) => x.id === "cfg").inputs.values)._off.all, PS.allOff()], [true, false], "a comparison without enhancements is plain in its own copy only");
+});
+
+test("a run without enhancements is still saved as the project says, unless that is off itself", async () => {
+  const PS = load([]);
+  lastApi.modules = async () => ({ modules: [{ id: "sharpen", settings: {} }, { id: "output_save", settings: {} }], control: {} });
+  await PS.ensureLoaded();
+  await PS.adopt([{ id: "model", node: "Loader", inputs: { file: "" } }, { id: "cfg", node: "Settings", inputs: { values: "{\"_off\":{}}" } }]);
+  const off = () => JSON.parse(PS.plainRun(structuredClone(PS.slots())).find((x) => x.id === "cfg").inputs.values)._off;
+  assert.deepStrictEqual([off().all, off().keep], [true, ["output_save"]]);
+  await PS.setOff("output_save", true);
+  assert.deepStrictEqual([off().all, off().keep], [true, undefined]);
 });
 
 test("a project opened after another does not inherit the first one's pending switch", async () => {
@@ -331,50 +347,37 @@ test("an edited default stays a layer: the default's new values still fill in, a
   assert.strictEqual(PS.whole(), false);
 });
 
-const withCheckpoint = (PS) => { lastApi.pipeline = async () => ({ slots: [{ id: "model", node: "FunUICheckpointLoader", inputs: { ckpt_name: "a" } }], incomplete: [], refused: [], queueable: true }); return PS; };
+const withModel = (PS) => { lastApi.pipeline = async () => ({ slots: [{ id: "model", node: "FunUI Model", inputs: { family: "h3" } }], incomplete: [], refused: [], queueable: true }); return PS; };
 
 test("a module's settings count only when something would read them: its own node, or a user of what it serves that is on", async () => {
   const learner = (mode, enabled = true) => ({ id: "learner", settings: { enabled: { type: "bool", default: enabled }, mode: { type: "enum", default: mode } }, uses: ["taste_store"], uses_when: { mode: "learned" } });
   const cam = { id: "cam", nodes: ["CamNode"], settings: { on: { default: false } } }, taste = { id: "taste", serves: ["taste_store"], settings: { key: { default: "" } } };
-  const check = async (mods) => { const PS = withCheckpoint(load([])); lastApi.modules = async () => ({ modules: mods }); await PS.ensureLoaded(); const by = PS.modulesById(); return [PS.useful(by.cam), PS.useful(by.taste)]; };
+  const check = async (mods) => { const PS = withModel(load([])); lastApi.modules = async () => ({ modules: mods }); await PS.ensureLoaded(); const by = PS.modulesById(); return [PS.useful(by.cam), PS.useful(by.taste)]; };
   assert.deepStrictEqual(await check([cam, taste, learner("learned")]), [false, true]);     // the pipeline has no CamNode
   assert.deepStrictEqual(await check([cam, taste, learner("manual")]), [false, false]);    // its one user is on a manual value
   const always = { ...learner("manual"), uses_when: {} };                                   // a manual mode that still reads the store (shot memory)
   assert.deepStrictEqual(await check([cam, taste, always]), [false, true]);
   assert.deepStrictEqual(await check([cam, taste, learner("learned", false)]), [false, false]);
-  assert.deepStrictEqual(await check([{ ...cam, nodes: ["FunUICheckpointLoader"] }, taste]), [true, false]);
+  assert.deepStrictEqual(await check([{ ...cam, nodes: ["FunUI Model"] }, taste]), [true, false]);
 });
 
-test("a file picked in a save is announced after its modules are known", async () => {
-  const PS = withCheckpoint(load([]));
+test("another backend's module list is asked for again, and announced once it is in", async () => {
+  const PS = load([]);
   await PS.ensureLoaded();
-  lastApi.probeFamily = async () => ({ detected: true, traits: [] });
-  lastApi.modules = async () => ({ modules: [{ id: "new" }] });
+  const asked = [];
+  lastApi.modules = async (fresh) => { asked.push(fresh); return { modules: [{ id: "lora", settings: { file: { type: "enum", options: ["a.safetensors"] } } }] }; };
+  await PS.save({ inputs: { gen: { steps: 4 } } });
+  assert.deepStrictEqual(asked, [], "an ordinary edit asks for nothing");
   let seen = null;
   PS.subscribe(() => { seen = Object.keys(PS.modulesById()); });
-  await PS.save({ inputs: { model: { ckpt_name: "picked" } } });
-  assert.deepStrictEqual(seen, ["new"]);
-});
-
-test("a model file no module recognises says so, and why nothing is hidden", async () => {
-  const PS = withCheckpoint(load([]));
-  lastApi.probeFamily = async () => ({ detected: false, reason: "a.ckpt: only .safetensors can be inspected without loading it" });
-  await PS.ensureLoaded();
-  assert.match(PS.saveNotes().join(" "), /only \.safetensors.*every module is offered/);
-});
-
-test("a save reaches listeners before the model probe answers, so a project switched to meanwhile cannot take it", async () => {
-  const PS = withCheckpoint(load([]));
-  await PS.ensureLoaded();
-  let answer;
-  lastApi.probeFamily = () => new Promise((r) => { answer = r; });
-  let heard = 0;
-  PS.subscribe(() => { heard += 1; });
-  const saving = PS.save({ inputs: { model: { ckpt_name: "picked" } } });
-  await new Promise((r) => setTimeout(r, 0));
-  assert.ok(heard >= 1, "announced while the probe is still out");
-  answer({ detected: true, traits: [] });
-  await saving;
+  assert.strictEqual(await PS.recheck(), true);
+  assert.deepStrictEqual([asked, seen], [[true], ["lora"]]);
+  lastApi.modules = async () => { throw new Error("gone"); };
+  assert.strictEqual(await PS.recheck(), false);
+  assert.deepStrictEqual(Object.keys(PS.modulesById()), ["lora"], "keeps the list it has");
+  lastApi.modules = async () => ({ modules: [{ id: "new" }] });
+  await PS.save({ inputs: { gen: { steps: 5 } } });
+  assert.deepStrictEqual(Object.keys(PS.modulesById()), ["new"], "the next edit asks again");
 });
 
 const sink = (blob) => ({ id: "settings", node: "Sink", inputs: { settings: JSON.stringify(blob) } });
@@ -744,7 +747,7 @@ test("a skipped optional node keeps only the controls its pass-through needs, in
   const API = {
     pipeline: async () => ({ slots, incomplete: [], refused: [], queueable: true, skipped: [{ slot: "enhance", node: "Enhance", keeps: ["text"] }] }),
     editPipeline: async (b) => ({ slots: b.slots, incomplete: [], refused: [], queueable: true }),
-    modules: async () => ({ modules: [] }), probeFamily: async () => ({}),
+    modules: async () => ({ modules: [] }),
   };
   const PS = createPipelineState(API, {});
   await PS.ensureLoaded();
@@ -759,25 +762,6 @@ test("the Project tab, the frame grid and the scene tab read the pipeline throug
   assert.match(read("inspector/index.js"), /projectRows\(p, slots,/);
   assert.match(read("inspector/index.js"), /app\.pipeline\.view/);
   assert.match(read("inspector/scene.js"), /app\.pipeline\.view/);
-});
-
-test("a preset-started project gains the media slots its preset got since, and nothing else", async () => {
-  const media = (id, at) => ({ id, node: "LoadIt", roles: [{ at, input: "media_id" }], inputs: { media_id: "" } });
-  const oldPreset = [{ id: "ckpt", node: "Checkpoint", inputs: { file: "h3.safetensors" } }, media("ref_source_1", "assets.reference_1")];
-  const newPreset = [...oldPreset, { id: "ckpt2", node: "Checkpoint", inputs: {} }, media("ref_video_source_1", "assets.reference_video_1")];
-  const PS = load([]);
-  lastApi.pipelinePresets = async () => ({ presets: [{ id: "p", slots: newPreset }] });
-  await PS.adopt(oldPreset, ["model", "gen"], {}, true);
-  assert.deepStrictEqual(PS.slots().map((s) => s.id), ["ckpt", "ref_source_1", "ref_video_source_1"]);
-});
-
-test("the same holds when the saved copy is not marked whole", async () => {
-  const media = (id, at) => ({ id, node: "LoadIt", roles: [{ at, input: "media_id" }], inputs: { media_id: "" } });
-  const old = [{ id: "ckpt", node: "Checkpoint", inputs: {} }, media("ref_source_1", "assets.reference_1")];
-  const PS = load([]);
-  lastApi.pipelinePresets = async () => ({ presets: [{ id: "p", slots: [...old, media("ref_video_source_1", "assets.reference_video_1")] }] });
-  await PS.adopt(old, ["model"], {}, false);
-  assert.ok(PS.slots().some((s) => s.id === "ref_video_source_1"));
 });
 
 test("reloading the modules picks up a setting's new choices without touching the pipeline", async () => {
@@ -824,10 +808,10 @@ test("Disable all guidance enhancements is its own flag and keeps the other choi
 });
 
 test("a Video to Video pipeline does not gain the Image to Video preset's identity loader just because both have a source_image", async () => {
-  const media = (id, at, wireTo) => ({ id, node: "LoadIt", roles: [{ at, input: "media_id", ...(wireTo ? { wireTo } : {}) }], inputs: { media_id: "" } });
+  const media = (id, at) => ({ id, node: "LoadIt", roles: [{ at, input: "media_id" }], inputs: { media_id: "" } });
   const direct = [{ id: "ckpt", node: "Checkpoint", inputs: {} }, { id: "encode", node: "VAEEncode", inputs: {} }, media("source_image", "assets.source_image")];
   const i2v = [{ id: "ckpt", node: "Checkpoint", inputs: {} }, { id: "identity", node: "Identity", inputs: {} }, media("source_image", "assets.source_image"),
-    media("identity_source", "assets.reference_1", { slot: "identity", input: "image" })];
+    media("identity_source", "assets.reference_1")];
   const PS = load([]);
   lastApi.pipelinePresets = async () => ({ presets: [{ id: "i2v", slots: i2v }, { id: "direct", slots: direct }] });
   await PS.adopt(direct, ["model"], {}, true);
@@ -1004,4 +988,43 @@ test("an edit still queued when another project opens is dropped and says so, wh
     assert.ok(!posts.some((b) => b.inputs && b.inputs.gen && b.inputs.gen.steps === 7), "the queued edit was not written into the new project");
     assert.ok(PS.saveNotes().some((n) => /another project was opened/.test(n)), `the drop is told (fresh: ${fresh})`);
   }
+});
+
+test("H3 hides unsupported controls without erasing a project's saved Detail setting", async () => {
+  const ps = load([]);
+  const detail = { id: "sharpen", unavailable_for: ["h3"], settings: { enabled: { default: false } } };
+  lastApi.modules = async () => ({ modules: [detail, { id: "reins" }], sinks: [{ node: "FunUI Settings", input: "settings" }] });
+  lastApi.pipeline = async () => ({ slots: [
+    { id: "model", node: "FunUI Model", inputs: { family: "h3" } },
+    { id: "settings", node: "FunUI Settings", inputs: { settings: JSON.stringify({ sharpen: { enabled: true } }) } },
+  ], incomplete: [], refused: [], queueable: true });
+  await ps.ensureLoaded();
+  assert.deepEqual(Object.keys(ps.modulesById()), ["reins"]);
+  assert.deepEqual(ps.activeModules().map((m) => m.id), ["reins"]);
+  assert.equal(ps.hasModule("sharpen"), false);
+  assert.equal(ps.useful(detail), false);
+  await ps.save({ inputs: { model: { family: "sd15" } } });
+  assert.equal(ps.hasModule("sharpen"), true);
+  assert.equal(ps.currentValues().sharpen.enabled, true);
+});
+
+test("Movement infusion settings and wheel share the project override and clear old disables together", async () => {
+  const posts = [], ps = load(posts), id = "conditioning_shot_camera";
+  lastApi.modules = async () => ({ modules: [{ id, settings: { enabled: { default: true } } }] });
+  await ps.ensureLoaded();
+  await ps.setModuleValue("_off", "modules", ["turbo_sampler", "lora"]);
+  await ps.setCameraOff(true);
+  assert.equal(ps.isOff(id), true);
+  assert.equal(ps.hasModule(id), false);
+  assert.equal(ps.activeModules().some((m) => m.id === id), false);
+  await ps.setOff(id, false);
+  assert.equal(ps.cameraOff(), false);
+  assert.equal(ps.activeModules().some((m) => m.id === id), true);
+  assert.deepEqual(posts.at(-1).values._off, { modules: ["turbo_sampler", "lora"], camera: false });
+  await ps.setOff(id, true);
+  assert.equal(ps.cameraOff(), true);
+  await ps.setModuleValue("_off", "modules", ["lora", id, "shot_camera"]);
+  await ps.setCameraOff(false);
+  assert.equal(ps.isOff(id), false);
+  assert.deepEqual(posts.at(-1).values._off, { modules: ["lora"], camera: false });
 });

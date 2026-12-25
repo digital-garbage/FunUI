@@ -21,7 +21,7 @@ from .schema import SchemaError, validate
 FIELDS = {
     "id": "ID", "title": "TITLE", "mount": "MOUNT", "settings": "SETTINGS",
     "requires": "REQUIRES", "uses": "USES", "uses_when": "USES_WHEN", "roles": "ROLES", "after": "AFTER", "before": "BEFORE",
-    "stage": "STAGE", "category": "CATEGORY", "status": "STATUS", "nodes": "NODES", "traits": "TRAITS", "provides": "PROVIDES", "hooks": "HOOKS",
+    "stage": "STAGE", "category": "CATEGORY", "status": "STATUS", "traits": "TRAITS", "provides": "PROVIDES", "hooks": "HOOKS",
 }
 
 
@@ -72,8 +72,6 @@ class Registry:
             log.warning(spec.source, f"module left out: {why}")
             return
         self.specs[spec.id] = spec
-        from . import control
-        control.remember_loaded(spec)
 
 
 def announcement_of(module, source: str) -> dict:
@@ -99,10 +97,10 @@ def _feature_dirs(root: Path) -> List[Path]:
 def package_root() -> str:
     """The dotted prefix `modules` lives under, or "" when it is top-level.
 
-    ComfyUI imports a pack with `spec_from_file_location(<full path>, ...)`, so
-    the pack's own name is that path string and its subpackages are only
-    reachable beneath it -- an absolute `import modules` finds nothing. Under the
-    dev server and the tests the repo root IS on sys.path, so the prefix is empty.
+    A host may load this folder with `spec_from_file_location(<full path>, ...)`:
+    its own name is that path string then, and its subpackages are only
+    reachable beneath it -- an absolute `import modules` finds nothing. In the
+    app and the tests the repo root IS on sys.path, so the prefix is empty.
     Deriving it means one code path works in both.
     """
     parent = (__package__ or "").rsplit(".", 1)
@@ -116,7 +114,7 @@ def scan(root: Optional[Path] = None, package: Optional[str] = None) -> Registry
         package = f"{prefix}.modules" if prefix else "modules"
     root = Path(root or config.MODULES_DIR)
     registry = Registry()
-    if os.environ.get("FUNUI_NO_V5_MODULES"):          # the v6 app runs no ComfyUI: v5's nodes cannot load and are not tried
+    if os.environ.get("FUNUI_NO_V5_MODULES"):          # the app does not load v5 modules
         return registry
 
     for feature in _feature_dirs(root):

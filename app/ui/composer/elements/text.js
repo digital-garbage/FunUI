@@ -1,7 +1,7 @@
 // Type. Nothing here carries a margin: spacing belongs to the container, so a
 // heading can be dropped anywhere without bringing its own gap.
 
-import { define } from "../internals/register.js";
+import { define, lookup } from "../internals/register.js";
 import { el } from "../internals/el.js";
 import { setText } from "../internals/text.js";
 import { uid } from "../internals/ids.js";
@@ -29,6 +29,10 @@ for (const size of ["lg", "md", "sm", "xs"]) {
 define("hint", "default", ({ text, id, low = false } = {}) =>
   handle(el("p", { cls: ["cx-hint", low ? "cx-hint-low" : null], text, attrs: { id } })));
 
+// Something is on its way: the turning mark and what is being waited for.
+define("hint", "busy", ({ text } = {}) =>
+  handle(el("p", { cls: ["cx-hint", "cx-hint-busy"], attrs: { role: "status" }, children: [el("span", { cls: ["cx-spinner", "cx-spinner-sm"], attrs: { "aria-hidden": "true" } }), el("span", { text })] })));
+
 define("label", "field", ({ text, for: htmlFor } = {}) =>
   handle(el("label", { cls: "cx-label", text, attrs: { for: htmlFor } })));
 
@@ -44,11 +48,12 @@ define("brand", "default", ({ name = "FunUI" } = {}) =>
     ] }),
      destroy() { this.node.remove(); } }));
 
-/** One message of a conversation: `you` sits to the right, `model` to the left. `who` is the small name above it. */
+/** One message of a conversation: `you` sits to the right, `model` to the left. `who` is the small name above it; `onRemove` puts an × beside it. */
 for (const side of ["you", "model"]) {
-  define("bubble", side, ({ text, who } = {}) =>
+  define("bubble", side, ({ text, who, onRemove, removeTitle = "Remove this message" } = {}) =>
     handle(el("div", { cls: ["cx-bubble", `cx-bubble-${side}`], attrs: { role: "group", "aria-label": who || (side === "you" ? "You" : "Model") }, children: [
-      who ? el("span", { cls: "cx-bubble-who", text: who }) : null,
+      who || onRemove ? el("div", { cls: "cx-bubble-top", children: [who ? el("span", { cls: "cx-bubble-who", text: who }) : null,
+        onRemove ? lookup("iconButton", "sm")({ icon: "close", label: removeTitle, title: removeTitle, onClick: onRemove }).node : null].filter(Boolean) }) : null,
       el("div", { cls: "cx-bubble-body", text }),
     ].filter(Boolean) })));
 }
@@ -58,9 +63,9 @@ define("code", "inline", ({ text } = {}) =>
 
 const LINE_TONES = new Set(["warn", "error", "add", "del"]);       // add / del: the two sides of a diff
 
-define("code", "block", ({ text, label } = {}) => {
+define("code", "block", ({ text, label, tall = false } = {}) => {
   const id = uid("code");
-  const pre = el("pre", { cls: "cx-code-block", text, attrs: { id, "aria-label": label } });
+  const pre = el("pre", { cls: ["cx-code-block", tall ? "cx-code-tall" : null], text, attrs: { id, "aria-label": label } });
   return {
     ...handle(pre),
     /** A log: plain lines, with colour only on the ones that ask for a look.

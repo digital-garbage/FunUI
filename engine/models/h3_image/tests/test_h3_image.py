@@ -70,7 +70,7 @@ def test_a_whole_run_reads_pictures_in_order_and_saves_a_png(monkeypatch, tmp_pa
         sampling = S.ModelSamplingImage([1.0, 0.0])
         vae_info = types.SimpleNamespace(kind=kind)
 
-        def __init__(self, files, dtype, weights="stored", device=None):
+        def __init__(self, files, dtype, weights="stored", device=None, check=None):
             self.weights_note = ""
 
         def parts(self):
@@ -89,7 +89,7 @@ def test_a_whole_run_reads_pictures_in_order_and_saves_a_png(monkeypatch, tmp_pa
             return torch.zeros(shape)
 
         def decode(self, latent):
-            return torch.full((1, 64, 96, 3), 0.5)
+            return torch.full((1, 64, 96, 3), 0.5)           # the model squeezes the time axis itself (see test_decode_drops_the_time_axis)
 
     class Ctx:
         device, dtype, job_id = torch.device("cpu"), torch.float32, "j"
@@ -120,3 +120,17 @@ def test_a_whole_run_reads_pictures_in_order_and_saves_a_png(monkeypatch, tmp_pa
         assert seen["images"] == [(1, 1024, 1376, 3), (1, 1024, 1024, 3)]       # the start picture first, each at a 1024 short edge
     assert [r["kind"] for r in seen["refs"]] == ["image", "image"] and seen["shape"] == torch.Size([1, 24, 1, 4, 6])
     assert len(seen["sigmas"]) == 3
+
+
+def test_decode_drops_the_time_axis(monkeypatch):
+    from engine.models.h3 import vae as vae_mod
+    from engine.models.h3_image import server as srv
+    monkeypatch.setattr(vae_mod, "decode_latents", lambda vae, info, latent: torch.zeros(1, 1, 64, 96, 3))
+    model = object.__new__(srv.H3Image)
+    model.vae, model.vae_info = torch.nn.Linear(1, 1), {}
+    assert model.decode(torch.zeros(1, 24, 1, 4, 6)).shape == (1, 64, 96, 3)
+
+
+def test_a_size_the_model_cannot_make_is_refused_before_anything_is_loaded():
+    with pytest.raises(ValueError, match="multiple of 16"):
+        server.run({"size": {"width": 1000, "height": 1000}}, None)

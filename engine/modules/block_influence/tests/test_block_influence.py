@@ -44,6 +44,21 @@ def test_recording_captures_a_value_per_block_and_changes_no_picture():
     assert vec.shape == (5,) and np.isfinite(vec).all() and (vec > 0).all()
 
 
+def test_the_pass_that_fills_the_streaming_cache_is_not_measured():
+    import types
+    hooks, model = RunHooks(), tiny_h3(blocks=5)
+    run = ModuleRun("block_influence", {}, hooks, None, model=model, learned={"record": True}, captures={})
+    server.sample(run)
+    hooks.state.payload = {"layout": types.SimpleNamespace(segments=[(0, 4, "video")])}
+    seen = []
+    run.values["history_cache"] = types.SimpleNamespace(capturing=True)
+    hooks.wrap_block(0, lambda x: seen.append(1) or x + 1)(torch.ones(4, 8))
+    hooks.state.steps = 1
+    for hook in hooks.points["step_after"]:
+        hook(0, None, None)
+    assert seen == [1] and "block_influence" not in run.captures
+
+
 def test_the_client_part_keeps_the_switch_and_needs_a_key_to_record():
     assert part.prepare(learning.PrepareRun("block_influence", {}, None))[0] == {"record": False}
     part.set_enabled(True)

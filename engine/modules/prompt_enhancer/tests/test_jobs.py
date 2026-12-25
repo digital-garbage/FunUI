@@ -1,5 +1,7 @@
 import asyncio
 
+import pytest
+
 from engine.modules.prompt_enhancer import jobs, rules
 
 
@@ -54,12 +56,12 @@ def test_the_record_stays_small_and_a_finished_request_is_forgotten_once_its_end
     jobs.JOBS.clear()
 
 
-def test_a_helper_request_goes_on_when_the_page_goes_away_and_the_next_page_follows_it(monkeypatch):
+@pytest.mark.parametrize("extra", [{}, {"helper": {"sheet": "x", "scenes": 1}}])
+def test_a_request_goes_on_when_the_page_goes_away_and_the_next_page_follows_it(monkeypatch, extra):
     import asyncio as aio
     import json
     import threading
 
-    import pytest
     web = pytest.importorskip("aiohttp.web")
     from aiohttp.test_utils import TestClient, TestServer
     import importlib
@@ -100,8 +102,9 @@ def test_a_helper_request_goes_on_when_the_page_goes_away_and_the_next_page_foll
         app = web.Application()
         mod._routes(Table(app), "/m", web)
         async with TestClient(TestServer(app)) as client:
-            first = await client.post("/m/chat_stream", json={"conversation": "h:live", "message": "go", "engine_model": "a/b::q.gguf", "helper": {"sheet": "x", "scenes": 1}})
+            first = await client.post("/m/chat_stream", json={"conversation": "h:live", "message": "go", "engine_model": "a/b::q.gguf", "notes": "no rain", **extra})
             await read(first, lambda out: any(e.get("kind") == "thinking" for e in out))
+            assert await (await client.get("/m/chat_state", params={"conversation": "h:live"})).json() == {"running": True, "questions": 0}
             first.close()                                                    # the page is refreshed
             await aio.sleep(0.1)
             assert wrote.is_set() and not release.is_set()
@@ -109,11 +112,12 @@ def test_a_helper_request_goes_on_when_the_page_goes_away_and_the_next_page_foll
             release.set()                                                    # the model goes on while the new page follows it
             got = await read(attached)
             kinds = [e["kind"] for e in got]
-            assert kinds[0] == "begin" and got[0]["message"] == "go"
+            assert kinds[0] == "begin" and (got[0]["message"], got[0]["notes"]) == ("go", "no rain")
             assert "".join(e.get("text", "") for e in got if e["kind"] == "thinking") == "first thought "
             assert "late words" in "".join(e.get("text", "") for e in got if e["kind"] == "answer") and got[-1]["result"]["reply"] == "all done"
             again = await client.get("/m/chat_attach", params={"conversation": "h:live"})
             assert (await again.json()) == {"running": False}               # its end was seen: nothing more to follow
+            assert await (await client.get("/m/chat_state", params={"conversation": "h:live"})).json() == {"running": False, "questions": 0}
     aio.run(scenario())
     jobs.JOBS.clear()
 
@@ -132,6 +136,9 @@ def test_a_question_shown_again_carries_only_the_time_that_is_left_for_it(monkey
         finally:
             loop.close()
         assert ev["left"] == rules.WAIT - 60 and "at" not in ev
+        assert job.questions() == 1
+        rules._DECISIONS.pop("act-late")
+        assert job.questions() == 0                                  # answered, or nobody waits for it any more
     finally:
         rules._DECISIONS.pop("act-late", None)
 
@@ -144,3 +151,47 @@ def test_a_question_takes_the_first_answer_only():
         assert rules.decide("act-once", False, "late") is False and slot["allow"] is True and not slot.get("failed")
     finally:
         rules._DECISIONS.pop("act-once", None)
+
+
+def test_a_new_message_while_the_helper_works_interrupts_it_instead_of_answering_409(monkeypatch):
+    import asyncio as aio
+    import threading
+
+    web = pytest.importorskip("aiohttp.web")
+    from aiohttp.test_utils import TestClient, TestServer
+    from engine.modules.prompt_enhancer import nodes, routes as mod
+    jobs.JOBS.clear()
+    stopped = threading.Event()
+    monkeypatch.setattr(nodes, "stop_chat", lambda conversation: stopped.set() or True)
+
+    def fake(conversation, message, *, on_event=None, **kw):
+        if message == "first":
+            stopped.wait(10)                                                 # works until it is told to stop
+            return {"ok": True, "reply": "stopped", "status": "stopped"}
+        return {"ok": True, "reply": "second answer", "status": "ok"}
+    monkeypatch.setattr(nodes, "chat_reply", fake)
+
+    class Table:
+        def __init__(self, app):
+            self.app = app
+
+        def get(self, path):
+            return lambda fn: self.app.router.add_get(path, fn) and fn
+
+        def post(self, path):
+            return lambda fn: self.app.router.add_post(path, fn) and fn
+
+    body = {"conversation": "h:int", "engine_model": "a/b::q.gguf", "max_length": "abc", "context_tokens": [], "helper": {"sheet": "x", "scenes": "?"}}
+
+    async def scenario():
+        app = web.Application()
+        mod._routes(Table(app), "/m", web)
+        async with TestClient(TestServer(app)) as client:
+            first = await client.post("/m/chat_stream", json={**body, "message": "first"})
+            await aio.sleep(0.2)
+            second = await client.post("/m/chat_stream", json={**body, "message": "second"})
+            assert second.status == 200
+            assert "second answer" in await second.text()
+            first.close()
+    aio.run(scenario())
+    jobs.JOBS.clear()

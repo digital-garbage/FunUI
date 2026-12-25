@@ -1,8 +1,8 @@
-"""What ComfyUI has in its temp directory and in its output directory.
+"""What FunUI has in its temp folder and in its results folder.
 
-Everything FunUI generates (clips, pictures, upscales, interpolations, previews) lands in temp, and ComfyUI empties
-temp when it starts: nothing of an earlier session is left to be shown as if it were new. FunUI writes nothing
-into output; it is listed because other workflows on the same ComfyUI save there, with a way to delete.
+Everything FunUI generates (clips, pictures, upscales, interpolations, previews) lands in temp, and FunUI empties
+temp when it starts: nothing of an earlier session is left to be shown as if it were new. The results folder holds
+the files the person kept, with a way to delete them.
 
 Only media, and only what can be shown: a temp directory also fills with
 whatever any node felt like writing, and a browser listing 400 .pt files is not
@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import os
 
-#: What ComfyUI serves through /view and a browser can draw.
+#: What the app serves and a browser can draw.
 KINDS = {
     "image": {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"},
     "video": {".mp4", ".webm", ".mov", ".mkv"},
@@ -38,27 +38,19 @@ def kind_of(name: str) -> str | None:
 
 
 def temp_dir() -> str | None:
-    """The temp directory: the app's own, else ComfyUI's, else None."""
+    """The temp directory the app keeps, or None when none is set."""
     from . import config
     if config.LOCAL_DIRS.get("temp"):
         return str(config.LOCAL_DIRS["temp"])
-    try:
-        import folder_paths
-        return folder_paths.get_temp_directory()
-    except Exception:  # noqa: BLE001
-        return None
+    return None
 
 
 def output_dir() -> str | None:
-    """The output directory: the app's own, else ComfyUI's, else None."""
+    """The output directory the app keeps, or None when none is set."""
     from . import config
     if config.LOCAL_DIRS.get("output"):
         return str(config.LOCAL_DIRS["output"])
-    try:
-        import folder_paths
-        return folder_paths.get_output_directory()
-    except Exception:  # noqa: BLE001
-        return None
+    return None
 
 
 def base_of(where: str) -> str | None:
@@ -71,7 +63,7 @@ def listing(limit: int = MAX_FILES, where: str = "temp") -> dict:
 
     `detail` carries the reason there is nothing rather than leaving an empty
     list to be read as "nothing was made" -- which is a different thing from
-    "this is not a ComfyUI install" and from "the directory was wiped".
+    "there is no such folder here" and from "the directory was wiped".
     """
     limit = max(1, min(int(limit or MAX_FILES), MAX_FILES))
     saved = where == "output"
@@ -105,8 +97,7 @@ def listing(limit: int = MAX_FILES, where: str = "temp") -> dict:
             })
 
     found.sort(key=lambda f: f.get("mtime", 0), reverse=True)
-    detail = "" if found else ("FunUI saves nothing here. What other workflows save shows up here." if saved
-                                else "Nothing generated yet. These files are removed when the backend restarts: export what you want to keep, or save it to the media bin.")
+    detail = "" if found or saved else "These files are removed when FunUI starts: export what you want to keep, or save it to the media bin."          # the window itself says that there are none
     return {"files": found[:limit], "path": base, "detail": detail}
 
 

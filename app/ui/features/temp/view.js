@@ -1,13 +1,17 @@
-// Two places a file can be found: the temp folder (everything generated; ComfyUI empties it when it starts) and ComfyUI's output folder (what other workflows saved; FunUI writes nothing there).
+// Two places a file can be found: the temp folder (everything generated; FunUI empties it when it starts) and the results folder (what was kept).
 // Clicking a file looks at it here; it can be opened in its own tab, or deleted after a question.
 import { composer } from "../../composer/composer.js";
+import { reach } from "../../shell/api.js";
 
-const ICON = { image: "▦", video: "▶", audio: "♪" };
-const PLACES = [{ value: "temp", label: "Generated" }, { value: "output", label: "Output folder" }];
-const EMPTY = { output: "Nothing in the output folder", temp: "Nothing generated since the backend started" };
+const ICON = { image: "image", video: "film", audio: "audio" };
+const PLACES = [{ value: "temp", label: "Generated" }, { value: "output", label: "Results folder" }];
+const counted = (n) => `${n} file${n === 1 ? "" : "s"}`;
+const EMPTY = { output: "Nothing in the results folder", temp: "Nothing generated since FunUI started" };
 const url = (f, where) => `/view?${new URLSearchParams({ filename: f.filename, subfolder: f.subfolder || "", type: where })}`;
 const size = (n) => (n < 1024 ? `${n} B` : n < 1048576 ? `${Math.round(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`);
 const when = (t) => new Date((Number(t) || 0) * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+// A result is stored under a long code: the time it was made says more. A file with a name of its own keeps it.
+export const named = (f) => (/^[0-9a-f]{32,}(?![0-9a-z])/i.test(f.filename) ? when(f.mtime) : f.filename);
 const id = (f) => `${f.subfolder}/${f.filename}`;
 
 export function mount({ dom, setFooter, close, onDeleted = () => {} }) {
@@ -28,18 +32,18 @@ export function mount({ dom, setFooter, close, onDeleted = () => {} }) {
 
   async function remove(f) {
     const ok = await composer.modal.dialogue({ title: "Delete file", tone: "danger", confirmLabel: "Delete",
-      message: `Delete “${f.filename}” from ${where === "output" ? "the output folder" : "the generated files"} for good? It does not go to the trash.` }).result;
+      message: `Delete “${named(f)}” from ${where === "output" ? "the results folder" : "the generated files"} for good? It does not go to the trash. A clip that shows it loses it; the other takes of that clip stay.` }).result;
     if (!ok) return;
-    setFooter({ note: payload.path || "", actions: [composer.button.md({ label: "Deleting…", disabled: true })] });
+    setFooter({ note: payload.path || "", actions: [composer.button.md({ label: "Deleting…", busy: true })] });
     try { await erase(f); } catch (err) { footer(); return composer.toast.warn({ text: `Could not delete it: ${err.message}` }); }
     viewer.close();
-    composer.toast.good({ text: `Deleted ${f.filename}.` });
+    composer.toast.good({ text: `Deleted “${named(f)}”.` });
     onDeleted();                                // the open project may have been showing it
     load();
   }
 
   async function erase(f) {
-    const res = await fetch("/fun/api/temp/delete", { method: "POST", headers: { "Content-Type": "application/json" },
+    const res = await reach("/fun/api/temp/delete", { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ where, filename: f.filename, subfolder: f.subfolder || "" }) });
     const out = await res.json().catch(() => ({}));
     if (!res.ok || !out.deleted) throw new Error(out.detail || `HTTP ${res.status}`);
@@ -47,8 +51,8 @@ export function mount({ dom, setFooter, close, onDeleted = () => {} }) {
 
   async function removePicked() {
     const list = files.filter((f) => picked.has(id(f)));
-    const ok = await composer.modal.dialogue({ title: `Delete ${list.length} files`, tone: "danger", confirmLabel: `Delete ${list.length}`,
-      message: `Delete ${list.length} files from ${where === "output" ? "the output folder" : "the generated files"} for good? They do not go to the trash.` }).result;
+    const ok = await composer.modal.dialogue({ title: `Delete ${counted(list.length)}`, tone: "danger", confirmLabel: "Delete",
+      message: `Delete ${counted(list.length)} from ${where === "output" ? "the results folder" : "the generated files"} for good? ${list.length === 1 ? "It does not go to the trash. A clip that shows it loses it." : "They do not go to the trash. Clips that show them lose them."}` }).result;
     if (!ok) return;
     let gone = 0, done = 0, why = "";
     const bar = composer.progress.bar({ value: 0, max: list.length, label: "Deleting" });
@@ -56,7 +60,7 @@ export function mount({ dom, setFooter, close, onDeleted = () => {} }) {
     const tick = () => { bar.setValue(done); say.setText(`Deleting ${done} of ${list.length}…`); };
     tick();
     content.set([composer.region.stack({ gap: "md", children: [say, bar] })]);
-    setFooter({ note: payload.path || "", actions: [composer.button.md({ label: "Deleting…", disabled: true })] });
+    setFooter({ note: payload.path || "", actions: [composer.button.md({ label: "Deleting…", busy: true })] });
     const queue = [...list];
     const worker = async () => {                // a few at a time: one request per file, and a network drive answers slowly
       for (let f = queue.shift(); f; f = queue.shift()) {
@@ -67,19 +71,22 @@ export function mount({ dom, setFooter, close, onDeleted = () => {} }) {
     await Promise.all([worker(), worker(), worker(), worker()]);
     picked.clear();
     selecting = false;
-    (why ? composer.toast.warn : composer.toast.good)({ text: why ? `Deleted ${gone} of ${list.length}. ${why}` : `Deleted ${gone} files.` });
+    (why ? composer.toast.warn : composer.toast.good)({ text: why ? `Deleted ${gone} of ${list.length}. ${why}` : `Deleted ${counted(gone)}.` });
     if (gone) onDeleted();
     load();
   }
 
   function footer() {
-    setFooter({ note: payload.path || "", actions: [
+    const all = () => { files.forEach((f) => picked.add(id(f))); grid.setValue([...picked]); footer(); };
+    const none = () => { picked.clear(); grid.setValue([]); footer(); };
+    setFooter({ note: selecting && !looking ? (picked.size ? `${counted(picked.size)} selected` : "Click the files to delete") : payload.path || "", actions: [
       ...(looking ? [
         composer.button.md({ label: "Open in a tab", onClick: () => dom.openTab(url(looking, where)) }),
         composer.button.md({ label: "Delete", tone: "danger", onClick: () => remove(looking) }),
       ] : selecting ? [
-        composer.button.md({ label: picked.size === files.length ? "Select none" : "Select all", onClick: () => { const all = picked.size !== files.length; picked.clear(); if (all) files.forEach((f) => picked.add(id(f))); grid.setValue([...picked]); footer(); } }),
-        composer.button.md({ label: picked.size ? `Delete ${picked.size}` : "Delete", tone: "danger", disabled: !picked.size, onClick: removePicked }),
+        composer.button.md({ label: "Select all", disabled: picked.size === files.length, onClick: all }),
+        composer.button.md({ label: "Deselect all", disabled: !picked.size, onClick: none }),
+        composer.button.md({ label: "Delete", tone: "danger", disabled: !picked.size, onClick: removePicked }),
         composer.button.md({ label: "Cancel", onClick: () => { selecting = false; picked.clear(); grid.setValue([]); footer(); } }),
       ] : [composer.button.md({ label: "Select", disabled: !files.length, onClick: () => { selecting = true; footer(); } }), composer.button.md({ label: "Refresh", onClick: load })]),
       composer.button.md({ label: "Close", tone: "primary", onClick: close }),
@@ -88,9 +95,9 @@ export function mount({ dom, setFooter, close, onDeleted = () => {} }) {
 
   async function load() {
     looking = null; selecting = false; picked.clear();
-    content.set([composer.hint.default({ text: "Looking…" })]);
+    content.set([composer.hint.busy({ text: "Looking…" })]);
     try {
-      payload = await (await fetch(`/fun/api/temp?where=${where}`, { cache: "no-store" })).json();
+      payload = await (await reach(`/fun/api/temp?where=${where}`, { cache: "no-store" })).json();
     } catch (err) {
       payload = {};
       content.set([composer.banner.danger({ text: `Could not read the folder: ${err.message}` })]);
@@ -101,9 +108,9 @@ export function mount({ dom, setFooter, close, onDeleted = () => {} }) {
       ? (grid = composer.gallery.adaptive({
           id: "files", cols: 4,
           items: files.map((f) => ({
-            id: id(f), label: f.filename, icon: ICON[f.kind] || "▦", badge: f.kind === "image" ? null : f.kind,
+            id: id(f), label: named(f), title: f.filename, icon: ICON[f.kind] || "image", badge: f.kind === "image" ? null : f.kind,
             hint: `${f.kind} · ${size(Number(f.size) || 0)} · ${when(f.mtime)}`,
-            thumb: f.kind === "image" ? url(f, where) : null,
+            thumb: f.kind === "image" ? url(f, where) : f.kind === "video" ? `/fun/api/m/render/poster?${new URLSearchParams({ filename: f.filename, subfolder: f.subfolder || "", type: where })}` : null,
           })),
           onActivate: (cell) => {
             if (!selecting) return look(files.find((f) => id(f) === cell.id));
@@ -116,7 +123,7 @@ export function mount({ dom, setFooter, close, onDeleted = () => {} }) {
               onPick: (pick) => ({ look: () => look(f), tab: () => dom.openTab(url(f, where)), del: () => remove(f) })[pick]?.() });
           },
         }))
-      : composer.emptyState.default({ icon: "▤", title: EMPTY[where], hint: payload.detail || "" })]);
+      : composer.emptyState.default({ icon: "archive", title: EMPTY[where], hint: payload.detail || "" })]);
     footer();
   }
 

@@ -117,7 +117,9 @@ test("cancelling asks the server and waits for it to say it stopped", async () =
   await run.cancel();
   assert.equal(sent.at(-1).url, "/fun/api/run/p-1/cancel");
   assert.equal(run.state.phase, RUNNING, "claimed cancelled before the backend said so");
+  assert.equal(run.state.stopping, true);
   run.handle(run_("p-1", "cancelled"));
+  assert.equal(run.state.stopping, false);
   assert.equal(run.state.phase, CANCELLED);
 });
 
@@ -315,6 +317,23 @@ test("a missed failure is read from its record with the backend's reason", async
   assert.deepEqual([run.state.phase, run.state.error.node, run.state.error.message], ["failed", "decode", "disk full"]);
 });
 
+test("a failed run keeps the module the backend named, so the screens can say where it failed", async () => {
+  const { run } = runner(ok({ id: "p-1" }));
+  await run.start({});
+  run.handle(run_("p-1", "failed", { error: { stage: "load", module: "compile_model", message: "no Triton" } }));
+  assert.equal(run.state.error.module, "compile_model");
+  assert.deepEqual([run.state.error.held, run.state.images], [false, []]);
+});
+
+test("a failed run that finished a part of its video brings it", async () => {
+  const { run } = runner(ok({ id: "p-1" }));
+  await run.start({});
+  run.handle(run_("p-1", "failed", { error: { message: "out of memory", held: true }, outputs: out([], [], [{ filename: "w.mp4" }]) }));
+  assert.equal(run.state.phase, FAILED);
+  assert.equal(run.state.images[0].filename, "w.mp4");
+  assert.equal(run.state.error.held, true);
+});
+
 test("a run still going stays as it is", async () => {
   const { run } = runner(ok({ id: "p9", state: "running", progress: {} }));
   run.adopt("p9");
@@ -333,4 +352,35 @@ test("a question a module asks while the run waits is shown, and goes when it is
   run.handle(run_("p-1", "running", { briefing: { id: "8", question: "And the hour?" } }));
   run.handle(run_("p-1", "failed", { error: { message: "stopped" }, briefing: { id: "8", question: "And the hour?" } }));
   assert.equal(run.state.briefing, null, "a run that ended asks nothing");
+});
+
+test("a growing video shows up while the run goes, changes only when its number does, and is gone at the end", async () => {
+  const { run } = runner(ok({ id: "p-1" }));
+  await run.start({});
+  const heard = [];
+  run.subscribe((s) => heard.push(s.live && s.live.n));
+  const live = (n, frames) => ({ live: { filename: "p-1-live.mp4", type: "temp", n, frames, total: 100 } });
+  run.handle(run_("p-1", "running", live(1, 20)));
+  assert.equal(run.state.live.frames, 20);
+  run.handle(run_("p-1", "running", { ...live(1, 20), progress: { done: 1, total: 4 } }));
+  assert.equal(heard.filter((n) => n === 1).length, 2, "the same copy is not announced as a new one (the progress tick is)");
+  run.handle(run_("p-1", "running", live(2, 40)));
+  assert.equal(run.state.live.n, 2);
+  run.handle(run_("p-1", "done", { outputs: out([], [], [{ filename: "v.mp4" }]) }));
+  assert.equal(run.state.live, null);
+  assert.deepEqual(run.state.images.map((i) => i.filename), ["v.mp4"]);
+});
+
+test("the server hears once that this page has the end of its run, and nothing of a stranger's", async () => {
+  const { run, sent } = runner(ok({ id: "p-1" }));
+  const told = () => sent.filter((s) => s.url.endsWith("/told")).map((s) => s.url);
+  await run.start({});
+  run.handle(run_("p-1", "running"));
+  run.handle(run_("other", "done", { outputs: out() }));
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(told(), []);
+  run.handle(run_("p-1", "done", { outputs: out([], [], [{ filename: "a.mp4" }]) }));
+  run.handle(run_("p-1", "done", { outputs: out([], [], [{ filename: "a.mp4" }]) }));
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(told(), ["/fun/api/run/p-1/told"]);
 });

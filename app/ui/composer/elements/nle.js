@@ -3,7 +3,7 @@
 //
 //   lanes: [{ id, label, kind: "video" | "audio" | "overlay", reorder?, clips: [clip] }]
 //   clip:  { id, start, dur, title?, head?: [text], badge?, body?, thumbs?: [url],
-//            actions?: [{ label, title, onClick }], selected?, focus?, excluded?, ghost?, rating?, trim? }
+//            actions?: [{ label, title, onClick, disabled? }], selected?, focus?, excluded?, ghost?, rating?, trim?, wave?: [0..1] }
 //   callbacks: onSeek(sec) onSelect(id, { additive, range }) onTrim(id, "in"|"out", deltaSec) onReorder(id, index) onMove(id, deltaSec)
 //              onNudge(id, startSec): a `nudge` lane's clip dropped at the same place in the order but another time (the pause before it follows)
 
@@ -15,25 +15,56 @@ import { snapDelta } from "../internals/snap.js";
 const NICE = [0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600];
 const MIN_TICK_PX = 64;
 const MIN_CLIP_PX = 12;
+const READABLE_PX = 36;      // narrower than this a clip shows no words or signs, only cut-off slivers of them: they go into its hint
 const TAIL_SECONDS = 2;          // room past the last clip to drop or seek into
+const EDGE_PX = 48;          // this close to the side of the window a dragged clip scrolls the timeline
+const SCROLL_PX = 24;        // and this far at most each frame
 const MOVE_THRESHOLD_PX = 12;    // a press that travels less than this is a click, not a reorder
+
+/** The outline of a sound, mirrored about its middle, stretched over whatever width the clip has. */
+let waveNo = 0;          // each outline names its own shading
+function waveNode(values) {
+  const svg = "http://www.w3.org/2000/svg", node = document.createElementNS(svg, "svg"), path = document.createElementNS(svg, "path");
+  const tall = values.map((v) => Math.max(0.04, Math.sqrt(Math.max(0, Math.min(1, v)))).toFixed(3));     // quiet sound stays readable
+  const edge = (sign) => tall.map((v, i) => `${i} ${(1 - sign * v).toFixed(3)}L${i + 1} ${(1 - sign * v).toFixed(3)}`);
+  path.setAttribute("d", `M${edge(1).join("L")}L${edge(-1).map((s) => s.split("L").reverse().join("L")).reverse().join("L")}Z`);
+  node.setAttribute("class", "cx-nle-wave");
+  node.setAttribute("viewBox", `0 0 ${tall.length} 2`);
+  node.setAttribute("preserveAspectRatio", "none");
+  node.setAttribute("aria-hidden", "true");
+  // shaded from both edges to the middle: the loud heart of the sound is the brightest
+  const shade = document.createElementNS(svg, "linearGradient");
+  shade.setAttribute("id", `cx-wave-${waveNo += 1}`);
+  shade.setAttribute("x1", "0"); shade.setAttribute("x2", "0"); shade.setAttribute("y1", "0"); shade.setAttribute("y2", "1");
+  for (const [at, tone] of [[0, "edge"], [0.5, "core"], [1, "edge"]]) {
+    const stop = document.createElementNS(svg, "stop");
+    stop.setAttribute("offset", String(at));
+    stop.setAttribute("class", `cx-nle-wave-${tone}`);
+    shade.append(stop);
+  }
+  path.setAttribute("fill", `url(#${shade.getAttribute("id")})`);
+  node.append(shade, path);
+  return node;
+}
 
 const tickEvery = (px) => NICE.find((s) => s * px >= MIN_TICK_PX) || NICE[NICE.length - 1];
 const clock = (s) => {
   const whole = Math.max(0, Math.floor(s));
-  return `${String(Math.floor(whole / 60)).padStart(2, "0")}:${String(whole % 60).padStart(2, "0")}`;
+  return `${String(Math.floor(whole / 60)).padStart(2, "0")}:${String(whole % 60).padStart(2, "0")}${s % 1 >= 0.5 ? ".5" : ""}`;
 };
 
-define("timeline", "stage", ({ pxPerSecond = 80, label = "Timeline", lanes: initial = [], onSeek, onSelect, onTrim, onReorder, onMove, onNudge } = {}) => {
+define("timeline", "stage", ({ pxPerSecond = 80, label = "Timeline", lanes: initial = [], onSeek, onSelect, onTrim, onReorder, onMove, onNudge, onActivate, onClear } = {}) => {
   let px = pxPerSecond;
   let lanes = initial;
   let playhead = 0;
   let disposers = [];
+  let pressed = false, waits = false;      // a clip is being dragged, or its button pressed: what arrives meanwhile is drawn after it, or the press would end on nothing
 
   const gutter = el("div", { cls: "cx-nle-gutter" });
   const ruler = el("div", { cls: "cx-nle-ruler" });
   const laneBox = el("div", { cls: "cx-nle-lanes" });
-  const head = el("div", { cls: "cx-nle-playhead", attrs: { "aria-hidden": "true" } });
+  const grip = el("div", { cls: "cx-nle-playhead-grip", attrs: { "aria-label": "Drag playhead to scrub", title: "Drag to scrub" } });
+  const head = el("div", { cls: "cx-nle-playhead", children: [grip] });
   const content = el("div", { cls: "cx-nle-content", children: [ruler, laneBox, head] });
   const stage = el("div", { cls: "cx-nle-stage", children: [gutter, content] });
   const node = el("div", { cls: "cx-nle", attrs: { role: "application", "aria-label": label }, children: [stage] });
@@ -68,23 +99,48 @@ define("timeline", "stage", ({ pxPerSecond = 80, label = "Timeline", lanes: init
     return best === null ? want : Math.max(0, want + best);
   };
 
+  // A clip's drag as the timeline sees it: what is scrolled meanwhile counts as distance, and holding the clip at a side scrolls on.
+  function dragOver(handle, { onStart, onMove, onEnd }) {
+    let from = 0, last = null, frame = 0;
+    const real = (e) => ({ ...e, dx: e.dx + node.scrollLeft - from });
+    const scrolled = () => { if (last) onMove(real(last)); };
+    const step = () => {
+      frame = 0;
+      if (!last) return;
+      const box = node.getBoundingClientRect(), left = box.left + gutter.offsetWidth;
+      const pull = last.x > box.right - EDGE_PX ? (last.x - box.right) / EDGE_PX + 1 : last.x < left + EDGE_PX ? (last.x - left) / EDGE_PX - 1 : 0;
+      if (box.width && pull && Math.abs(last.dx) >= MOVE_THRESHOLD_PX) node.scrollLeft += Math.max(-1, Math.min(1, pull)) * SCROLL_PX;       // its scroll event moves the clip along
+      frame = window.requestAnimationFrame(step);
+    };
+    const over = () => { last = null; window.cancelAnimationFrame(frame); node.removeEventListener("scroll", scrolled); };
+    const stop = drag(handle, {
+      onStart: (e) => { from = node.scrollLeft; last = null; node.addEventListener("scroll", scrolled); onStart(e); },
+      onMove: (e) => { last = e; handle.closest(".cx-nle-clip").classList.toggle("cx-held", Math.abs(real(e).dx) >= MOVE_THRESHOLD_PX); if (!frame) frame = window.requestAnimationFrame(step); onMove(real(e)); },
+      onEnd: (e) => { over(); frame = 0; handle.closest(".cx-nle-clip")?.classList.remove("cx-held"); onEnd(real(e)); },
+    });
+    return () => { over(); stop(); };
+  }
+
   function clipNode(lane, clip) {
     const parts = [];
     if (clip.head || clip.actions) {
       parts.push(el("div", { cls: "cx-nle-clip-head", children: [
-        ...(clip.head || []).map((t) => el("span", { cls: "cx-nle-clip-tag", text: t })),
+        ...(clip.head || []).map((t) => el("span", { cls: "cx-nle-clip-tag", text: t.text || t, attrs: { title: t.title } })),       // a tag is words, or a sign with a hint: { text, title }
         el("span", { cls: "cx-nle-clip-actions", children: (clip.actions || []).map((a) => el("button", {
           cls: ["cx-nle-clip-action", "cx-focusable"], text: a.label,
-          attrs: { type: "button", title: a.title, "data-action": "" },
+          attrs: { type: "button", title: a.title, "data-action": "", disabled: Boolean(a.disabled) },
           on: { click: (e) => { e.stopPropagation(); a.onClick(); } },
         })) }),
       ] }));
     }
+    const words = [clip.title ? el("div", { cls: "cx-nle-clip-title", text: clip.title }) : null,
+      clip.body ? el("div", { cls: "cx-nle-clip-body", text: clip.body }) : null].filter(Boolean);
     if (clip.thumbs && clip.thumbs.length) {
-      parts.push(el("div", { cls: "cx-nle-strip", children: clip.thumbs.map((url) => el("img", { cls: "cx-nle-thumb", attrs: { src: url, alt: "", loading: "lazy" } })) }));
-    }
-    if (clip.title) parts.push(el("div", { cls: "cx-nle-clip-title", text: clip.title }));
-    if (clip.body) parts.push(el("div", { cls: "cx-nle-clip-body", text: clip.body }));
+      const strip = el("div", { cls: "cx-nle-strip", children: clip.thumbs.map((url) => el("img", { cls: "cx-nle-thumb", attrs: { src: url, alt: "", loading: "lazy" } })) });
+      // The words sit after the picture, not under it: below, a short clip leaves them no room to read.
+      parts.push(words.length ? el("div", { cls: "cx-nle-clip-row", children: [strip, el("div", { cls: "cx-nle-clip-words", children: words })] }) : strip);
+    } else parts.push(...words);
+    if (clip.wave && clip.wave.length) parts.push(waveNode(clip.wave));
     if (clip.trim) {
       for (const edge of ["in", "out"]) parts.push(el("span", { cls: ["cx-nle-trim", `cx-nle-trim-${edge}`], attrs: { "data-trim": edge } }));
     }
@@ -97,11 +153,13 @@ define("timeline", "stage", ({ pxPerSecond = 80, label = "Timeline", lanes: init
     });
     cell.style.insetInlineStart = `${clip.start * px}px`;
     cell.style.width = `${Math.max(MIN_CLIP_PX, clip.dur * px)}px`;
+    if (clip.dur * px < READABLE_PX) { cell.classList.add("cx-narrow"); cell.title = clip.title || clip.body || ""; }
+    cell.addEventListener("dblclick", (e) => { if (!e.target.closest("[data-action]")) onActivate?.(clip.id); });
     cell.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onSelect && onSelect(clip.id, {}); } });
 
     let slipping = false;
     // Trim handles first, then the body: a press on a handle must not also start a reorder.
-    cell.querySelectorAll("[data-trim]").forEach((h) => disposers.push(drag(h, {
+    cell.querySelectorAll("[data-trim]").forEach((h) => disposers.push(dragOver(h, {
       onStart: ({ event }) => { event.stopPropagation(); slipping = Boolean(lane.slip && event.altKey && h.dataset.trim === "in"); },       // Alt on the left edge slides what plays, not the length
       onMove: ({ dx, event }) => {
         if (slipping) { cell.title = `slip ${dx >= 0 ? "+" : ""}${(dx / px).toFixed(2)}s`; return; }
@@ -119,17 +177,24 @@ define("timeline", "stage", ({ pxPerSecond = 80, label = "Timeline", lanes: init
       },
     })));
 
-    let moved = false;
-    disposers.push(drag(cell, {
+    let moved = false, along = [];
+    // Picked clips of the cut travel together; a drag of one that is not picked takes only it.
+    const group = () => (lane.reorder && clip.selected ? lane.clips.filter((c) => c.selected) : [clip]);
+    const shift = (x) => along.forEach((n) => { n.style.transform = x; });
+    disposers.push(dragOver(cell, {
       onStart: ({ event }) => { if (event.target.closest("[data-action],[data-trim]")) { moved = null; return; } moved = false; },
       onMove: ({ dx, event }) => {
         if (moved === null) return;
         if (Math.abs(dx) >= MOVE_THRESHOLD_PX && (lane.reorder || lane.move)) moved = true;
         if (moved && lane.move) dx = snapped(clip, [clip.start, clip.start + clip.dur], dx / px, event) * px;
         if (moved && lane.nudge) dx = (landing(clip, dx / px, event) - clip.start) * px;
-        if (moved) cell.style.transform = `translateX(${dx}px)`;
+        if (!moved) return;
+        const ids = group().map((c) => c.id);
+        along = [...cell.parentNode.children].filter((n) => n === cell || ids.includes(n.dataset.id));
+        shift(`translateX(${dx}px)`);
       },
       onEnd: ({ dx, event, cancelled }) => {
+        shift("");
         cell.style.transform = "";
         if (moved === null || cancelled) return;
         if (!moved) {
@@ -138,18 +203,23 @@ define("timeline", "stage", ({ pxPerSecond = 80, label = "Timeline", lanes: init
         }
         if (lane.move) { if (onMove) onMove(clip.id, snapped(clip, [clip.start, clip.start + clip.dur], dx / px, event)); draw(); return; }          // a free lane: the clip goes where it was dropped, in seconds
         // Dropped where its middle now sits among the lane's other clips.
+        const together = group(), ids = together.map((c) => c.id);
         const mid = clip.start + clip.dur / 2 + dx / px;
-        const others = lane.clips.filter((c) => c.id !== clip.id);
+        const others = lane.clips.filter((c) => !ids.includes(c.id));
         const index = others.filter((c) => c.start + c.dur / 2 < mid).length;
-        if (lane.nudge && onNudge && index === others.filter((c) => c.start + c.dur / 2 < clip.start + clip.dur / 2).length) { onNudge(clip.id, landing(clip, dx / px, event)); draw(); return; }          // same place in the order: only the time moved
-        if (onReorder) onReorder(clip.id, index);
+        if (lane.nudge && onNudge && index === others.filter((c) => c.start + c.dur / 2 < clip.start + clip.dur / 2).length) {          // same place in the order: only the time moved, and the first picked one takes the rest along
+          onNudge(together[0].id, together[0].start + landing(clip, dx / px, event) - clip.start); draw(); return;
+        }
+        if (onReorder) onReorder(clip.id, index, together.length > 1 ? ids : undefined);
         draw();
       },
     }));
     return cell;
   }
 
+  const redraw = () => { if (pressed) waits = true; else draw(); };
   function draw() {
+    waits = false;
     disposers.forEach((d) => d());
     disposers = [];
     const span = Math.max(spanOf(), ((node.clientWidth || 0) - 96) / px);       // the ruler runs to the window's edge, as an editor's does
@@ -162,31 +232,52 @@ define("timeline", "stage", ({ pxPerSecond = 80, label = "Timeline", lanes: init
       const row = el("div", { cls: ["cx-nle-lane", `cx-nle-lane-${lane.kind}`], attrs: { role: "listbox", "aria-label": lane.label }, children: lane.clips.map((c) => clipNode(lane, c)) });
       laneBox.append(row);
     }
-    head.style.insetInlineStart = `${Math.max(0, playhead) * px}px`;
+    head.style.transform = `translateX(${Math.max(0, playhead) * px}px)`;
   }
 
-  // The ruler and every lane's empty space seek; a clip's own press selects instead.
+  // Drag the ruler or the head to scrub. Clip gestures remain independent.
+  const seek = ({ x }) => { if (onSeek) onSeek(Math.min(spanOf(), timeAt(x))); };
+  const scrub = (handle) => drag(handle, { onStart: (e) => { node.classList.add("cx-nle-scrubbing"); seek(e); }, onMove: seek,
+    onEnd: () => node.classList.remove("cx-nle-scrubbing") });
+  laneBox.addEventListener("pointerdown", (e) => { if (e.button === 0 && e.target.closest(".cx-nle-clip")) pressed = e.target.closest("[data-action]") ? "button" : "clip"; }, true);          // before the handle, which keeps the press to itself
+  const release = () => {
+    if (!pressed) return;
+    if (pressed === "clip") pressed = false;                  // its own answer to the release draws at once
+    setTimeout(() => { pressed = false; if (waits) draw(); });        // a button's click comes after the release
+  };
+  window.addEventListener("pointerup", release, true); window.addEventListener("pointercancel", release, true); window.addEventListener("blur", release);
+  const stopRuler = scrub(ruler), stopGrip = scrub(grip);
   content.addEventListener("click", (e) => {
-    if (e.target.closest(".cx-nle-clip") || !onSeek) return;
-    onSeek(Math.min(spanOf(), timeAt(e.clientX)));
+    if (e.target.closest(".cx-nle-clip, .cx-nle-ruler, .cx-nle-playhead-grip")) return;
+    onClear?.();
+    onSeek?.(Math.min(spanOf(), timeAt(e.clientX)));
   });
 
   draw();
   // The ruler follows the width it is given.
   let observer = null;
-  if (typeof ResizeObserver !== "undefined") { observer = new ResizeObserver(() => draw()); observer.observe(node); }
+  if (typeof ResizeObserver !== "undefined") { observer = new ResizeObserver(redraw); observer.observe(node); }
   return {
     node,
     get span() { return spanOf(); },
     get pxPerSecond() { return px; },
     timeAt,
-    setLanes(next = []) { lanes = next; draw(); },
-    setZoom(next) { px = Math.max(4, next); draw(); },
+    setLanes(next = []) { lanes = next; redraw(); },
+    /** The playhead stays where it is on the screen, or the middle of the view when the playhead is out of sight. */
+    setZoom(next) {
+      const g = gutter.offsetWidth, w = node.clientWidth, at = node.scrollLeft, x = playhead * px + g - at;
+      const keep = x >= g && x <= w ? x : g + (w - g) / 2, time = (at + keep - g) / px;
+      px = Math.max(1, next);
+      draw();
+      node.scrollLeft = Math.max(0, time * px + g - keep);
+    },
     /** `follow`: scroll along when the playhead leaves the visible part (while playing). */
     setPlayhead(seconds, follow = false) {
-      playhead = seconds; head.style.insetInlineStart = `${Math.max(0, seconds) * px}px`;
-      if (follow) { const x = Math.max(0, seconds) * px + gutter.offsetWidth, w = node.clientWidth; if (x > node.scrollLeft + w - 24 || x < node.scrollLeft + gutter.offsetWidth) node.scrollLeft = Math.max(0, x - w * 0.2); }
+      playhead = seconds;
+      if (follow) { const g = gutter.offsetWidth, x = Math.max(0, seconds) * px + g, w = node.clientWidth, at = node.scrollLeft; if (x > at + w - 24 || x < at + g) node.scrollLeft = Math.max(0, x - w * 0.2); }          // read before anything is written
+      const to = `translateX(${Math.round(Math.max(0, seconds) * px * 2) / 2}px)`;
+      if (head.style.transform !== to) head.style.transform = to;
     },
-    destroy() { disposers.forEach((d) => d()); if (observer) observer.disconnect(); node.remove(); },
+    destroy() { window.removeEventListener("pointerup", release, true); window.removeEventListener("pointercancel", release, true); window.removeEventListener("blur", release); waits = false; stopRuler(); stopGrip(); disposers.forEach((d) => d()); if (observer) observer.disconnect(); node.remove(); },
   };
 });

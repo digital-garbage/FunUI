@@ -15,6 +15,7 @@ def kernel(radius: int, strength: float, like: torch.Tensor) -> torch.Tensor:
 
 
 def unsharp(x: torch.Tensor, radius: int, alpha: float) -> torch.Tensor:
+    radius = max(0, min(radius, x.shape[-1] - 1, x.shape[-2] - 1))          # a small picture has no room to mirror more than its own side
     k = kernel(radius, alpha * 10.0, x)
     channels = x.shape[1]
     weight = k[None, None].expand(channels, 1, -1, -1)

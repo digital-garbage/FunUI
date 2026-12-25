@@ -1,9 +1,8 @@
-"""MiniMax H3's latent upscaler: the 3D-conv resizer, which ComfyUI cannot load.
+"""MiniMax H3's latent upscaler: the 3D-conv resizer, a 3D-conv network with 24 channels.
 
-ComfyUI's Load Latent Upscale Model knows Lightricks' LatentUpsampler and two
-Hunyuan SR variants (checked on upstream master, 2026-09-27); this is a fourth,
-and the only published 24-channel one, so without it H3 has no second-pass
-upscaler at all.
+The common loaders know Lightricks' LatentUpsampler and two Hunyuan SR variants;
+this is a fourth, and the only published 24-channel one, so without it H3 has no
+latent upscaler at all.
 
 The architecture is dictated by the checkpoint: every module name matches a key
 in the published state dict and each shape is read back off the weights
@@ -74,7 +73,7 @@ class _ResBlockEmb3D(nn.Module):
 
 
 class _TemporalConv(nn.Module):
-    """Depthwise conv along time only — what makes this a video upscaler rather than a
+    """Depthwise conv along time only - what makes this a video upscaler rather than a
     per-frame image one, and why an upscaled clip does not shimmer frame to frame."""
 
     def __init__(self, channels, kernel_size=5):
@@ -109,7 +108,7 @@ class H3LatentResizer3D(nn.Module):
             return blocks
 
         # Interleaved in one flat list, so the index a key names depends on this exact
-        # construction order — it is part of the format, not a style choice.
+        # construction order - it is part of the format, not a style choice.
         self.in_blocks = stack(in_blocks)
         self.out_blocks = stack(out_blocks)
         self.norm_out = _norm(channels)
@@ -167,7 +166,7 @@ class H3LatentResizer3D(nn.Module):
 
 
 def is_h3_latent_upscaler(sd):
-    """Whether a state dict is this architecture. Checked before ComfyUI's own loader,
+    """Whether a state dict is this architecture. Checked before any other loader,
     which has no branch for it and fails with a Python error rather than a diagnosis."""
     sd = strip_prefix(sd)
     return "conv_in.weight" in sd and any(k.startswith("in_blocks.") for k in sd) \
@@ -184,7 +183,7 @@ def strip_prefix(sd):
 
 
 def detect_config(sd):
-    """Read the architecture back off the weights — width, depth and temporal layout are
+    """Read the architecture back off the weights - width, depth and temporal layout are
     all recoverable, so there is no config to carry and no version to get wrong."""
     import re
 
@@ -212,22 +211,13 @@ def detect_config(sd):
     return config
 
 
-def load_upscaler(sd):
-    """The `latent_upscaler` capability: a built upscaler, or None if this state
-    dict is not this architecture. Returns an object with
-    `funui_latent_upscale(x, scale)`, which is all a caller needs."""
-    if not is_h3_latent_upscaler(sd):
-        return None
-    return from_state_dict(sd)
-
-
 def from_state_dict(sd, dtype=None):
     """Build the resizer this state dict describes and load it."""
     sd = strip_prefix(sd)
     if any(".q.weight" in str(k) or ".proj_out.weight" in str(k) for k in sd):
         raise ValueError(
             "this H3 latent upscaler has attention blocks, which this loader does not build "
-            "— use the companion custom node for that checkpoint")
+            "and FunUI cannot run this file yet: pick another upscaler file")
     model = H3LatentResizer3D(**detect_config(sd))
     model.load_state_dict(sd, strict=True)
     model.eval().requires_grad_(False)

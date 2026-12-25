@@ -22,9 +22,9 @@ import json
 import re
 import time
 import uuid
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 
-from . import config, legacy, media
+from . import aside, config, legacy, media
 
 #: A generated id, never a user-supplied name, is what reaches the filesystem.
 _ID = re.compile(r"\A[0-9a-f]{12}\Z")
@@ -50,21 +50,9 @@ def _clean_name(raw, fallback="Untitled") -> str:
 MAX_SETTING = 16384
 
 
-def _whole(value) -> int | None:
-    """A whole positive number, or nothing. Everything read back out of a
-    project file goes through here: the file outlives the code that wrote it."""
-    if isinstance(value, bool) or value is None:
-        return None
-    try:
-        number = int(value)
-    except (TypeError, ValueError):
-        return None
-    return number if 1 <= number <= MAX_SETTING else None
-
-
 _TOKEN = re.compile(r"\A[A-Za-z0-9_-]{1,64}\Z")
 #: What a free-form field (effects, tracks, pipeline settings) may weigh once it is JSON.
-MAX_BLOB = 4 * 1024 * 1024
+MAX_BLOB = 256 * 1024 * 1024       # far above what 100 scenes with all their takes hold: a field over it is dropped
 FRAME_MODES = ("project", "timeline", "custom")
 SOURCE_TYPES = ("carry", "video", "v2v")        # the scene Source choice is gone: only the clips that play a file keep a type; every older value opens as "carry"
 
@@ -138,30 +126,28 @@ def _clean_effects(raw) -> dict:
 def _clean_source(raw) -> dict:
     d = raw if isinstance(raw, dict) else {}
     out = {"type": d.get("type") if d.get("type") in SOURCE_TYPES else "carry"}
-    for key in ("media_ref", "target"):
-        out[key] = _str(d.get(key), None, 200) or None
-    ref = d.get("frame_ref")
-    out["frame_ref"] = _blob(ref, dict) or None
-    out["guide_strength"] = _num(d.get("guide_strength"), None, 0, 1)
+    out["media_ref"] = _str(d.get("media_ref"), None, 200) or None
     return out
 
 
 #: How a picked reference video is got ready for the model (the loader choices): per project and per scene.
 #: `on` switches it; every number is a whole count or percent, `fit` is a word. Anything else is dropped.
 RESOLUTION_BASES = ("short", "long", "area")
-PICTURE_FITS = ("crop", "pad", "stretch")
 VIDEO_INPUT_FITS = ("crop", "pad", "stretch")
-VIDEO_INPUT_LIMITS = {"fps": (0, 1000), "skip_first": (0, 10 ** 6), "cut_last": (0, 10 ** 6), "every_nth": (1, 1000),
+VIDEO_INPUT_LIMITS = {"fps": (1, 1000), "skip_first": (0, 10 ** 6), "cut_last": (0, 10 ** 6), "every_nth": (1, 1000),
                       "frame_cap": (0, 10 ** 6), "width": (0, 16384), "height": (0, 16384), "multiple_of": (1, 256),
                       "crop_left": (0, 90), "crop_right": (0, 90), "crop_top": (0, 90), "crop_bottom": (0, 90)}
+VIDEO_INPUT_START = {"fps": 24, "multiple_of": 32}          # where a value starts that is not at its lower limit (the page's own start values)
 
 
 def _clean_video_input(raw) -> dict:
     d = raw if isinstance(raw, dict) else {}
     out = {"on": _bool(d.get("on")), "fit": d.get("fit") if d.get("fit") in VIDEO_INPUT_FITS else "crop",
            "fps_from": d.get("fps_from") if d.get("fps_from") in ("project", "source", "custom") else "project"}
+    untouched = not out["on"] and all(d.get(key, lo) in (lo, 0) for key, (lo, _hi) in VIDEO_INPUT_LIMITS.items())          # saved while it started at the limits
     for key, (lo, hi) in VIDEO_INPUT_LIMITS.items():
-        out[key] = _int(d.get(key), lo, lo, hi)
+        start = VIDEO_INPUT_START.get(key, lo)
+        out[key] = start if untouched else _int(d.get(key), start, lo, hi)
     return out
 
 
@@ -184,13 +170,6 @@ MAX_RATING = 80
 class Scene:
     id: str = field(default_factory=_new_id)
     text: str = ""
-    #: The asset this scene last produced, so a reload shows the timeline the
-    #: user left rather than an empty one they have to regenerate.
-    result: str | None = None
-    #: How long this clip RUNS on the timeline -- a crop, made here. It is not
-    #: what a regenerate uses: that reads the project, because the crop was a
-    #: timeline decision and a regenerate is a new scene.
-    length: int | None = None
     rating: str = ""
     #: This scene's own prefix. None: the project's anchor goes in front of the prompt; any text, even an empty one, replaces the anchor for this scene.
     anchor: str | None = None
@@ -209,9 +188,7 @@ class Scene:
     #: for the same reason source_image is: a reference is about THIS shot.
     references: list[str] = field(default_factory=list)
     #: {media id: slot number}: a reference pinned to its reference slot (R2 stays R2 when R1 is switched off).
-    #: A prompt trigger at the seam AFTER this scene, and the post-decode pixel
-    #: transition there (length in frames): a crossfade never re-encodes to latent.
-    transition_to_next: str = ""
+    #: The pixel transition at the seam AFTER this scene (length in frames), made from the finished pictures.
     transition_frames: int | None = None
     video_transition: str = ""
     #: Per-clip pixel effects, flat: blur, fades, zoom, flips, crop, fit, reverse.
@@ -219,13 +196,11 @@ class Scene:
     #: Gain on this clip's own sound; separated = its sound lives on an audio track.
     audio_volume: float = 1.0
     audio_separated: bool = False
-    #: Length/fps/size, used only in the "timeline"/"custom" modes; "project" follows the project.
+    #: Length and fps, used only in the "timeline"/"custom" modes; "project" follows the project.
     frames: int | None = None
     fps: int | None = None
     frames_mode: str = "project"
     fps_mode: str = "project"
-    width: int | None = None
-    height: int | None = None
     #: How the scene's latent is born (carry / image / video clip / ...).
     source: dict = field(default_factory=lambda: _clean_source(None))
     #: How this scene's reference videos are prepared; used when the project says "scene" (or "auto" and its own is off).
@@ -237,15 +212,14 @@ class Scene:
     cut_offset_frames: int = 0
     #: A copy of already-rendered media (copies made by an older version's Auto Montage, still loaded from saved projects): never generated, never part of another clip's unit.
     reused: bool = False
-    guides: list = field(default_factory=list)
     #: Slip edit: where in the generated media this clip starts and how long it runs.
     source_in: float = 0.0
     source_dur: float | None = None
-    #: The generative state a clip had before it was locked to a video clip.
-    scene_archive: dict | None = None
     gap_after_sec: float = 0.0
     #: Gone from the plan but its generated clip stays on the timeline.
     removed_from_plan: bool = False
+    #: Fields of the file that this version does not know (a newer FunUI wrote them): saved again as they came, so going back a version loses nothing.
+    newer: dict = field(default_factory=dict)
 
     def eff_frames(self, project: "Project") -> int:
         """How many frames this clip runs. Only the "timeline"/"custom" modes use the scene's
@@ -263,18 +237,14 @@ class Scene:
     def from_dict(d) -> "Scene":
         d = d if isinstance(d, dict) else {}
         sid = d.get("id")
-        result = d.get("result")
         rating = d.get("rating")
         source_image = d.get("source_image")
         first_frame, last_frame = d.get("first_frame"), d.get("last_frame")
         raw_refs = d.get("references")
         guide = d.get("gen_unit_id")
-        archive = _blob(d.get("scene_archive"), dict)
         return Scene(
             id=sid if is_token(sid) else _new_id(),
             text=_str(d.get("text")),
-            result=result if isinstance(result, str) else None,
-            length=_whole(d.get("length")),
             anchor=_str(d.get("anchor")) if isinstance(d.get("anchor"), str) else None,
             rating=_str(rating, "", MAX_RATING),
             rated=_blob(d.get("rated"), dict),
@@ -282,7 +252,6 @@ class Scene:
             first_frame=first_frame if media.is_id(first_frame) else None,
             last_frame=last_frame if media.is_id(last_frame) else None,
             references=[r for r in raw_refs if media.is_id(r)] if isinstance(raw_refs, list) else [],
-            transition_to_next=_str(d.get("transition_to_next"), "", 200),
             transition_frames=_int(d.get("transition_frames"), None, 0, MAX_SETTING),
             video_transition=_str(d.get("video_transition"), "", 40),
             effects=_clean_effects(d.get("effects")),
@@ -292,20 +261,17 @@ class Scene:
             fps=_int(d.get("fps"), None, 1, 1000),
             frames_mode=d.get("frames_mode") if d.get("frames_mode") in FRAME_MODES else "project",
             fps_mode=d.get("fps_mode") if d.get("fps_mode") in FRAME_MODES else "project",
-            width=_int(d.get("width"), None, 1, MAX_SETTING),
-            height=_int(d.get("height"), None, 1, MAX_SETTING),
             source=_clean_source(d.get("source")),
             video_input=_clean_video_input(d.get("video_input")),
             excluded=_bool(d.get("excluded")),
             gen_unit_id=guide if is_token(guide) else None,
             cut_offset_frames=_int(d.get("cut_offset_frames"), 0, 0, 10 ** 7),
             reused=_bool(d.get("reused")),
-            guides=_dicts(d.get("guides")),
             source_in=_num(d.get("source_in"), 0.0, 0.0, 10 ** 6),
             source_dur=_num(d.get("source_dur"), None, 0.0, 10 ** 6),
-            scene_archive=archive or None,
             gap_after_sec=_num(d.get("gap_after_sec"), 0.0, 0.0, 10 ** 5),
             removed_from_plan=_bool(d.get("removed_from_plan")),
+            newer=_newer(d, Scene),
         )
 
 
@@ -327,7 +293,7 @@ def _clean_video(raw) -> dict:
             continue
         try:
             number = int(value)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             continue
         if 1 <= number <= MAX_SETTING:
             clean[key] = number
@@ -337,20 +303,19 @@ def _clean_video(raw) -> dict:
 def _clean_variables(raw) -> list:
     """[{"name": str, "value": str}, ...] -- anything else in a slot is
     dropped rather than guessed at, the same rule every other field reads
-    back out of a project file follows. A name that is empty after stripping
-    the leading `$` is not a variable anyone could ever reference, so it is
-    dropped rather than kept as a row nothing can ever match."""
+    back out of a project file follows. A row without a name is kept while it
+    holds a value (its name is about to be typed again) and dropped when both
+    are empty; nothing can refer to it until it has a name."""
     if not isinstance(raw, list):
         return []
     out = []
     for item in raw:
         if not isinstance(item, dict):
             continue
-        name = str(item.get("name") or "").lstrip("$").strip()
-        if not name:
-            continue
-        value = item.get("value")
-        out.append({"name": name[:MAX_NAME], "value": value if isinstance(value, str) else ""})
+        name = str(item.get("name") or "").strip().lstrip("$").strip()
+        value = item["value"] if isinstance(item.get("value"), str) else ""
+        if name or value:
+            out.append({"name": name[:MAX_NAME], "value": value})
     return out
 
 
@@ -434,35 +399,18 @@ class Project:
     active_prompt_template: str = ""
     editor_settings: dict = field(default_factory=dict)
     updated_at: float = 0.0
-    created_at: float = 0.0
     #: What every scene is generated at unless trimmed on the timeline.
-    seed: int = 1
-    num_frames_per_scene: int = 97
-    frame_rate: int = 25
+    num_frames_per_scene: int = 124
+    frame_rate: int = 24
+    #: The picture's width that sizes and places of overlays are counted in. The size clips are generated at is in `video`.
     width: int = 768
     height: int = 512
     #: What Width and Height mean for a model that fits a picture's shape to them: "short" and "long" make the shorter /
     #: longer side of the clip the smaller / larger of the two, "area" keeps their pixel count (every project made before
     #: this setting existed: reading it as anything else would resize their clips).
     resolution_basis: str = "short"
-    #: How a start picture of another shape meets the clip: cut what overflows, pad the gap, or stretch.
-    picture_fit: str = "crop"
-    max_scenes: int = 8
-    #: The pre-roll marker between the anchor and the first scene, and the negative the editor edits.
-    intro_transition: str = ""
-    negative_prompt: str = ""
-    conditioning_slot: str = "funui"
-    sampler_slot: str = "funui"
-    #: "i2v" or "t2v": decides what is EXPECTED (an anchor picture), never what is allowed.
-    generation_mode: str = "i2v"
-    studio_inputs: dict = field(default_factory=dict)
-    sampler_inputs: dict = field(default_factory=dict)
-    h3_references: list = field(default_factory=list)
     #: Media ids marked "R", in mark order (R1, R2, ...): the order IS the identity.
     references: list = field(default_factory=list)
-    refinement_key: str = "default"
-    #: Audio: keep each clip's own sound, plus lanes mixed over the montage.
-    keep_original_audio: bool = True
     #: Which clip's own resolution the final render takes: "" = the first clip on the timeline,
     #: "project" = the project's Width x Height, otherwise a scene id.
     export_size_from: str = ""
@@ -471,29 +419,53 @@ class Project:
     overlay_tracks: list = field(default_factory=list)
     #: The pipeline the person configured (loader slots and linked inputs).
     models: dict = field(default_factory=lambda: {"slots": []})
-    guide_settings: dict = field(default_factory=dict)
-    continuity_settings: dict = field(default_factory=dict)
     #: Media ids pinned to a slot for every scene: { media id: slot number 1-16 }.
     fixed_references: dict = field(default_factory=dict)
     #: A picture pinned as the aspect ratio source for every scene; a scene added later starts with it.
     fixed_source_image: str | None = None
+    #: The same for the picture every scene starts with and ends on, and the references every scene has in its list.
+    fixed_first_frame: str | None = None
+    fixed_last_frame: str | None = None
+    every_references: list = field(default_factory=list)
+    #: What the scenes had before a picture was set for all of them, to give it back: {"first_frame": {scene id: media id or null}, ...,
+    #: "references": {media id: [ids of the scenes that had it by themselves]}}.
+    before_all: dict = field(default_factory=dict)
     #: Reference-video preparation for the whole project, and whose wins: "auto" = the project's when it is on,
     #: otherwise the scene's; "project" / "scene" = that one only.
     video_input: dict = field(default_factory=lambda: _clean_video_input(None))
     video_input_from: str = "auto"
-    generation_meta: dict = field(default_factory=dict)
     #: What each scene last rendered ({media, inSec, promptId}) and the removed scenes whose
     #: clip still previews: a reload shows the timeline the person left.
     scene_renders: dict = field(default_factory=dict)
     #: Earlier takes of a scene: {scene id: [{media, promptId, rating}]}, newest last; the one on the clip is scene_renders'.
     scene_variants: dict = field(default_factory=dict)
-    #: Ratings of renders whose files are gone (generated files do not outlive a ComfyUI restart): [{rating, rated: {text, at}, promptId}].
+    #: Ratings of renders whose files are gone (generated files do not outlive a the backend restart): [{rating, rated: {text, at}, promptId}].
     #: A rating is about the prompt it was given to, so it is kept without the video.
     past_ratings: list = field(default_factory=list)
-    scene_ghosts: list = field(default_factory=list)
     #: Cut order (scene ids in TIMELINE order), empty = follow the plan; True once reordered by hand.
     timeline_order: list = field(default_factory=list)
     timeline_manually_ordered: bool = False
+    #: As in Scene: what a newer FunUI wrote into the file.
+    newer: dict = field(default_factory=dict)
+
+    def _detach_saved_audio(self) -> None:
+        """Keep the source and absolute position of tracks separated in older versions."""
+        scenes = {scene.id: scene for scene in self.scenes}
+        for track in self.audio_tracks:
+            if track.get("kind") != "separated" or not (track.get("pinned_media") or track.get("pinned_bin_ref")):
+                continue
+            duration = _num(track.get("pinned_dur", track.get("source_dur")), 0.0, 0.0)
+            if duration <= 0:
+                continue
+            start_in = _num(track.get("pinned_in_sec", track.get("source_in_sec")), 0.0, 0.0)
+            owner = track.pop("scene_id", None)
+            scene = scenes.get(owner) if isinstance(owner, str) else None
+            if scene is not None:
+                scene.audio_separated, scene.audio_volume = False, 0.0
+            track.update(kind="detached", source_in_sec=start_in, source_dur=duration,
+                         source_end_sec=start_in + max(duration, _num(track.get("full_dur"), duration, duration)))
+            for key in ("pinned_in_sec", "pinned_dur", "full_dur", "user_dur", "offset_sec"):
+                track.pop(key, None)
 
     @staticmethod
     def from_dict(d) -> "Project":
@@ -504,7 +476,7 @@ class Project:
         anchor = d.get("anchor")
         postfix = d.get("postfix")
         postfix_enabled = d.get("postfix_enabled")
-        return Project(
+        project = Project(
             id=pid if is_id(pid) else _new_id(),
             name=_clean_name(d.get("name")),
             scenes=[Scene.from_dict(s) for s in (raw if isinstance(raw, list) else [])],
@@ -520,49 +492,51 @@ class Project:
             prompt_templates=_clean_templates(d.get("prompt_templates")),
             active_prompt_template=str(d.get("active_prompt_template") or "")[:MAX_NAME],
             editor_settings=_clean_editor_settings(d.get("editor_settings")),
-            updated_at=float(d.get("updated_at") or 0.0),
-            created_at=_num(d.get("created_at"), 0.0, 0.0),
-            seed=_int(d.get("seed"), 1, 0, 2 ** 63),
+            updated_at=float(_num(d.get("updated_at"), 0.0, 0.0)),
             num_frames_per_scene=_int(d.get("num_frames_per_scene"), 97, 1, MAX_SETTING),
             frame_rate=_int(d.get("frame_rate"), 25, 1, 1000),
             width=_int(d.get("width"), 768, 1, MAX_SETTING),
             height=_int(d.get("height"), 512, 1, MAX_SETTING),
             resolution_basis=d.get("resolution_basis") if d.get("resolution_basis") in RESOLUTION_BASES else "area",
-            picture_fit=d.get("picture_fit") if d.get("picture_fit") in PICTURE_FITS else "crop",
-            max_scenes=_int(d.get("max_scenes"), 8, 1, 10 ** 4),
-            intro_transition=_str(d.get("intro_transition"), "", 200),
-            negative_prompt=_str(d.get("negative_prompt")),
-            conditioning_slot=_str(d.get("conditioning_slot"), "funui", 120) or "funui",
-            sampler_slot=_str(d.get("sampler_slot"), "funui", 120) or "funui",
-            generation_mode="t2v" if d.get("generation_mode") == "t2v" else "i2v",
-            studio_inputs=_blob(d.get("studio_inputs"), dict),
-            sampler_inputs=_blob(d.get("sampler_inputs"), dict),
-            h3_references=_dicts(d.get("h3_references")),
             references=[r for r in _blob(d.get("references"), list) if isinstance(r, str) and r][:256],
-            refinement_key=_str(d.get("refinement_key"), "default", 64) or "default",
-            keep_original_audio=_bool(d.get("keep_original_audio"), True),
             export_size_from=_str(d.get("export_size_from"), "", 128),
             audio_tracks=_dicts(d.get("audio_tracks")),
             overlay_lanes=_dicts(d.get("overlay_lanes")),
             overlay_tracks=_dicts(d.get("overlay_tracks")),
             models=_blob(d.get("models"), dict) or {"slots": []},
-            guide_settings=_blob(d.get("guide_settings"), dict),
-            continuity_settings=_blob(d.get("continuity_settings"), dict),
             fixed_references=_pins(d.get("fixed_references")),
-            fixed_source_image=d.get("fixed_source_image") if media.is_id(d.get("fixed_source_image")) else None,
+            **{key: d.get(key) if media.is_id(d.get(key)) else None for key in ("fixed_source_image", "fixed_first_frame", "fixed_last_frame")},
+            every_references=list(dict.fromkeys(r for r in _blob(d.get("every_references"), list) if media.is_id(r)))[:16],
+            before_all={k: v for k, v in _blob(d.get("before_all"), dict).items() if isinstance(v, dict)},
             video_input=_clean_video_input(d.get("video_input")),
             video_input_from=d.get("video_input_from") if d.get("video_input_from") in ("auto", "project", "scene") else "auto",
-            generation_meta=_blob(d.get("generation_meta"), dict),
-            scene_renders=_blob(d.get("scene_renders"), dict),
-            scene_variants=_blob(d.get("scene_variants"), dict),
+            scene_renders={k: v for k, v in _blob(d.get("scene_renders"), dict).items() if isinstance(v, dict)},
+            scene_variants={k: [t for t in v if isinstance(t, dict)] for k, v in _blob(d.get("scene_variants"), dict).items() if isinstance(v, list)},
             past_ratings=_dicts(d.get("past_ratings")),
-            scene_ghosts=_dicts(d.get("scene_ghosts")),
             timeline_order=[i for i in _blob(d.get("timeline_order"), list) if is_token(i)],
             timeline_manually_ordered=_bool(d.get("timeline_manually_ordered")),
+            newer=_newer(d, Project),
         )
+        seen = set()
+        for scene in project.scenes:                     # two scenes of one id would share every edit: the later one gets its own
+            if scene.id in seen:
+                scene.id = _new_id()
+            seen.add(scene.id)
+        project._detach_saved_audio()
+        return project
 
     def to_dict(self) -> dict:
-        return asdict(self)
+        out = asdict(self)
+        for part in (out, *out["scenes"]):
+            for key, value in part.pop("newer").items():
+                part.setdefault(key, value)
+        return out
+
+
+def _newer(raw: dict, kind) -> dict:
+    """The entries of a saved `kind` (Project or Scene) that this version has no field for."""
+    known = {f.name for f in fields(kind)}
+    return _blob({k: v for k, v in raw.items() if isinstance(k, str) and k not in known}, dict)
 
 
 def _dir():
@@ -587,16 +561,21 @@ def listing() -> list[dict]:
             continue
         try:
             d = json.loads(p.read_text(encoding="utf-8"))
-        except (json.JSONDecodeError, OSError, UnicodeDecodeError):
-            continue  # an unreadable file is not a reason to have no list
-        if not isinstance(d, dict):
+            if not isinstance(d, dict):
+                raise ValueError("it holds no project")
+        except (OSError, ValueError) as exc:       # an unreadable file is not a reason to have no list, but its absence is said
+            aside.keep_copy(p, exc, "projects")
             continue
-        out.append({
-            "id": p.stem,
-            "name": _clean_name(d.get("name"), p.stem),
-            "scenes": len(d.get("scenes") or []),
-            "updated_at": float(d.get("updated_at") or 0.0),
-        })
+        try:
+            scenes = d.get("scenes")
+            out.append({
+                "id": p.stem,
+                "name": _clean_name(d.get("name"), p.stem),
+                "scenes": len(scenes) if isinstance(scenes, list) else 0,
+                "updated_at": float(d.get("updated_at") or 0.0),
+            })
+        except (TypeError, ValueError, OverflowError):
+            out.append({"id": p.stem, "name": p.stem, "scenes": 0, "updated_at": 0.0})        # a damaged field costs that project its details, never the list
     out.sort(key=lambda x: x["updated_at"], reverse=True)
     return out
 
@@ -609,17 +588,54 @@ def get(project_id: str) -> Project | None:
     if not path.exists():
         return None
     try:
-        return Project.from_dict(json.loads(path.read_text(encoding="utf-8")))
-    except (json.JSONDecodeError, OSError, UnicodeDecodeError):
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        project = Project.from_dict(raw)
+        project.id = project_id                  # the file's name says who it is: a copied or edited file may hold another id
+        gone = lost(raw, project)
+        if gone:
+            # The next save writes what was understood, so keep the file as it was.
+            aside.keep_copy(path, "not all of it: " + ", ".join(gone), "projects")
+        return project
+    except (json.JSONDecodeError, OSError, UnicodeDecodeError, TypeError, ValueError, OverflowError, AttributeError) as exc:
+        aside.keep_copy(path, exc, "projects")
         return None
+
+
+def lost(raw, project: Project) -> list[str]:
+    """What the file held that the project read from it does not: "timeline_order", "scene 2 references"."""
+    fields = raw if isinstance(raw, dict) else {}
+    out = [k for k, v in fields.items() if k != "id" and _not_kept(v, getattr(project, k, v))]
+    scenes = fields.get("scenes")
+    if isinstance(scenes, list) and len(scenes) == len(project.scenes):
+        out += [f"scene {n + 1} {k}" for n, (was, now) in enumerate(zip(scenes, project.scenes)) if isinstance(was, dict)
+                for k, v in was.items() if _not_kept(v, getattr(now, k, v))]
+    elif isinstance(scenes, list) and scenes:
+        out.append(f"{max(0, len(scenes) - len(project.scenes))} of {len(scenes)} scenes")
+    return out
+
+
+def _not_kept(was, now) -> bool:
+    """Whether a value of the file was dropped, or replaced by a default, when it was read. A number written as text is still that number."""
+    if not isinstance(was, (dict, list, str)) or not was:
+        return False
+    if isinstance(was, str) and not isinstance(now, str):
+        try:
+            return float(was) != float(now)
+        except (TypeError, ValueError):
+            return True
+    return now in ([], {}, "")
 
 
 def save(project: Project) -> Project:
     project.updated_at = time.time()
     path = _path(project.id)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(project.to_dict(), indent=2), encoding="utf-8")
-    tmp.replace(path)  # a concurrent read never sees a half-written project
+    tmp = path.with_name(f"{path.stem}.{uuid.uuid4().hex[:8]}.tmp")          # one per write: two writers never share a half-written file
+    try:
+        tmp.write_text(json.dumps(project.to_dict(), indent=2), encoding="utf-8")
+        tmp.replace(path)
+    finally:
+        tmp.unlink(missing_ok=True)
+    # a concurrent read never sees a half-written project
     return project
 
 

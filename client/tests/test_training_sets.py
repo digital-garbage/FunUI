@@ -20,8 +20,6 @@ def test_tags_are_trimmed_and_unique():
     assert captions.with_parts("red, tall", "zq", "end") == "zq, red, tall, end"
     assert captions.with_parts("red", "", "") == "red" and captions.with_parts("", "zq", "") == "zq"
     assert captions.with_parts("A fox runs.\nIt jumps, twice.", " zq ", None) == "zq, A fox runs.\nIt jumps, twice."
-    assert captions.add_tags("a fox, running home.", ["A  Fox", "grass", "sky"]) == "a fox, running home., grass, sky"
-    assert captions.add_tags("", ["x", "y"]) == "x, y" and captions.add_tags("a long prompt,", ["x"]) == "a long prompt, x"
 
 
 def test_bulk_edits_only_the_chosen_items():
@@ -70,6 +68,18 @@ def test_rated_results_come_from_renders_and_earlier_takes_once_each():
     assert found[0]["caption"] == "a fox"
 
 
+def test_a_clip_and_its_upscaled_copy_are_learned_from_once():
+    own, large = {"filename": "a.mp4"}, {"filename": "a_2x.mp4", "subfolder": "funui_upscaled"}
+    take = lambda media, run="r1", rating="10": {"media": media, "promptId": run, "rating": rating}
+    names = lambda takes: [r["media"]["filename"] for r in rated.once(rated.scan([{"id": "p", "scene_variants": {"s": takes}}]))]
+    assert names([take(large), take(own)]) == ["a.mp4"]
+    assert names([take({"filename": "b.mp4", "steps": ["upscale"]}), take(own)]) == ["a.mp4"]
+    assert names([take(large)]) == ["a_2x.mp4"]                                  # its own video is gone: this one is what is left
+    assert names([take(large, rating="1"), take(own)]) == ["a_2x.mp4", "a.mp4"]   # rated apart: two opinions
+    assert names([take(large, run="r2"), take(own)]) == ["a_2x.mp4", "a.mp4"]
+    assert names([take(large, run=None), take(own, run=None)]) == ["a_2x.mp4", "a.mp4"]
+
+
 def test_a_rated_prompt_becomes_a_caption_from_the_parts_asked_for():
     doc = {"anchor": "cinematic", "postfix": "35mm", "postfix_enabled": True, "variables": [{"name": "hero", "value": "Ann"}]}
     expand = lambda t: t.replace("fox", "red fox")
@@ -112,3 +122,54 @@ def test_a_long_prefix_and_postfix_are_kept_whole():
     doc = store.clean({"trigger": prefix, "postfix": postfix, "items": []}, "cats")
     assert doc["trigger"] == prefix and len(prefix) > 80
     assert doc["postfix"] == postfix.strip() and len(postfix) > 80
+
+
+def test_a_result_in_a_set_outlives_the_results_folder(tmp_path):
+    results, bin_file = tmp_path / "results", tmp_path / "own.png"
+    results.mkdir()
+    (results / "a.mp4").write_bytes(b"clip")
+    find = lambda src: next((p for p in (results / src["filename"], store.kept(src)) if p and p.is_file()), None)      # noqa: E731
+    doc, _ = store.add("one", [out("a.mp4", label="liked"), {"src": {"kind": "bin", "id": "a" * 12}}, out("never.mp4")])
+    store.keep(doc["items"], find)
+    (results / "a.mp4").unlink()
+    src = doc["items"][0]["src"]
+    assert find(src).read_bytes() == b"clip"
+    store.keep(doc["items"], find)                                          # again: nothing to do
+    store.save("one", {**doc, "items": []})
+    assert store.kept(src), "Undo can still bring the item back"
+    store.save("one", doc)
+    store.forget_unused()
+    assert store.kept(src)
+    (store._dir() / "broken.json").write_text("{", encoding="utf-8")
+    store.save("one", {**doc, "items": []})
+    store.forget_unused()
+    assert store.kept(src), "a set that cannot be read may still hold it"
+    (store._dir() / "broken.json").unlink()
+    store.forget_unused()
+    assert store.kept(src) is None
+    assert store.kept({"kind": "output", "subfolder": "", "filename": "../sets/one.json"}) is None
+
+
+def test_a_result_is_copied_where_the_disk_gives_no_second_name(tmp_path, monkeypatch):
+    (tmp_path / "a.png").write_bytes(b"picture")
+    monkeypatch.setattr(store.os, "link", lambda *a: (_ for _ in ()).throw(OSError("not on this disk")))
+    doc, _ = store.add("one", [out("a.png")])
+    store.keep(doc["items"], lambda src: tmp_path / src["filename"])
+    assert store.kept(doc["items"][0]["src"]).read_bytes() == b"picture"
+
+
+def test_a_damaged_set_is_kept_said_and_never_written_over(tmp_path, monkeypatch):
+    from core import config, log
+    said = []
+    monkeypatch.setattr(config, "TRAINING_DIR", tmp_path)
+    monkeypatch.setattr(log, "alert", lambda source, text: said.append(text))
+    store.create("dogs")
+    path = tmp_path / "sets" / "dogs.json"
+    path.write_text('{"items": [{"caption": "a brown dog"},]}', encoding="utf-8")
+    before = path.read_bytes()
+    assert store.summaries() == [] and store.summaries() == []
+    assert len(said) == 1 and "dogs.json.bad" in said[0]
+    for write in (lambda: store.create("dogs"), lambda: store.add("dogs", [])):
+        with pytest.raises(ValueError, match="cannot be read"):
+            write()
+    assert path.read_bytes() == before == (tmp_path / "sets" / "dogs.json.bad").read_bytes()

@@ -1,11 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { setupDom, teardownDom } from "../../composer/tests/_dom.js";
+import { _resetNotices } from "../../composer/elements/notice.js";
+import { createDom } from "../../shell/dom.js";
 import { addTags, bulk, frequency, joinTags, splitTags } from "./captions.js";
 
 let feature;
 test.before(async () => { setupDom(); feature = (await import("./index.js")).default; });
-test.after(() => teardownDom());
+test.after(() => { _resetNotices(); teardownDom(); });
 
 const wait = (ms = 20) => new Promise((r) => setTimeout(r, ms));
 
@@ -34,7 +36,7 @@ function fake({ enabled = true } = {}) {
     media: async () => ({ media: [{ id: "bbbbbbbbbbbb", name: "a.png", kind: "image" }, { id: "dddddddddddd", name: "s.wav", kind: "audio" }] }),
     uploadMedia: async () => ({ media: [], problems: [] }),
   };
-  const app = { api, dom: {}, pipeline: { slots: () => [{ id: "model" }] }, say: () => {}, on: () => () => {} };
+  const app = { api, dom: createDom(), pipeline: { slots: () => [{ id: "model" }] }, say: () => {}, on: () => () => {} };
   return { api, app, calls, doc, run };
 }
 
@@ -67,6 +69,17 @@ test("captions: tags are trimmed and unique, counts are per caption, bulk edits 
   assert.equal(addTags("a fox, running home.", ["A  Fox", "grass", "sky"]), "a fox, running home., grass, sky");
   assert.equal(addTags("", ["x", "y"]), "x, y");
   assert.equal(addTags("a long prompt,", ["x"]), "a long prompt, x");
+});
+
+test("a step opens at its top, also when the one before was scrolled down", async () => {
+  const f = fake(), { button, off } = await open(f);
+  button.click();
+  await wait(40);
+  const body = document.querySelector(".cx-modal-body");
+  body.style.overflowY = "auto"; body.scrollTop = 300;
+  click("See results").click();
+  assert.equal(body.scrollTop, 0);
+  off();
 });
 
 test("the window is hidden while the add-on is off", async () => {
@@ -171,6 +184,21 @@ test("Tags step: the prefix and postfix are the set's own, saved with it and sen
   off();
 });
 
+test("items left out of a run are named", async () => {
+  const f = fake();
+  f.api.trainPlan = async () => ({ request: { set: "x", left_out: ["a.png is no longer there", "b.png is no longer there", "c.png is no longer there", "d.png is no longer there"] }, problems: [] });
+  const { button, off } = await open(f);
+  button.click();
+  await wait(60);
+  click("Skip to training").click();
+  await wait(20);
+  click("Start training").click();
+  await wait(40);
+  assert.ok(document.body.textContent.includes("Left out of the training: a.png is no longer there"));
+  assert.ok(document.body.textContent.includes("and 1 more"));
+  off();
+});
+
 test("a refused plan shows the reason and starts nothing", async () => {
   const f = fake();
   f.api.trainPlan = async () => ({ request: {}, problems: ["the pipeline has no clip loader"] });
@@ -211,7 +239,12 @@ test("a run in progress draws its loss, then reports the saved file; Stop asks t
   tab("Train").click();
   await wait(20);
   click("Stop").click();
-  await wait(20);
+  await wait(30);
+  const ask = [...document.querySelectorAll(".cx-modal")].pop();
+  assert.match(ask.textContent, /at step 2 of \d for good\? It cannot be carried on/);
+  assert.ok(!f.calls.some((c) => c[0] === "stop"), "asked first");
+  [...ask.querySelectorAll("button")].find((x) => x.textContent === "Stop").click();
+  await wait(40);
   assert.ok(f.calls.some((c) => c[0] === "stop"));
   tab("Results").click();
   await wait(1200);
@@ -259,6 +292,22 @@ test("Tags step: Remove selected takes the ticked items out of the set and saves
   const saved = f.calls.filter((c) => c[0] === "save").pop();
   assert.equal(saved[2].items.length, 1);
   assert.equal(saved[2].items[0].id, "cccccccccccc");
+  off();
+});
+
+test("Tags step: what is typed for the bulk edit stays while a tagger is being downloaded", async () => {
+  const f = fake();
+  f.api.trainTaggers = async () => ({ taggers: [{ id: "wd_vit_v3", title: "WD ViT v3", state: "downloading", hint: "", done: 1, total: 9 }] });
+  const { button, off } = await open(f);
+  button.click();
+  await wait(60);
+  click("Next: tags").click();
+  await wait(20);
+  const box = (name) => document.querySelector(`input[aria-label="${name}"]`), was = box("Tag");
+  for (const [name, word] of [["Tag", "cat"], ["Replace with", "lion"]]) { box(name).value = word; box(name).dispatchEvent(new window.Event("input", { bubbles: true })); }
+  for (let i = 0; i < 40 && box("Tag") === was; i += 1) await wait(100);
+  assert.notEqual(box("Tag"), was, "drawn again");
+  assert.deepEqual([box("Tag").value, box("Replace with").value], ["cat", "lion"]);
   off();
 });
 
@@ -332,7 +381,7 @@ test("a preview step pauses the run, the pipeline makes a preview with the LoRA 
   off();
 });
 
-test("a preview asked while ComfyUI is still closing the training run is retried, not skipped", async () => {
+test("a preview asked while the backend is still closing the training run is retried, not skipped", async () => {
   const f = fake();
   let asks = 0;
   f.app.runner = { preview: async () => { asks += 1; return asks < 3 ? { busy: true, error: "A run is already going: the preview waits for it." } : { image: { filename: "pv.png", subfolder: "", type: "output" } }; } };
@@ -404,6 +453,20 @@ test("Pause asks the server, a paused run offers Resume, Preview now and Stop, a
   assert.ok(text().includes("paused at step 2"));
   assert.ok(click("Resume") && !click("Resume").hidden && !click("Preview now").hidden);
   click("Stop").click();
+  await wait(30);
+  const ask = [...document.querySelectorAll(".cx-modal")].pop();
+  assert.match(ask.textContent, /at step 2 of \d for good\? It cannot be carried on/);
+  assert.ok(!f.calls.some((c) => c[0] === "stop"), "asked first");
+  const stops = f.api.trainStop;
+  f.api.trainStop = async () => { throw new Error("The backend does not answer."); };
+  [...ask.querySelectorAll("button")].find((x) => x.textContent === "Stop").click();
+  await wait(40);
+  assert.match(document.body.textContent, /was not stopped: The backend does not answer/);
+  assert.ok(!click("Resume").hidden, "it is still paused, and the screen says so");
+  f.api.trainStop = stops;
+  click("Stop").click();
+  await wait(30);
+  [...[...document.querySelectorAll(".cx-modal")].pop().querySelectorAll("button")].find((x) => x.textContent === "Stop").click();
   await wait(40);
   assert.ok(f.calls.some((c) => c[0] === "stop"));
   assert.ok(text().includes("Training stopped."));
@@ -433,30 +496,6 @@ test("Restore and continue is offered for a failed run, goes away while it carri
   phase = 2;
   await wait(1500);
   assert.ok(click("Restore and continue") && !click("Restore and continue").hidden, "offered again after the next failure");
-  off();
-});
-
-test("Train step: the preset picked stays picked when a setting is changed after it, and is not sent to the trainer", async () => {
-  const f = fake();
-  const { button, off } = await open(f);
-  button.click();
-  await wait(60);
-  click("Skip to training").click();
-  await wait(20);
-  click("Thorough").click();
-  await wait(20);
-  const rank = [...document.querySelectorAll(".cx-field")].find((x) => x.textContent.startsWith("Rank")).querySelector("input");
-  rank.value = "8";
-  rank.dispatchEvent(new window.Event("change", { bubbles: true }));
-  await wait(700);
-  const picked = [...document.querySelectorAll("[aria-pressed=true], [aria-checked=true], .is-active, .on")].map((e) => e.textContent.trim());
-  assert.ok(picked.includes("Thorough") && !picked.includes("Quick check"), `picked: ${picked}`);
-  click("Start training").click();
-  await wait(60);
-  const plan = f.calls.find((c) => c[0] === "plan");
-  assert.equal(plan[2].rank, 8);
-  assert.equal(plan[2].steps, 2000);
-  assert.ok(!("preset" in plan[2]));
   off();
 });
 
@@ -565,4 +604,371 @@ test("Steps: no tabs; with no media the way on to training is closed, and Result
   await wait(40);
   assert.ok(text().includes("1 / 4"), "an empty set sends you to add media first");
   off();
+});
+
+test("Tags go into the set they were asked for, in the way chosen then, also when the window was closed or another set is open", async () => {
+  const f = fake(), taken = [];
+  let job = { state: "running", done: 0, total: 1, results: {}, set: "cats", mode: "add", taken: false };
+  f.api.trainAutotagState = async () => ({ ...job });
+  f.api.trainAutotagTaken = async () => { taken.push(1); job.taken = true; return { ok: true }; };
+  const { button, off } = await open(f);
+  button.click();
+  await wait(60);
+  click("Next: tags").click();
+  await wait(40);
+  click("Replace", document.querySelector('[aria-label="With existing tags"]') || document).click();       // changed while it runs: the job keeps what it was started with
+  button.click();                                       // the window is closed, the job ends
+  job = { ...job, state: "done", done: 1, results: { aaaaaaaaaaaa: ["dog"] } };
+  await wait(40);
+  button.click();
+  await wait(80);
+  const saves = f.calls.filter((x) => x[0] === "save");
+  assert.deepEqual(saves.map((x) => [x[1], x[2].items[0].caption]), [["cats", "cat, grey, dog"]]);
+  assert.equal(taken.length, 1, "and once only");
+  // another set is open: the results still go to their own
+  job = { ...job, set: "dogs", mode: "replace", taken: false };
+  button.click(); await wait(40); button.click(); await wait(80);
+  off();
+  const last = f.calls.filter((x) => x[0] === "save").pop();
+  assert.deepEqual([last[1], last[2].items[0].caption], ["dogs", "dog"]);
+});
+
+test("tags that could not be written stay on offer; a deleted set lets go of them; a set that cannot be deleted says so", async () => {
+  const f = fake(), taken = [], job = { state: "done", done: 1, total: 1, results: { aaaaaaaaaaaa: ["dog"] }, set: "dogs", mode: "add", taken: false };
+  f.api.trainAutotagState = async () => ({ ...job });
+  f.api.trainAutotagTaken = async () => { taken.push(1); job.taken = true; return { ok: true }; };
+  const real = f.api.trainSet;
+  let status = 502;
+  f.api.trainSet = async (name) => { if (name === "dogs") throw Object.assign(new Error("no answer"), { status }); return real(name); };
+  f.api.trainDeleteSet = async () => { throw new Error("the server is away"); };
+  const { button, off } = await open(f);
+  button.click(); await wait(80);
+  assert.equal(taken.length, 0);
+  assert.match(document.body.textContent, /could not be put into dogs.*no answer \(They are kept/);
+  click("Delete set").click(); await wait(20);
+  click("Delete", document.querySelector('[role="dialog"] .cx-modal-actions') || document).click(); await wait(20);
+  button.click(); await wait(40);
+  status = 404;
+  button.click(); await wait(80);
+  assert.equal(taken.length, 1);
+  off();
+});
+
+test("Tagging that was stopped gives the tags it had made, once", async () => {
+  const f = fake(), taken = [];
+  const job = { state: "cancelled", done: 1, total: 2, results: { aaaaaaaaaaaa: ["dog"] }, set: "cats", mode: "add", taken: false };
+  f.api.trainAutotagState = async () => ({ ...job });
+  f.api.trainAutotagTaken = async () => { taken.push(1); job.taken = true; return { ok: true }; };
+  const { button, off } = await open(f);
+  button.click(); await wait(80); button.click(); await wait(40); button.click(); await wait(80);
+  assert.deepEqual(f.calls.filter((x) => x[0] === "save").map((x) => x[2].items[0].caption), ["cat, grey, dog"]);
+  assert.equal(taken.length, 1);
+  assert.match(document.body.textContent, /Tagging was stopped\. Tagged 1 item/);
+  off();
+});
+
+test("A page opened while the set is being sent shows it, and Stop works from there", async () => {
+  const f = fake();
+  f.api.trainRun = async () => ({ run: "send1", state: "queued", message: "Sending 1 of 2 to the backend", loss: [], loss_from: 0, step: 0, total: 50 });
+  const { button, off } = await open(f);
+  button.click();
+  await wait(80);
+  assert.ok(text().includes("Sending 1 of 2"));
+  [...document.querySelectorAll("button")].find((b) => /^Stop/.test(b.textContent.trim())).click();
+  await wait(40);
+  assert.ok(f.calls.some((x) => x[0] === "stop"));
+  off();
+});
+
+const pausedRun = (extra = {}) => ({ run: "r9", set: "cats", state: "paused", step: 4, total: 9, elapsed: 3, message: "", loss: [0.9], loss_from: 0, paused: { reason: "user", step: 4, preview: "cats_preview.safetensors", checkpoint: true }, ...extra });
+
+test("Resume carries on with the set the training began with, also when another set is open", async () => {
+  const f = fake();
+  f.api.trainSets = async () => ({ sets: [{ name: "dogs", count: 2 }, { name: "cats", count: 2 }] });
+  f.api.trainSet = async (name) => ({ ...structuredClone(f.doc), name, settings: { steps: name === "cats" ? 9 : 5, preview_strength: name === "cats" ? 0.7 : 0.2 }, trigger: name });
+  f.api.trainRun = async () => pausedRun();
+  const strengths = [];
+  f.app.runner = { preview: async (o) => { strengths.push(o.strength); return { error: "x" }; } };
+  const { button, off } = await open(f);
+  button.click();
+  await wait(80);
+  click("Preview now").click();
+  await wait(40);
+  assert.deepEqual(strengths, [0.7], "the preview strength is the trained set's");
+  click("Resume").click();
+  await wait(60);
+  const plan = f.calls.find((c) => c[0] === "plan");
+  assert.equal(plan[1], "cats");
+  assert.equal(plan[2].steps, 9);
+  assert.equal(plan[2].trigger, "cats");
+  off();
+});
+
+test("Resume says so when the set of the training is gone, and starts nothing", async () => {
+  const f = fake();
+  f.api.trainSet = async (name) => { if (name === "gone") throw new Error("no such set"); return structuredClone(f.doc); };
+  f.api.trainRun = async () => pausedRun({ set: "gone" });
+  const { button, off } = await open(f);
+  button.click();
+  await wait(80);
+  click("Resume").click();
+  await wait(60);
+  assert.ok(!f.calls.some((c) => c[0] === "plan" || c[0] === "queue"));
+  assert.match(text(), /The set "gone" this training learns from cannot be read any more/);
+  off();
+});
+
+test("Stop during a preview ends only the preview's own run, not a generation the preview waits for", async () => {
+  const f = fake();
+  let cancels = 0, queue = null;
+  f.app.generate = { cancel: () => { cancels += 1; } };
+  f.app.runner = { preview: async ({ wanted, onQueued }) => { if (!queue) return { busy: true, error: "waits" }; onQueued(); await queue; return { error: wanted() ? "x" : "stopped" }; } };
+  f.api.trainRun = async () => pausedRun();
+  const { button, off } = await open(f);
+  button.click();
+  await wait(80);
+  click("Preview now").click();
+  await wait(30);
+  click("Stop").click();
+  await wait(30);
+  [...[...document.querySelectorAll(".cx-modal")].pop().querySelectorAll("button")].find((x) => x.textContent === "Stop").click();
+  await wait(30);
+  assert.equal(cancels, 0, "the person's own generation goes on");
+  off();
+  let finish;
+  queue = new Promise((r) => { finish = r; });
+  const again = await open(f);
+  again.button.click();
+  await wait(80);
+  click("Preview now").click();
+  await wait(30);
+  click("Stop").click();
+  await wait(30);
+  [...[...document.querySelectorAll(".cx-modal")].pop().querySelectorAll("button")].find((x) => x.textContent === "Stop").click();
+  await wait(30);
+  assert.equal(cancels, 1, "a preview that runs is ended");
+  finish();
+  again.off();
+});
+
+test("a backend that restarted during a training ends it on screen, one that is only out of reach does not", async () => {
+  const f = fake();
+  let answer = { run: "r9", set: "cats", state: "training", step: 3, total: 9, elapsed: 3, message: "", loss: [0.9], loss_from: 0 };
+  f.api.trainRun = async () => answer;
+  const { button, off } = await open(f);
+  button.click();
+  await wait(80);
+  answer = { run: "", state: "idle", loss: [], loss_from: 0, no_backend: true };
+  await wait(6300);
+  assert.ok(!text().includes("The backend restarted"));
+  answer = { run: "", state: "idle", loss: [], loss_from: 0 };
+  await wait(5600);
+  assert.ok(text().includes("The backend restarted, so this training ended there."));
+  assert.ok(click("Start training"), "a new one can be started");
+  off();
+});
+
+test("the footer keeps every control in its place: Pause can be used once the run trains, is greyed once pressed, and becomes Resume", async () => {
+  const f = fake();
+  let state = "idle";
+  f.api.trainRun = async (since) => (state === "idle" ? { run: "", state, loss: [], loss_from: 0 } : { run: "r1", state, step: 2, total: 5, elapsed: 4, message: "", loss: [], loss_from: since, ...(state === "paused" ? { paused: { step: 2, preview: "x.safetensors", reason: "asked" } } : {}) });
+  f.api.trainPause = async () => { f.calls.push(["pause"]); };
+  const { button, off } = await open(f);
+  button.click();
+  await wait(60);
+  click("Skip to training").click();
+  await wait(20);
+  const labels = () => [...document.querySelectorAll(".cx-modal button")].map((b) => b.textContent.trim()).slice(-4), at = (n) => [...document.querySelectorAll(".cx-modal button")].slice(-4)[n];
+  assert.deepEqual(labels(), ["Pause", "Stop", "Preview now", "Start training"]);
+  assert.deepEqual([0, 1, 2, 3].map((n) => at(n).disabled), [true, true, true, false]);
+  click("Start training").click();
+  state = "training";
+  await wait(1200);
+  assert.deepEqual(labels(), ["Pause", "Stop", "Preview now", "Training…"]);
+  assert.deepEqual([0, 1, 2, 3].map((n) => at(n).disabled), [false, false, true, true]);
+  at(0).click();
+  await wait(20);
+  assert.equal(at(0).disabled, true, "pressed once");
+  assert.ok(f.calls.some((c) => c[0] === "pause"));
+  state = "paused";
+  await wait(1200);
+  assert.deepEqual(labels(), ["Resume", "Stop", "Preview now", "Start training"]);
+  assert.deepEqual([0, 1, 2, 3].map((n) => at(n).disabled), [false, false, false, true]);
+  off();
+});
+
+test("a run this tab followed is followed again after a reload, with the window closed; another tab leaves it alone", async () => {
+  const once = async (mine) => {
+    const kept = new Map(mine ? [["fp.training.mine", mine]] : []);
+    globalThis.sessionStorage = { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, v) };
+    const f = fake(), made = [];
+    f.app.project = { project: { id: "P" } };
+    f.app.runner = { preview: async (x) => { made.push(x.lora); return { error: "x" }; } };
+    f.api.trainRun = async () => ({ run: "r1", set: "cats", state: "paused", step: 2, total: 5, elapsed: 4, message: "", loss: [], loss_from: 0, paused: { step: 2, preview: "step2.safetensors", reason: "preview" } });
+    const { off } = await open(f);
+    await wait(60);
+    off();
+    return made;
+  };
+  assert.deepEqual(await once("r1"), ["step2.safetensors"]);
+  assert.deepEqual(await once(""), []);
+  assert.deepEqual(await once("older"), []);
+  const real = globalThis.localStorage;
+  globalThis.localStorage = { getItem: (k) => (k === "fp.training.held" ? "r1" : null), setItem() {}, removeItem() {} };
+  assert.deepEqual(await once("r1"), [], "a pause the person pressed during that preview still holds after the reload");
+  globalThis.localStorage = real;
+  delete globalThis.sessionStorage;
+});
+
+test("a set that could not be saved keeps its edits for the next save, and nothing that reads the saved set starts", async () => {
+  const { makeSession } = await import("./state.js");
+  const saved = []; let down = true, reads = 0;
+  const api = { trainSets: async () => ({ sets: [] }), trainSet: async (name) => { reads += 1; return { name, trigger: "", items: [] }; }, trainAdd: async () => assert.fail("added to the older set"),
+    trainSaveSet: async (name, d) => { if (down) throw new TypeError("no network"); saved.push([name, d.trigger]); } };
+  const s = makeSession(api);
+  await s.open("cats");
+  s.edit((d) => { d.trigger = "mycat"; });
+  await assert.rejects(s.stored(), /could not be saved/);
+  await assert.rejects(s.add([]), /could not be saved/);
+  await s.open("dogs"); await s.reload();
+  assert.deepEqual([s.name, s.doc.trigger, reads], ["cats", "mycat", 1]);
+  down = false;
+  await s.stored();
+  assert.deepEqual(saved, [["cats", "mycat"]]);
+  await s.open("dogs");
+  assert.equal(s.name, "dogs");
+});
+
+test("an edit the server refused is told once and does not hold the set open", async () => {
+  const { makeSession } = await import("./state.js");
+  const s = makeSession({ trainSet: async (name) => ({ name }), trainSaveSet: async () => { throw Object.assign(new Error("No such set"), { status: 404 }); } });
+  await s.open("cats");
+  s.edit(() => {});
+  await s.flush();
+  assert.match(s.error, /No such set/);
+  await s.open("dogs");
+  assert.equal(s.name, "dogs");
+});
+
+test("what is typed last is saved when the page closes: a save on its way goes again, a big set asks for a moment", async () => {
+  const { makeSession } = await import("./state.js");
+  const sent = [];
+  const s = makeSession({ trainSet: async () => ({ items: [{ caption: "" }] }), trainSaveSet: (name, doc, keep) => { sent.push([doc.items[0].caption.length, keep]); return new Promise(() => {}); } });
+  await s.open("cats");
+  assert.equal(s.leave(), false);
+  assert.deepEqual(sent, [], "nothing to save");
+  s.edit((d) => { d.items[0].caption = "grey"; });
+  s.flush();                                         // on its way, and never answered
+  assert.equal(s.leave(), false);
+  s.edit((d) => { d.items[0].caption = "x".repeat(70000); });
+  assert.equal(s.leave(), true);
+  assert.deepEqual(sent, [[4, false], [4, true], [70000, false]]);
+});
+
+test("the Training window leaves the field being typed in when the page closes", async () => {
+  const f = fake(), { button, off } = await open(f);
+  button.click(); await wait();
+  f.app.dom.blur();
+  const field = document.createElement("input");
+  let left = 0;
+  field.addEventListener("blur", () => { left += 1; });
+  document.body.append(field); field.focus();
+  window.dispatchEvent(new window.Event("pagehide"));
+  assert.equal(left, 1);
+  field.remove(); off();
+});
+
+test("a training can be paused and stopped while an empty set is open, and with no set at all; deleting its set says what that costs", async () => {
+  for (const sets of [[{ name: "empty", count: 0 }], []]) {
+    const f = fake();
+    f.api.trainSets = async () => ({ sets });
+    f.api.trainSet = async (name) => ({ name, trigger: "", settings: {}, items: [] });
+    f.api.trainRun = async () => ({ run: "r1", set: "empty", state: "training", step: 2, total: 9, loss: [0.4], loss_from: 0, message: "" });
+    f.api.trainDeleteSet = async () => ({ deleted: true });
+    const { button, off } = await open(f);
+    button.click(); await wait(80);
+    click("See results").click(); await wait();
+    click("Prepare a set").click(); await wait();
+    if (sets.length) {
+      click("Delete set").click(); await wait();
+      const ask = [...document.querySelectorAll('[role="dialog"]')].pop();
+      assert.match(ask.textContent, /without it, that training cannot carry on/);
+      click("Cancel", ask).click(); await wait();
+    }
+    click("Skip to training").click(); await wait();
+    assert.deepEqual([click("Pause").disabled, click("Stop").disabled], [false, false]);
+    click("Stop").click(); await wait();
+    assert.ok(f.calls.some((x) => x[0] === "stop") || /Stop/.test([...document.querySelectorAll('[role="dialog"]')].pop().textContent));
+    off(); document.querySelectorAll('[role="dialog"]').forEach((n) => n.remove());
+  }
+});
+
+test("a set name that is not allowed is said while it can still be changed", async () => {
+  const f = fake(), made = [];
+  f.api.trainCreateSet = async (name) => { made.push(name); return { name, items: [], settings: {} }; };
+  const { button, off } = await open(f);
+  button.click(); await wait(80);
+  click("New set").click(); await wait();
+  const ask = [...document.querySelectorAll('[role="dialog"]')].pop(), input = ask.querySelector("input");
+  assert.match(ask.textContent, /up to 60/);
+  for (const [name, says] of [["my/style", /Use letters/], ["x".repeat(61), /Use letters/], ["cats", /already/]]) {
+    input.value = name; click("Create", ask).click(); await wait(5);
+    assert.match(ask.querySelector(".cx-field-error").textContent, says);
+    assert.equal(input.value, name);
+  }
+  assert.deepEqual(made, []);
+  click("Cancel", ask).click(); await wait();
+  off();
+});
+
+test("a rated result is called by its project and its prompt, never by the code its file is named with", async () => {
+  const { nameOfItem, nameOfResult } = await import("./state.js"), { ratedEntry } = await import("./data.js");
+  const code = `${"ab12".repeat(16)}.mp4`;
+  assert.equal(ratedEntry({ media: { filename: code }, label: "liked", project_name: "Trip", prompt_text: "a boat on a lake" }).name, "Trip: a boat on a lake");
+  assert.equal(nameOfResult("Trip", "word ".repeat(20)).length < 60, true);
+  assert.equal(nameOfItem({ name: code, src: {}, caption: "a boat" }), "a boat");
+  assert.equal(nameOfItem({ name: "", src: { kind: "output", filename: code }, caption: "" }), "Result");
+  assert.equal(nameOfItem({ name: "cat.png", src: {} }), "cat.png");
+});
+
+test("a failed run that cannot be carried on stays failed and says why; its record comes back", async () => {
+  const f = fake();
+  f.api.trainRuns = async () => [{ run: "r9", name: "cats", set: "gone", state: "error", steps: 51, total: 60, resumable: true }];
+  f.api.trainRunRecord = async () => ({ run: "r9", state: "error", steps: 51, total: 60, set: "gone", loss: [0.5], error: "boom", resumable: true, settings: {} });
+  f.api.trainSet = async () => { throw new Error("no such set"); };
+  const { button, off } = await open(f);
+  button.click();
+  await wait(60);
+  tab("Results").click();
+  await wait(60);
+  click("Restore and continue").click();
+  await wait(60);
+  assert.match(document.body.textContent, /not carried on: The set "gone"/);
+  assert.ok(click("Restore and continue"), "it can be tried again");
+  assert.doesNotMatch(text(), /Paused at step/);
+  tab("Train").click();
+  await wait(20);
+  assert.ok(!click("Stop") || click("Stop").disabled, "nothing to stop");
+  off();
+});
+
+test("an answer that comes after another set was opened never lands in that one, and an edit made meanwhile stays", async () => {
+  const { makeSession } = await import("./state.js");
+  const sets = { cats: [{ id: "c1" }], dogs: [{ id: "d1" }] }, saved = [];
+  let answer = null;
+  const s = makeSession({ trainSets: async () => ({ sets: [] }), trainSet: async (name) => ({ name, trigger: "", items: sets[name].map((x) => ({ ...x })) }),
+    trainSaveSet: async (name, d) => { saved.push([name, d.trigger, d.items.map((i) => i.id)]); },
+    trainAdd: (name) => new Promise((r) => { answer = () => r({ set: { name, trigger: "", items: [...sets[name], { id: "new" }] }, added: 1 }); }) });
+  await s.open("cats");
+  let adding = s.add([{}]);
+  await wait(5);
+  await s.open("dogs");
+  answer(); await adding;
+  assert.deepEqual([s.name, s.doc.items.map((i) => i.id)], ["dogs", ["d1"]]);
+  adding = s.add([{}]);
+  await wait(5);
+  s.edit((d) => { d.trigger = "mydog"; });
+  answer(); await adding;
+  await s.flush();
+  assert.deepEqual(saved.pop(), ["dogs", "mydog", ["d1", "new"]]);
 });

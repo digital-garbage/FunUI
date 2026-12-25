@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createDom } from "../../shell/dom.js";
 import { setupDom, teardownDom } from "../../composer/tests/_dom.js";
+import { forgetSystem, machine } from "./about.js";
 
 let remote;
 test.before(async () => { setupDom(); ({ remote } = await import("./remote.js")); });
@@ -33,17 +34,17 @@ test("no backend says so, and that everything else still works", async () => {
   assert.ok(!buttons(page).some((b) => b.textContent.includes("Disconnect")));
 });
 
-test("an SSH address is sent as typed, rental ssh line included", async () => {
+test("an SSH address is sent as typed, including a custom port", async () => {
   const sent = [];
   const page = mount({
     backend: async () => ({ phase: "none" }),
     backendConnect: async (t) => { sent.push(t); return { phase: "connected", how: "remote", where: "http://127.0.0.1:5555" }; },
   });
   await later();
-  type(page, "SSH address", "ssh -p 39317 root@ssh1.vast.ai");
+  type(page, "SSH address", "ssh -p 39317 root@ssh1.example.net");
   click(page, "Connect");
   await later();
-  assert.deepEqual(sent[0], { kind: "ssh", host: "root@ssh1.vast.ai", port: 39317 });
+  assert.deepEqual(sent[0], { kind: "ssh", host: "root@ssh1.example.net", port: 39317 });
   assert.ok(page.node.textContent.includes("a remote backend"));
 });
 
@@ -71,8 +72,141 @@ test("a link is used when one is pasted", async () => {
   const sent = [];
   const page = mount({ backend: async () => ({ phase: "none" }), backendConnect: async (t) => { sent.push(t); return { phase: "connected", how: "remote" }; } });
   await later();
-  type(page, "Or a link", "https://a.trycloudflare.com/fun/?key=k");
+  type(page, "Or a link", "https://backend.example.com/fun/?key=k");
   click(page, "Connect");
   await later();
-  assert.deepEqual(sent[0], { kind: "url", address: "https://a.trycloudflare.com/fun/?key=k" });
+  assert.deepEqual(sent[0], { kind: "url", address: "https://backend.example.com/fun/?key=k" });
+});
+
+test("connecting refreshes the machine details shown by About", async () => {
+  forgetSystem();
+  let systems = 0;
+  const api = {
+    system: async () => ({ host: ++systems === 1 ? "old backend" : "new backend" }),
+    backend: async () => ({ phase: "none" }),
+    backendConnect: async () => ({ phase: "connected", how: "remote" }),
+  };
+  const page = mount(api);
+  await later();
+  assert.equal((await machine(api)).host, "old backend");
+  type(page, "SSH address", "root@new-box");
+  click(page, "Connect");
+  await later();
+  assert.equal((await machine(api)).host, "new backend");
+  assert.equal(systems, 2);
+  forgetSystem();
+});
+
+test("reconnecting refreshes the machine details shown by About", async () => {
+  forgetSystem();
+  let systems = 0;
+  const api = {
+    system: async () => ({ host: ++systems === 1 ? "old backend" : "new backend" }),
+    backend: async () => ({ phase: "none", last: "root@new-box" }),
+    backendReconnect: async () => ({ phase: "connected", how: "remote" }),
+  };
+  const page = mount(api);
+  await later();
+  assert.equal((await machine(api)).host, "old backend");
+  click(page, "Reconnect to");
+  await later();
+  assert.equal((await machine(api)).host, "new backend");
+  assert.equal(systems, 2);
+  forgetSystem();
+});
+
+test("disconnecting clears the machine details shown by About", async () => {
+  forgetSystem();
+  let systems = 0;
+  const api = {
+    system: async () => {
+      if (++systems === 1) return { host: "old backend" };
+      throw new Error("no backend connected");
+    },
+    backend: async () => ({ phase: "connected", how: "remote" }),
+    backendDisconnect: async () => ({ phase: "none" }),
+  };
+  const page = mount(api);
+  await later();
+  assert.equal((await machine(api)).host, "old backend");
+  click(page, "Disconnect");
+  await later();
+  assert.equal(await machine(api), null);
+  assert.equal(systems, 2);
+  forgetSystem();
+});
+
+test("a connected backend hides the address, key and link rows and the Connect buttons, leaving only Disconnect", async () => {
+  const page = mount({ backend: async () => ({ phase: "connected", how: "remote", where: "http://127.0.0.1:5555", tried: [] }) });
+  await later();
+  assert.ok(page.node.textContent.includes("Connected to a remote backend"));
+  assert.equal(page.node.querySelectorAll("input").length, 0);
+  assert.deepEqual(buttons(page).filter((b) => !b.closest("[hidden]")).map((b) => b.textContent.trim()), ["Disconnect"]);
+});
+
+test("after Disconnect the form is back with what was typed before", async () => {
+  let phase = "none";
+  const page = mount({
+    backend: async () => ({ phase }),
+    backendConnect: async () => { phase = "connected"; return { phase, how: "remote", where: "x" }; },
+    backendDisconnect: async () => { phase = "none"; return { phase }; },
+  });
+  await later();
+  type(page, "SSH address", "root@box");
+  click(page, "Connect");
+  await later();
+  assert.equal(page.node.querySelectorAll("input").length, 0);
+  click(page, "Disconnect");
+  await later();
+  assert.ok(page.node.querySelectorAll("input").length >= 3);
+  assert.ok([...page.node.querySelectorAll("input")].some((i) => i.value === "root@box"));
+});
+
+test("a remembered remote can be forgotten, so nothing keeps calling a dead server", async () => {
+  let remembered = "root@box over SSH";
+  const page = mount({
+    backend: async () => ({ phase: "none", remembered }),
+    backendForget: async () => { remembered = ""; return { phase: "none", remembered }; },
+  });
+  await later();
+  assert.ok(page.node.textContent.includes("root@box over SSH"));
+  click(page, "Forget the last connection");
+  await later();
+  assert.ok(!buttons(page).some((b) => b.textContent.includes("Forget")));
+  assert.ok(page.node.textContent.includes("Forgotten"));
+});
+
+test("the backend's files show their size, and Clean empties them once confirmed", async () => {
+  let cleaned = 0;
+  const page = mount({ backend: async () => ({ phase: "connected", how: "remote" }), backendStorage: async () => ({ files: 3, bytes: 5 * 2 ** 30 }),
+    cleanBackendStorage: async () => { cleaned += 1; return { removed: 3, freed: 5 * 2 ** 30, files: 0, bytes: 0 }; } });
+  await later();
+  assert.match(page.node.textContent, /5\.0 GB/);
+  click(page, "Clean");
+  await later();
+  assert.equal(cleaned, 0, "asked first");
+  [...document.querySelectorAll(".cx-modal button")].find((b) => b.textContent.trim() === "Clean").click();
+  await later();
+  assert.equal(cleaned, 1);
+  assert.match(page.node.textContent, /Empty/);
+  assert.equal(buttons(page).find((b) => b.textContent.trim() === "Clean").disabled, true);
+});
+
+test("a backend that cannot say how much it keeps shows no such row", async () => {
+  const page = mount({ backend: async () => ({ phase: "connected", how: "remote" }), backendStorage: async () => { throw new Error("Not Found"); } });
+  await later();
+  const clean = buttons(page).find((b) => b.textContent.trim() === "Clean");
+  assert.ok(clean.closest("[hidden]"));
+});
+
+test("while a lost backend is looked for, the page follows how it ends, also when it was cancelled elsewhere", async () => {
+  let state = { phase: "reconnecting", tried: ["http://x stopped answering."] };
+  const page = mount({ backend: async () => state });
+  await later();
+  assert.match(page.node.textContent, /Reconnecting to the last backend/);
+  state = { phase: "none", tried: ["Reconnecting was cancelled."] };
+  await later(1700);
+  assert.doesNotMatch(page.node.textContent, /Reconnecting to the last/);
+  assert.match(page.node.textContent, /No backend is connected/);
+  page.node.remove();
 });

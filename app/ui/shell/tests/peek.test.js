@@ -54,3 +54,20 @@ test("a drag opens it at once and holds it open until the drop; switched off, no
   document.body.dispatchEvent(new window.Event("dragenter", { bubbles: true }));
   assert.equal(isOpen(), false, "off means off");
 });
+
+test("a button held on the timeline (its scrollbar slider) keeps it open while the pointer wanders off or leaves the window", async () => {
+  frame();
+  const root = document.documentElement, isOpen = () => root.classList.contains("fp-peek-open");
+  const peek = createPeek();
+  peek.set(true);
+  point(document.querySelector(".fp-peek-strip")); await wait(300);
+  assert.equal(isOpen(), true);
+  document.getElementById("lane").dispatchEvent(new window.Event("pointerdown", { bubbles: true }));
+  point(document.getElementById("gen"));
+  document.dispatchEvent(new window.Event("pointerout", { bubbles: true }));
+  assert.equal(isOpen(), true, "held open while the slider is dragged");
+  const moved = new window.Event("pointerover", { bubbles: true }); moved.buttons = 0;
+  document.getElementById("gen").dispatchEvent(moved);
+  assert.equal(isOpen(), false, "the button let go where no event reached the page: the next move off the timeline shuts it");
+  peek.set(false);
+});

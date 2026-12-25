@@ -3,7 +3,7 @@ import time
 
 import pytest
 
-from backend.jobs import JobFailed, Queue  # noqa: E402
+from backend.jobs import JobFailed, Queue, RunControl  # noqa: E402
 from shared.manifest import ManifestError  # noqa: E402
 
 SHA = "a" * 64
@@ -208,6 +208,253 @@ def test_a_run_that_ignores_stop_ends_the_server_process(tmp_path):
         assert started.wait(5)
         q.cancel(a.id)
         assert ended.wait(5), "a Stop ignored for the grace time must end the process"
+        assert Queue(tmp_path, runner, "t").get(a.id).state == "cancelled"          # what the restarted server says of it
     finally:
         release.set()
         q.stop()
+
+
+def test_a_growing_result_is_announced_and_gone_when_the_run_ends(tmp_path):
+    seen = []
+
+    def run(job, control):
+        assert control.partial("video", "b" * 64, 20, 100) is None
+        seen.append(dict(job.partial))
+        assert control.partial("video", "c" * 64, 40, 100) == "b" * 64          # the shorter one is handed back to be dropped
+        seen.append(dict(job.partial))
+        return {"video": ["d" * 64]}
+
+    q = Queue(tmp_path, run, "t")
+    q.start()
+    try:
+        a = q.submit(manifest())
+        assert wait(lambda: q.get(a.id).state == "done")
+        job = q.get(a.id)
+        assert job.partial is None and job.results == {"video": ["d" * 64]}
+        assert [(p["frames"], p["n"]) for p in seen] == [(20, 1), (40, 2)]
+        assert "partial" in job.to_public()
+    finally:
+        q.stop()
+
+
+def test_parts_of_a_growing_result_are_listed_in_order_and_replace_nothing(tmp_path):
+    seen = []
+
+    def run(job, control):
+        assert control.partial("video", "a" * 64, 17, 100, part=True) is None
+        assert control.partial("video", "b" * 64, 34, 100, part=True) is None
+        seen.append(dict(job.partial))
+        return {"video": ["d" * 64]}
+
+    q = Queue(tmp_path, run, "t")
+    q.start()
+    try:
+        a = q.submit(manifest())
+        assert wait(lambda: q.get(a.id).state == "done")
+        assert seen[0]["parts"] == ["a" * 64, "b" * 64] and seen[0]["frames"] == 34 and seen[0]["n"] == 2 and "sha" not in seen[0]
+    finally:
+        q.stop()
+
+
+def test_a_waiting_job_whose_plan_was_edited_is_not_run(tmp_path):
+    import json
+    q = Queue(tmp_path, lambda j, c: {}, "t")
+    job = q.submit(manifest(1))
+    path = next((tmp_path / "jobs").glob("*.json"))
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["manifest"]["seed"] = 99
+    path.write_text(json.dumps(data), encoding="utf-8")
+    q2 = Queue(tmp_path, lambda j, c: {}, "t")
+    assert q2.get(job.id).state == "failed" and "changed" in q2.get(job.id).error["reason"]
+
+
+
+def test_a_stop_that_was_answered_does_not_restart_the_server_during_the_next_job(tmp_path):
+    first_started, second_running, stuck = threading.Event(), threading.Event(), threading.Event()
+
+    def runner(job, control):
+        if job.manifest["seed"] == 1:
+            first_started.set()
+            while not control.cancel.is_set():
+                time.sleep(0.01)
+            control.check_cancel()
+        second_running.set()
+        time.sleep(0.6)                        # longer than the grace: the old Stop must not count against this run
+        return {}
+
+    q = Queue(tmp_path, runner, "t")
+    q.WATCH_EVERY, q.CANCEL_GRACE = 0.3, 0.2
+    q.on_stuck = stuck.set
+    a = q.submit(manifest(1))
+    b = q.submit(manifest(2))
+    q.start()
+    try:
+        assert first_started.wait(5)
+        q.cancel(a.id)
+        assert second_running.wait(5)
+        assert wait(lambda: q.get(b.id).state == "done", 5)
+        assert not stuck.is_set()
+    finally:
+        q.stop()
+
+
+def test_a_finished_result_waits_for_room_on_a_full_disk_and_stop_ends_the_wait(tmp_path, monkeypatch):
+    import errno
+    from types import SimpleNamespace
+    from backend.assets import Assets
+    from backend.runner import JobContext
+    monkeypatch.setattr(JobContext, "ROOM_WAIT", 0.02)
+    store, real, room = Assets(tmp_path / "s"), Assets.put, threading.Event()
+
+    def put(self, data, kind=""):
+        if not room.is_set():
+            raise OSError(errno.ENOSPC, "No space left on device")
+        return real(self, data, kind)
+    monkeypatch.setattr(Assets, "put", put)
+
+    def run(job, control):
+        ctx = JobContext(job.id, None, None, None, control, None, store)
+        with pytest.raises(OSError, match="other"):                         # any other trouble is said at once
+            ctx.when_room(lambda: (_ for _ in ()).throw(OSError(errno.EACCES, "other")))
+        tries = []
+        ctx.when_room(lambda: tries.append(1) or (len(tries) < 2 and (_ for _ in ()).throw(ValueError("ffmpeg: No space left on device"))))
+        return {"video": [ctx.save(b"minutes of work", "video/mp4")]}
+    q = Queue(tmp_path / "q", run, "t")
+    q.start()
+    first, second = q.submit(manifest(1)), q.submit(manifest(2))
+    assert wait(lambda: q.jobs[first.id].progress and q.jobs[first.id].progress["stage"] == "disk_full")
+    q.cancel(first.id)
+    assert wait(lambda: q.jobs[first.id].state == "cancelled")
+    assert wait(lambda: q.jobs[second.id].progress and q.jobs[second.id].progress["stage"] == "disk_full")
+    room.set()
+    assert wait(lambda: q.jobs[second.id].state == "done")
+    assert store.path(q.jobs[second.id].results["video"][0]).read_bytes() == b"minutes of work"
+
+
+def test_a_finished_job_is_made_again_after_the_code_changed(tmp_path, monkeypatch):
+    made = []
+
+    def server(code):
+        q = Queue(tmp_path, lambda job, c: made.append(code) or {"picture": [code]}, "t", code=code)
+        q.start()
+        return q
+    for code, want in (("one", ["one"]), ("one", ["one"]), ("two", ["two"])):
+        q = server(code)
+        a = q.submit(manifest())
+        assert wait(lambda: q.get(a.id).state == "done") and q.get(a.id).results == {"picture": want}
+        q.stop()
+    assert made == ["one", "two"]
+
+
+def test_a_crashed_run_says_why_the_server_left(tmp_path, monkeypatch):
+    q = Queue(tmp_path, lambda job, c: {}, "t")
+    job = q.submit(manifest())
+    job.state = "running"
+    q._save(job)
+    monkeypatch.setenv("FUNUI_LAST_EXIT", "it crashed inside native code")
+    assert Queue(tmp_path, lambda job, c: {}, "t").get(job.id).error["reason"].endswith("was running: it crashed inside native code.")
+
+
+def test_what_was_finished_before_a_failure_stays_and_a_refusal_is_marked(tmp_path):
+    def runner(job, control):
+        exc = JobFailed("pick another file", stage="load", module="m", refused=job.manifest["seed"] == 1)
+        exc.results = {"video_parts": ["p"]} if job.manifest["seed"] == 2 else {}
+        raise exc
+    q = Queue(tmp_path, runner, "t")
+    q.start()
+    try:
+        a, b = q.submit(manifest(1)), q.submit(manifest(2))
+        assert wait(lambda: q.get(b.id).state == "failed")
+        assert q.get(a.id).error["refused"] is True and q.get(a.id).results == {}
+        assert "refused" not in q.get(b.id).error and q.get(b.id).results == {"video_parts": ["p"]}
+    finally:
+        q.stop()
+
+
+def test_a_second_attempt_starts_its_growing_result_afresh_and_its_versions_go_on_rising(tmp_path):
+    q = Queue(tmp_path, lambda j, c: {}, "t")
+    job = q.submit(manifest())
+    control = RunControl(q, job)
+    control.partial("video", "a", 10, 30, part=True)
+    control.partial("video", "b", 20, 30, part=True)
+    assert control.begin_again() == ["a", "b"] and job.partial is None
+    control.partial("video", "c", 10, 30, part=True)
+    assert job.partial["parts"] == ["c"] and job.partial["n"] == 3
+
+
+def test_only_the_newest_jobs_hold_what_their_modules_captured(tmp_path, monkeypatch):
+    from backend import jobs as jobs_mod
+    monkeypatch.setattr(jobs_mod, "KEEP_CAPTURES", 2)
+
+    def runner(job, control):
+        job.captures = {"m": {"x": {"data": "big"}}}
+        return {"video": ["v"]}
+    q = Queue(tmp_path, runner, "t")
+    q.start()
+    try:
+        ids = [q.submit(manifest(i)).id for i in range(4)]
+        assert wait(lambda: q.get(ids[-1]).state == "done" and not q.busy())
+        assert [bool(q.get(i).captures) for i in ids] == [False, False, True, True]
+        assert "big" not in (q.dir / f"{ids[0]}.json").read_text()
+    finally:
+        q.stop()
+
+
+def test_a_finished_job_whose_files_were_cleaned_runs_again(tmp_path):
+    kept, runs = {"r"}, []
+    q = Queue(tmp_path, lambda job, c: runs.append(1) or {"picture": ["r"]}, "t", holds=lambda sha: sha in kept)
+    q.start()
+    try:
+        a = q.submit(manifest())
+        assert wait(lambda: q.get(a.id).state == "done")
+        q.submit(manifest())
+        assert len(runs) == 1
+        kept.clear()
+        assert q.submit(manifest()).state == "queued"
+        assert wait(lambda: len(runs) == 2 and q.get(a.id).state == "done")
+    finally:
+        q.stop()
+
+
+def test_a_run_that_was_stopped_early_is_made_again_and_one_being_stopped_is_waited_for(tmp_path):
+    runs, slow = [], threading.Event()
+
+    def runner(job, control):
+        control.soft_ok = job.manifest["seed"] == 1
+        runs.append(job)
+        for part in range(1, 6):
+            if len(runs) in (1, 3):                         # the first run of each request gives its Stop time to arrive
+                slow.set()
+                time.sleep(0.1)
+            if control.soft.is_set():
+                return {"video": [f"{part} of 5"]}
+            control.check_cancel()
+        return {"video": ["whole"]}
+
+    q = Queue(tmp_path, runner, "t")
+    q.start()
+    try:
+        for seed, left in ((1, "done"), (2, "cancelled")):
+            slow.clear()
+            first = q.submit(manifest(seed))
+            assert slow.wait(5)
+            q.cancel(first.id, soft=True)
+            again = q.submit(manifest(seed))                 # Generate, right after Stop
+            assert again is not first and first.state == left
+            assert wait(lambda: again.state == "done") and again.results == {"video": ["whole"]}
+            assert q.submit(manifest(seed)) is again, "a whole result is still its own answer"
+        assert len(runs) == 4
+    finally:
+        q.stop()
+
+
+def test_a_result_that_was_cut_short_is_still_known_as_such_after_a_restart(tmp_path):
+    q = Queue(tmp_path, lambda j, c: (setattr(c, "soft_ok", True), c.soft.set(), {"video": ["part"]})[-1], "t")
+    q.start()
+    try:
+        job = q.submit(manifest())
+        assert wait(lambda: job.state == "done") and job.cut
+    finally:
+        q.stop()
+    later = Queue(tmp_path, lambda j, c: {}, "t")
+    assert later.get(job.id).cut and later.submit(manifest()).state == "queued"

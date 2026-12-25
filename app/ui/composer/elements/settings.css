@@ -11,6 +11,7 @@
   min-inline-size: 0; inline-size: auto; position: static; overflow: hidden;
   background: var(--elev-2); border-inline-end: var(--bw) solid var(--line);
   padding: var(--sp-6) var(--sp-5); gap: var(--sp-5);
+  border-start-start-radius: var(--card-r); border-end-start-radius: var(--card-r);
 }
 .cx-settings-rail .cx-search { inline-size: 100%; }
 .cx-settings-rail .cx-filter-list { gap: var(--sp-1); }
@@ -18,7 +19,9 @@
 .cx-settings-rail .cx-filter-icon { inline-size: var(--sp-9); block-size: var(--sp-9); border-radius: var(--sp-3); font-size: var(--fs-5); margin: 0; }
 .cx-settings-rail .cx-filter-row.cx-on { background: var(--accent); color: var(--on-accent); }
 .cx-settings-rail .cx-filter-row.cx-on .cx-filter-label { font-weight: var(--fw-medium); }
-.cx-settings-rail .cx-filter-gap { block-size: var(--sp-5); }
+
+/* the buttons above the page are all one size */
+.cx-settings-bar :is(.cx-btn, .cx-icon-btn) { inline-size: var(--ctl-h-sm); block-size: var(--ctl-h-sm); border-radius: var(--r-3); }
 
 /* content */
 .cx-settings-content { margin: 0; padding: var(--sp-8) var(--sp-10) var(--sp-10); block-size: 100%; overflow-y: auto; min-inline-size: 0; }
@@ -63,3 +66,51 @@
 .cx-settings-content .cx-group-rows { background: var(--elev-2); border: 0; border-radius: var(--r-5); padding-inline: var(--sp-7); }
 .cx-settings-content .cx-group-rows .cx-settings-row { padding-block: var(--sp-5); border-bottom: var(--bw) solid var(--line); }
 .cx-settings-content .cx-group-rows .cx-settings-row:last-child { border-bottom: 0; }
+
+/* The pane: a bar with back, forward and the page title above the scrolling page. */
+.cx-settings-pane.cx-stack { display: grid; grid-template-rows: auto minmax(0, 1fr); block-size: 100%; min-block-size: 0; min-inline-size: 0; }
+.cx-settings-bar { padding: var(--sp-5) var(--sp-8); border-block-end: var(--bw) solid var(--line); }
+.cx-settings-bar .cx-toolbar { flex-wrap: nowrap; align-items: center; gap: var(--sp-3); }
+.cx-settings-bar .cx-h { font-size: var(--fs-5); font-weight: var(--fw-semibold); margin-inline-start: var(--sp-4); }
+.cx-settings-modal > .cx-modal-head { display: none; }       /* the page bar carries the title and the close button, as in macOS */
+.cx-settings-rail { padding-block-start: var(--sp-7); }
+
+/* In the Settings window a row is the macOS row: label and note on the left, the value or control on the right. */
+.cx-settings-content .cx-inset-rows .cx-settings-row { flex-direction: row; align-items: center; gap: var(--sp-5); }
+.cx-settings-content .cx-inset-rows .cx-settings-control { flex: 0 1 var(--control-col); inline-size: auto; justify-content: flex-end; }
+.cx-settings-content .cx-inset-rows .cx-settings-control:has(> .cx-t) { flex: 1 1 auto; }
+.cx-settings-content .cx-inset-rows .cx-settings-control:has(> .cx-slider) { min-inline-size: min-content; }          /* a long readout widens the column instead of standing out of the card */
+
+/* ---- The Settings window and the editor windows opened from it: the lighter card, fields, dividers and one row height. ----
+   Everything below is limited to those two places; the rest of the app keeps its own look. */
+.cx-settings-modal, .cx-modal-sheet {
+  --card-fill: color-mix(in srgb, var(--text) 6%, var(--elev-2));          /* the card behind a group of rows */
+  --card-field: color-mix(in srgb, var(--text) 10%, var(--elev-2));        /* a field sitting on that card */
+  --seam: color-mix(in srgb, var(--text) 13%, transparent);                /* the line between two rows */
+}
+.cx-settings-modal .cx-inset-rows { --row-pad: var(--sp-8); }
+:is(.cx-settings-modal, .cx-modal-sheet) .cx-inset-rows { background: var(--card-fill); padding-inline: var(--row-pad); }
+.cx-modal-sheet .cx-inset-rows { --row-pad: 0px; background: transparent; padding-inline: 0; }
+:is(.cx-settings-modal, .cx-modal-sheet) .cx-inset-fold { --head-fill: color-mix(in srgb, var(--text) 8%, var(--card-fill)); background: var(--card-fill); }
+:is(.cx-settings-modal, .cx-modal-sheet) .cx-inset-fold > .cx-inset-rows { background: transparent; }       /* an open fold is one card: head and rows share its colour and its corners */
+:is(.cx-settings-modal, .cx-modal-sheet) .cx-inset-head { padding-inline: var(--sp-8); }
+:is(.cx-settings-modal, .cx-modal-sheet) .cx-inset-rows > :not(.cx-settings-row, .cx-toggle-row) { padding: var(--sp-4) 0; }
+:is(.cx-settings-modal, .cx-modal-sheet) .cx-inset-rows > :is(.cx-toggle-row, .cx-link, .cx-settings-row) {
+  box-sizing: border-box; min-block-size: calc(var(--ctl-h-xl) + var(--sp-6)); padding-block: var(--sp-3); display: flex; align-items: center;
+}
+:is(.cx-settings-modal, .cx-modal-sheet) .cx-inset-rows > .cx-toggle-row > label { padding-block: 0; min-block-size: 0; inline-size: 100%; }
+:is(.cx-settings-modal, .cx-modal-sheet) .cx-inset .cx-inset-rows > * { border-bottom: 0; }
+:is(.cx-settings-modal, .cx-modal-sheet) .cx-inset .cx-inset-rows > * + :not(.cx-under, .cx-hint) { border-top: var(--bw) solid var(--seam); }
+:is(.cx-settings-modal, .cx-modal-sheet) :is(.cx-input, .cx-textarea, .cx-select),
+:is(.cx-settings-modal, .cx-modal-sheet) .cx-settings-row :is(.cx-input, .cx-textarea, .cx-select),
+:is(.cx-settings-modal, .cx-modal-sheet) .cx-fieldcard :is(.cx-input, .cx-textarea, .cx-select) { background: var(--card-field); border-color: var(--line); }
+:is(.cx-settings-modal, .cx-modal-sheet) .cx-toggle-track { background: color-mix(in srgb, var(--text) 22%, var(--elev-2)); }
+:is(.cx-settings-modal, .cx-modal-sheet) .cx-toggle-knob { background: var(--text); }
+:is(.cx-settings-modal, .cx-modal-sheet) :is(.cx-dropzone, .cx-dropzone-tile) { background: var(--card-fill); }
+/* older stacks of rows inside the Settings pages: the same height, dividers and inner gap */
+.cx-settings-content .cx-stack > :is(.cx-settings-row, .cx-toggle-row) {
+  background-color: var(--card-fill); padding: var(--sp-3) var(--sp-8); min-block-size: calc(var(--ctl-h-xl) + var(--sp-6)); box-sizing: border-box;
+}
+.cx-settings-content .cx-stack > :is(.cx-settings-row, .cx-toggle-row) + :is(.cx-settings-row, .cx-toggle-row):not(.cx-under) {
+  background-image: linear-gradient(var(--seam), var(--seam)); background-size: calc(100% - 2 * var(--sp-8)) 1px;
+}

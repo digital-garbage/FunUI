@@ -1,7 +1,7 @@
 """Static serving for the app and for module JS.
 
 The resolution is a pure function returning a `Served` value, so the allowlist and
-the traversal guard are testable without aiohttp or a running ComfyUI.
+the traversal guard are testable without aiohttp or a running server.
 """
 
 import hashlib
@@ -25,8 +25,8 @@ NO_STORE = REVALIDATE            # the old name, for callers that only need "not
 IMMUTABLE = {"Cache-Control": "public, max-age=31536000, immutable"}
 IMMUTABLE_SUFFIXES = frozenset({".woff2"})
 
-# Some platforms guess text/plain for .js. With ES modules that is fatal — the
-# browser refuses the module outright — so every type we care about is explicit.
+# Some platforms guess text/plain for .js. With ES modules that is fatal - the
+# browser refuses the module outright - so every type we care about is explicit.
 EXPLICIT_TYPES = {
     ".js": "text/javascript",
     ".css": "text/css",

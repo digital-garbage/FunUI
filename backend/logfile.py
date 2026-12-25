@@ -9,6 +9,7 @@ from pathlib import Path
 KEEP_BYTES = 8 * 1024 * 1024
 MAX_READ = 512 * 1024
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")
+_KEY = re.compile(r"(\?key=)[A-Za-z0-9_\-.~%]+")          # the access key is a password: the link is printed to the terminal, never kept in the log
 
 
 class Tee:
@@ -22,7 +23,7 @@ class Tee:
         if isinstance(text, str) and not text.startswith("\r"):         # progress-bar redraws would fill the file
             try:
                 with self.lock:
-                    self.file.write(_ANSI.sub("", text))
+                    self.file.write(_KEY.sub(r"\1<the key, shown only in the terminal>", _ANSI.sub("", text)))
                     self.file.flush()
             except (OSError, ValueError):
                 pass

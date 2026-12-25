@@ -37,6 +37,29 @@ def make_clip(path, seconds=2.0, size="160x120", rate=25, audio=True, faststart=
     return path
 
 
+def make_sound_window(path, begins, ends, seconds=3.0):
+    """An mp4 of `seconds` whose sound stream itself starts and ends inside the picture, as an editor or a screen recorder writes it."""
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", f"testsrc=duration={seconds}:size=160x120:rate=25",
+                    "-itsoffset", str(begins), "-f", "lavfi", "-i", f"sine=frequency=440:duration={ends - begins}",
+                    "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", str(path)], check=True, capture_output=True)
+    return path
+
+
+def heard(path):
+    """[(from, to)] the seconds in which a file sounds, as a player hears it."""
+    import array
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-vn", "-af", "aresample=first_pts=0", "-ac", "1", "-ar", "8000", "-f", "s16le", "-"],
+                         check=True, capture_output=True).stdout
+    pcm, step, out = array.array("h", raw), 400, []
+    for i in range(0, len(pcm), step):
+        if max(map(abs, pcm[i:i + step])) > 300:
+            if out and abs(out[-1][1] - i / 8000) < 1e-6:
+                out[-1][1] = (i + step) / 8000
+            else:
+                out.append([i / 8000, (i + step) / 8000])
+    return [tuple(x) for x in out]
+
+
 def probe(path):
     """(duration seconds, width, height, has audio) of a real file."""
     import json

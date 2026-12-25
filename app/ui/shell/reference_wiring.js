@@ -9,14 +9,14 @@
  * sent with a run. `unwired` counts references that did not make it into the
  * run -- the pipeline has fewer "assets.reference_N" roles than the scene has
  * references (e.g. added under a bigger preset, then the preset was swapped
- * for a smaller one), two references' roles resolve to the same destination,
- * or a reference's slot is one the caller already assigned to something else
+ * for a smaller one), one slot carries two reference roles, or a reference's
+ * slot is one the caller already assigned to something else
  * (`reservedSlotIds` -- e.g. a slot that also carries the scene's
  * `assets.source_image` role). Any of these silently overwriting or dropping
  * a reference would look like it was used; the caller is the one place that
  * knows this happened and must say so.
  */
-export function wireReferences(mediaIds, slots, reservedSlotIds, pins, kindOf, routeOf, hasSound, leave) {
+export function wireReferences(mediaIds, slots, reservedSlotIds, pins, kindOf) {
   const pool = slots || [];
   const overrides = {};
   const claimed = new Set(reservedSlotIds || []);
@@ -31,32 +31,12 @@ export function wireReferences(mediaIds, slots, reservedSlotIds, pins, kindOf, r
   const noun = { image: "picture", audio: "sound" };
   mediaIds.forEach((mediaId, i) => {
     const at = `assets.reference_${numbers[i]}`;
-    if (leave && leave.has(mediaId)) return;       // numbered like the rest, sent elsewhere (the start of a video-to-video run)
     const what = `${noun[kind(mediaId)] || kind(mediaId)} ${rank(i)}`;
     const slot = pool.find((s) => (s.roles || []).some((r) => r.at === at));
     if (!slot) { unwired += 1; left.push({ id: mediaId, at, what, why: "no slot with that role" }); return; }
-    // Where a reference lands is read off what the target node offers (`routeOf(kind, slot, role)`), numbered per kind:
-    // the model has 9 picture inputs however many slots there are. A picture with no answer from there keeps the
-    // role's own `wireTo`, which the preset declares.
-    const role = slot.roles.find((r) => r.at === at);
-    const k = kind(mediaId);
-    const route = routeOf && routeOf(k, slot, role);
-    if (k !== "image" && !route) { unwired += 1; left.push({ id: mediaId, at, what, why: `this pipeline has no input for ${/^[aeiou]/.test(k) ? "an" : "a"} ${k}` }); return; }
-    const n = rank(i);
-    if (route && n > route.names.length) { unwired += 1; left.push({ id: mediaId, at, what, why: `the model takes only ${route.names.length} ${k}${route.names.length > 1 ? "s" : ""}` }); return; }
-    const wire = route ? { slot: route.slot, input: route.names[n - 1], output: route.output } : role.wireTo && { ...role.wireTo, output: 0 };
-    // A destination can hold one value. Two references claiming the SAME slot or the SAME wire target are
-    // the same failure: the second silently overwrites the first unless it is counted unwired instead.
-    const dest = wire ? `${wire.slot}.${wire.input}` : slot.id;
-    if (claimed.has(slot.id) || claimed.has(dest)) { unwired += 1; left.push({ id: mediaId, at, what, why: "its slot is already taken" }); return; }
+    if (claimed.has(slot.id)) { unwired += 1; left.push({ id: mediaId, at, what, why: "its slot is already taken" }); return; }       // a slot holds one value: a second one would silently replace the first
     claimed.add(slot.id);
-    claimed.add(dest);
-    overrides[slot.id] = { ...overrides[slot.id], media_id: mediaId, ...(k === "image" ? {} : { full: true }) };
-    if (wire) overrides[wire.slot] = { ...overrides[wire.slot], [wire.input]: [slot.id, wire.output] };
-    // A video with a soundtrack also feeds the input paired with its own number (video 1's sound is audio 1).
-    const track = k === "video" && hasSound && hasSound(mediaId) && routeOf && routeOf("videosound", slot, role);
-    if (track && track.names[n - 1]) overrides[track.slot] = { ...overrides[track.slot], [track.names[n - 1]]: [slot.id, track.output] };
-    else if (track) { unwired += 1; left.push({ id: mediaId, at, what, why: "the model has no free input for this video's own sound" }); }
+    overrides[slot.id] = { media_id: mediaId, ...(kind(mediaId) === "image" ? {} : { full: true }) };        // the model reads what the file is
   });
   return { overrides, unwired, left };
 }
@@ -95,25 +75,3 @@ export function sceneReferences(scene, fixed) {
 }
 
 export const MAX_REFERENCES = 16;
-
-const natural = (a, b) => a.localeCompare(b, undefined, { numeric: true });
-
-/**
- * routeFor(kind, target, loader, targetSlot) -> { slot, names, output } | null
- *
- * Where a picked video or sound goes, decided from the nodes themselves: `target` is what the node the
- * picture reference feeds offers ({ inputs: {name: type}, outputs }), `loader` what the reference slot's own node
- * outputs. A video is the picture-typed inputs whose name says video, a sound the audio-typed inputs whose name says
- * audio (not a video's own soundtrack input); the loader's second picture output carries a video's frames, its
- * first audio output the sound. Null when either side has no such place.
- */
-export function routeFor(kind, target, loader, targetSlot) {
-  const inputs = (target && target.inputs) || {}, outs = (loader && loader.outputs) || [];
-  const named = (type, wanted, unwanted) => Object.keys(inputs).filter((name) => {
-    const last = name.split(".").pop().toLowerCase();
-    return inputs[name] === type && last.includes(wanted) && !(unwanted && last.includes(unwanted));
-  }).sort(natural);
-  const names = kind === "image" ? named("IMAGE", "image") : kind === "video" ? named("IMAGE", "video") : kind === "videosound" ? named("AUDIO", "video") : named("AUDIO", "audio", "video");
-  const at = kind === "image" ? outs.indexOf("IMAGE") : kind === "video" ? outs.map((t, i) => (t === "IMAGE" ? i : -1)).filter((i) => i >= 0)[1] : outs.indexOf("AUDIO");
-  return names.length && at >= 0 ? { slot: targetSlot, names, output: at } : null;
-}

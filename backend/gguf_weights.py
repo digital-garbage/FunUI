@@ -40,6 +40,9 @@ def _reader(path):
     try:
         return gguf, gguf.GGUFReader(str(path))
     except Exception as exc:                                  # noqa: BLE001 -- anything the package refuses is a damaged file here
+        if isinstance(exc, IndexError) or "reshape" in str(exc) or "larger dtype" in str(exc):          # the weights its header lists are not all there
+            from .weights import UnfinishedFile
+            raise UnfinishedFile(f"{Path(path).name} is cut short (an unfinished download?).") from None
         raise GGUFError(f"{Path(path).name} cannot be read as a GGUF file ({exc}).") from None
 
 

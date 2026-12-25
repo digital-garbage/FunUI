@@ -3,7 +3,7 @@
 import { composer as c } from "../../composer/composer.js";
 import { accept, suggestionsAt } from "./match.js";
 
-const BOXES = new Set(["Global prompt", "Prompt", "Anchor", "Postfix"]);          // aria-labels of the prompt fields
+export const BOXES = new Set(["Global prompt", "Prompt", "Prefix", "Prefix of this scene", "Postfix"]);          // aria-labels of the prompt fields
 
 export default {
   id: "autocomplete",
@@ -12,7 +12,7 @@ export default {
   setup({ app }) {
     const p = app.project;
     let library = [], fetched = 0, span = null;
-    const refresh = () => { if (Date.now() - fetched > 10000) { fetched = Date.now(); app.api.shortcuts().then((r) => { library = r.shortcuts || []; }).catch(() => {}); } };
+    const refresh = () => { if (Date.now() - fetched > 1000) { fetched = Date.now(); app.api.shortcuts().then((r) => { library = r.shortcuts || []; }).catch(() => {}); } };
     const live = new WeakMap();
 
     function attach(box) {
@@ -42,6 +42,7 @@ export default {
     const offFocus = app.dom.onPage("focusin", onFocus);
 
     app.editorSettings.push(() => c.region.stack({ gap: "sm", children: [
+      c.label.section({ text: "Typing help" }),
       c.toggle.default({ label: "Prompt autocomplete", hint: "Suggest matching shortcuts while you type in the Global prompt and scene prompts. Shows the trigger and its prompt.",
         checked: p.pref("autocomplete", true), onChange: (v) => p.setPref("autocomplete", v) })] }));
     return offFocus;

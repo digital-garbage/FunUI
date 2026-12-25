@@ -74,6 +74,8 @@ class Conn:
         self.sent.append(path.name)
 
     def _request(self, method, path, body=None, headers=None, timeout=30):
+        if path.endswith("/check"):
+            return 404, {}, b"{}"                      # a backend from before this question existed
         if method == "POST":
             self.posted.append(json.loads(body))
             return 200, {}, b'{"run": "abcdef012345"}'
@@ -102,12 +104,109 @@ def test_start_sends_the_media_once_then_the_page_follows_the_backends_record():
                 if snap["run"] == "abcdef012345":
                     break
                 await asyncio.sleep(0.05)
-            assert snap["state"] == "training" and snap["step"] == 2
+            assert snap["state"] == "training" and snap["step"] == 2 and not getattr(backend, "caps_changed", False)
+            conn.snapshot = {**kept, "state": "paused", "paused": {"preview": "p.safetensors"}}
+            await c.get("/api/m/training_lora/run")
+            assert backend.caps_changed is True          # a LoRA file was written: the next run asks for the files again
+            backend.caps_changed = False
+            await c.get("/api/m/training_lora/run")
+            assert backend.caps_changed is False          # once per pause
+            backend.session = None
+            assert (await (await c.get("/api/m/training_lora/run")).json())["no_backend"] is True
     asyncio.run(go())
     assert sorted(conn.sent) == ["0.png", "1.png"] or len(conn.sent) == 2
     body = conn.posted[0]
     assert body["set"] == "cats" and [i["caption"] for i in body["items"]] == ["cat 0", "cat 1"] and all(len(i["asset"]) == 64 for i in body["items"])
     assert body["settings"] == {"steps": 9}
+
+
+def test_settings_the_backend_refuses_are_said_before_anything_is_sent():
+    from backend.training.trainer import TrainError, settings_of
+    make_set()
+
+    class Asked(Conn):
+        def _request(self, method, path, body=None, headers=None, timeout=30):
+            if not path.endswith("/check"):
+                return super()._request(method, path, body, headers, timeout)
+            try:
+                settings_of(json.loads(body)["settings"])
+            except TrainError as exc:
+                return 400, {}, json.dumps({"why": str(exc)}).encode()
+            return 200, {}, b'{"ok": true}'
+    conn = Asked()
+    backend = types.SimpleNamespace(session=types.SimpleNamespace(conn=conn))
+    table = web.RouteTableDef()
+    T.register(table, "", backend, lambda b: caps())
+    bad, _ = T.plan_request("cats", PIPELINE, {"name": "x", "algorithm": "OFT", "rank": 1}, caps())
+    good, _ = T.plan_request("cats", PIPELINE, {"name": "x"}, caps())
+
+    async def go():
+        app = web.Application()
+        app.add_routes(table)
+        async with TestClient(TestServer(app)) as c:
+            got = await c.post("/api/m/training_lora/start", json={"request": bad})
+            assert got.status == 400 and "OFT needs a rank of 2" in (await got.json())["why"] and not conn.sent and not conn.posted
+            assert (await c.post("/api/m/training_lora/start", json={"request": good})).status == 200
+            for _ in range(200):
+                if conn.posted:
+                    break
+                await asyncio.sleep(0.05)
+    asyncio.run(go())
+    assert len(conn.sent) == 2 and len(conn.posted) == 1
+
+
+def test_a_stop_while_the_set_is_sent_means_no_run_and_a_later_one_goes_to_the_backend():
+    import threading
+    make_set()
+    gate, asked = threading.Event(), []
+
+    class Slow(Conn):
+        def upload(self, path, sha=None, should_stop=lambda: False, **_):
+            self.sent.append(path.name)
+            for _ in range(500):
+                if gate.is_set() or should_stop():
+                    return sha
+                gate.wait(0.01)
+
+        def _request(self, method, path, body=None, headers=None, timeout=30):
+            if method == "POST" and not path.endswith("/check"):
+                asked.append(path.rsplit("/", 1)[-1])
+                return 200, {}, b'{"stopped": true}'
+            return super()._request(method, path, body, headers, timeout)
+    conn = Slow()
+    backend = types.SimpleNamespace(session=types.SimpleNamespace(conn=conn))
+    table = web.RouteTableDef()
+    T.register(table, "", backend, lambda b: caps())
+    request, _ = T.plan_request("cats", PIPELINE, {"steps": 9}, caps())
+
+    async def go():
+        app = web.Application()
+        app.add_routes(table)
+        at = "/api/m/training_lora"
+        async with TestClient(TestServer(app)) as c:
+            await c.post(at + "/start", json={"request": request})
+            assert "Sending" in (await (await c.get(at + "/run")).json())["message"]
+            assert await (await c.post(at + "/run/stop", json={})).json() == {"stopped": True}
+            await asyncio.sleep(0.2)
+            assert len(conn.sent) == 1 and not asked                 # the rest stayed here, and the backend was never asked to start
+            gate.set()
+            assert (await c.post(at + "/start", json={"request": request})).status == 200       # nothing is in the way of the next one
+            for _ in range(100):
+                if asked:
+                    break
+                await asyncio.sleep(0.02)
+            await c.post(at + "/run/stop", json={})
+    asyncio.run(go())
+    assert asked == ["start", "stop"]
+
+
+def test_a_failed_sending_is_told_for_a_while_and_then_the_backends_record_counts_again(monkeypatch):
+    s = T.Sending()
+    s.update(s.begin(1), error="no room")
+    assert s.snapshot(9)["state"] == "error" == s.snapshot(9)["state"]
+    now = T.time.time()
+    monkeypatch.setattr(T, "time", types.SimpleNamespace(time=lambda: now + T.ERROR_STAYS + 1))
+    assert s.snapshot(9) is None
 
 
 def test_a_refusal_from_the_backend_is_shown_as_the_runs_error():

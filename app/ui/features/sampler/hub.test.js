@@ -31,7 +31,7 @@ test("the Sampler window shows the pipeline's steps and sampler, and a change sa
   assert.deepStrictEqual(saved, [{ inputs: { sampler: { sampler_name: "dpmpp_2m" } } }]);
 });
 
-test("when the sampler node's options cannot be read, the window says where to change them", async () => {
+test("when the pipeline's options cannot be read, the window says where to change them", async () => {
   const slot = { id: "sampler", node: "S", inputs: { steps: 20 }, roles: [{ at: "generation.sampling", input: "steps", label: "Steps" }] };
   const ps = { slots: () => [slot], activeModules: () => [], useful: () => true, usefulness: () => () => true, currentValues: () => ({}), loading: () => false, loadError: () => null,
     subscribe: () => () => {}, ensureLoaded: async () => {}, save: async () => {} };
@@ -41,7 +41,7 @@ test("when the sampler node's options cannot be read, the window says where to c
   await new Promise((r) => setTimeout(r, 0));
   host.querySelector("button").click();
   await new Promise((r) => setTimeout(r, 0));
-  assert.match(document.body.textContent, /could not be read from the sampler node/);
+  assert.match(document.body.textContent, /could not be read from the pipeline/);
 });
 
 test("typing a value back to what the window opened with is saved, though the window was not redrawn in between", async () => {
@@ -154,7 +154,7 @@ test("a sampling setting that could not be saved is said in the window, not only
   const mod = { id: "sharpen", category: "sampling", settings: { enabled: { type: "bool", default: false, label: "Adjust detail" } } };
   const ps = { slots: () => [], activeModules: () => [mod], useful: () => true, usefulness: () => () => true, currentValues: () => ({}), loading: () => false, loadError: () => null,
     subscribe: () => () => {}, ensureLoaded: async () => {}, save: async () => {}, setModuleValue: async () => {}, settled: async () => true,
-    saveNotes: () => ["Could not save: ComfyUI refused this project's saved pipeline"] };
+    saveNotes: () => ["Could not save: the server refused this project's saved pipeline"] };
   const host = document.createElement("div");
   document.body.append(host);
   hub.setup({ host, app: { pipeline: ps, api: { describeNodes: async () => ({ nodes: {} }) }, on: () => () => {}, actions: null } });
@@ -165,7 +165,7 @@ test("a sampling setting that could not be saved is said in the window, not only
   const box = [...document.querySelectorAll("input[type=checkbox], [role=switch]")].pop();
   box.click();
   await new Promise((r) => setTimeout(r, 10));
-  assert.match(document.body.textContent.replace(before, ""), /Could not save: ComfyUI refused/);
+  assert.match(document.body.textContent.replace(before, ""), /Could not save: the server refused/);
 });
 
 test("each sampling module folds into its own section; steps, sampler and scheduler stay on top", async () => {
@@ -179,6 +179,60 @@ test("each sampling module folds into its own section; steps, sampler and schedu
   await new Promise((r) => setTimeout(r, 0));
   host.querySelector("button").click();
   await new Promise((r) => setTimeout(r, 10));
-  const heads = [...document.querySelectorAll("details.cx-collapsible > summary")].map((x) => x.textContent);
-  assert.deepEqual(heads.slice(-2), ["Sharpen", "STAS (on)"]);
+  const heads = [...document.querySelectorAll("details.cx-inset-fold > summary .cx-inset-name, details.cx-inset-fold > summary .cx-inset-sum")].map((x) => x.textContent);
+  assert.deepEqual(heads.slice(-4), ["Sharpen", "off", "STAS", "on"]);
+});
+
+test("Randomize puts a new random seed into the seed input and stops the fresh seed on every Generate; Use last seed keeps the last one", async () => {
+  const slot = { id: "sampler", node: "S", inputs: { steps: 20, seed: 50 }, roles: [{ at: "generation.sampling", input: "steps", label: "Steps" }, { at: "generation.seed", input: "seed", label: "Seed" }] };
+  const saved = [], prefs = {};
+  const ps = { slots: () => [slot], activeModules: () => [], useful: () => true, usefulness: () => () => true, currentValues: () => ({}), loading: () => false, loadError: () => null,
+    subscribe: () => () => {}, ensureLoaded: async () => {}, save: async (b) => { saved.push(b.inputs.sampler.seed); Object.assign(slot.inputs, b.inputs.sampler); } };
+  const project = { project: { id: "p" }, pref: (k, d) => (k in prefs ? prefs[k] : d), setPref: (k, v) => { prefs[k] = v; } };
+  const api = { describeNodes: async () => ({ nodes: { S: { widgets: [{ name: "steps", type: "INT", min: 1, max: 100 }, { name: "seed", type: "INT", min: 0, max: 9 }] } } }) };
+  const host = document.createElement("div");
+  document.body.append(host);
+  hub.setup({ host, app: { pipeline: ps, api, project, lastRun: { seed: 7 }, on: () => () => {}, actions: null } });
+  await new Promise((r) => setTimeout(r, 0));
+  host.querySelector("button").click();
+  await new Promise((r) => setTimeout(r, 0));
+  const press = (label) => [...document.querySelectorAll("button")].find((b) => b.textContent === label).click();
+  press("Randomize");
+  for (let i = 0; i < 100 && !saved.length; i++) await new Promise((r) => setTimeout(r, 5));      // a loaded machine takes longer than one tick
+  assert.equal(prefs.random_seed, false);
+  assert.ok(Number.isInteger(saved[0]) && saved[0] >= 0 && saved[0] <= 9, `a seed inside the input's range: ${saved}`);
+  press("Use last");
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal(saved[saved.length - 1], 7);
+});
+
+test("Attention steering offers a single switch and confirms a reset of the Taste key in use", async () => {
+  const cleared = [], saved = [];
+  const m = { id: "attention_steering", title: "Attention steering", category: "sampling", kind: "attention_steering",
+    settings: { enabled: { type: "bool", default: false, label: "Attention steering" } } };
+  const ps = { slots: () => [{ id: "model", inputs: { denoiser: "test.safetensors" } }], activeModules: () => [m],
+    usefulness: () => () => true, currentValues: () => ({}), loading: () => false, loadError: () => null,
+    subscribe: () => () => {}, ensureLoaded: async () => {}, setModuleValue: async (...args) => saved.push(args) };
+  const host = document.createElement("div");
+  document.body.append(host);
+  const dispose = hub.setup({ host, app: { pipeline: ps, api: { clearTasteKind: async (...args) => cleared.push(args) }, on: () => () => {}, actions: null } });
+  const wait = () => new Promise((r) => setTimeout(r, 10));
+  const button = (name) => [...document.querySelectorAll("button")].findLast((el) => el.textContent.trim() === name);
+  await wait();
+  host.querySelector("button").click();
+  await wait();
+  assert.ok(button("Delete stored ratings").closest(".cx-toolbar"));
+  const section = button("Delete stored ratings").closest("details");
+  section.open = true;
+  section.querySelector("input[type=checkbox], [role=switch]").click();
+  await wait();
+  assert.deepEqual(saved, [["attention_steering", "enabled", true]]);
+  button("Delete stored ratings").click();
+  await wait();
+  assert.match(document.body.textContent, /Taste key “default”/);
+  assert.equal(cleared.length, 0);
+  button("Delete").click();
+  await wait();
+  assert.deepEqual(cleared, [["default", "attention_steering"]]);
+  dispose();
 });

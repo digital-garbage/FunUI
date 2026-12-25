@@ -1,6 +1,7 @@
 """The prompt enhancer on the backend: the rewrite at the prepare station, and the module's screen calls."""
 
 import logging
+import re
 
 from . import nodes
 
@@ -8,14 +9,6 @@ log = logging.getLogger(__name__)
 ROUTE_KEYS = ()
 _NO_CANCEL = lambda: None            # noqa: E731
 _NO_JOB = lambda: ""                 # noqa: E731
-
-
-def unavailable():
-    try:
-        import transformers  # noqa: F401
-    except ImportError:
-        pass                     # GGUF and ternary models need no transformers; the engine says what a model lacks
-    return None
 
 
 def routes():
@@ -27,6 +20,8 @@ def prepare(run) -> None:
     from .nodes import enhance_prompt
     text = str(run.values.get("prompt") or "")
     if not text.strip():
+        if run.settings.get("enabled"):
+            run.note("the scene has no text, so there was nothing to rewrite")
         return
     settings = {k: v for k, v in run.settings.items() if k != "text"}
     for name, said in (("video_length", length_text(run.values)), ("aspect_ratio", aspect_text(run.values))):
@@ -43,8 +38,11 @@ def prepare(run) -> None:
             run.ctx.briefing(None)
     nodes.SEND = send
     run.values["_pictures"] = None
+    settings = {k: v for k, v in settings.items() if k not in ("use_comfy", "encoder_family", "revision_prompt")}       # older projects saved them
+    if settings.get("enabled"):
+        log.info("Prompt enhancer: rewriting the prompt")
     try:
-        out, status = enhance_prompt(text, **settings, **_pictures(run))
+        out, status = enhance_prompt(text, **{**settings, "kind": _kind(run)}, image=_pictures(run) if settings.get("enabled") and settings.get("use_image", True) else None, markup=_reads_markup(run))
     except Exception as exc:                                      # noqa: BLE001 -- the prompt must still go through
         from backend.jobs import Cancelled
         if isinstance(exc, Cancelled):
@@ -55,6 +53,14 @@ def prepare(run) -> None:
         nodes.CANCEL, nodes.SEND, nodes.JOB, nodes.LOCAL = _NO_CANCEL, None, _NO_JOB, None       # this job is over: a later chat or Helper request is not its business
     run.values["prompt"] = out
     run.note(status if out == text else f"rewrote the prompt ({status})")
+
+
+def _kind(run) -> str:
+    from .enhance import kind_of
+    model = getattr(run.ctx, "model", None)
+    media = run.values.get("media") or {}
+    has_picture = any(media.get(role) for role in media if role == "source_image" or re.fullmatch(r"reference_\d+", role))
+    return kind_of(model.outputs, model.traits, has_picture) if model else "video"
 
 
 def length_text(values: dict) -> str:
@@ -79,12 +85,30 @@ def aspect_text(values: dict) -> str:
     return f"{a}:{b} {'landscape' if w > h else 'portrait' if h > w else 'square'}"
 
 
-def _pictures(run) -> dict:
-    """The pictures the job carries, for a model that sees them (the first four)."""
+def _reads_markup(run) -> bool:
+    """Whether a module of this run reads (word:1.5) and [a|b]; without one they are plain text."""
+    return any(module == "prompt_markup" for _station, module, *_rest in getattr(getattr(run.ctx, "stations", None), "steps", ()))
+
+
+def _pictures(run) -> list:
+    """The pictures the job carries, for a model that sees them; clips and sounds are left out. None when there is no picture.
+    Reference pictures go before a first and a last frame: a clip that has any is described from those alone, numbered as its prompt numbers them.
+    A model that makes pictures counts the picture to edit as its first one, so there all of them are shown.
+    The previous scene's last frame comes after the scene's own when the person wants it shown, as the video model counts it, and is left out when not."""
+    from PIL import UnidentifiedImageError
+
+    from backend import pictures
     media = run.values.get("media") or {}
-    out = {}
-    names = ("image", "image_2", "image_3", "image_4")
-    for name, item in zip(names, [m for role in ("source_image", *[f"reference_{n}" for n in range(1, 10)]) for m in (media.get(role) or [])[:1]]):
-        from backend import pictures
-        out[name] = pictures.load(run.ctx.assets.path(item["sha256"]))
-    return out
+    frames, references = ["source_image", "last_image"], sorted((r for r in media if re.fullmatch(r"reference_\d+", r)), key=lambda r: int(r.rsplit("_", 1)[1]))
+    carried = [r for r in references if (media.get(r) or [{}])[0].get("carried") is True]
+
+    def load(roles):
+        out = []
+        for item in [m for role in roles for m in (media.get(role) or [])[:1]]:
+            try:
+                out.append(pictures.load(run.ctx.assets.path(item["sha256"])))
+            except UnidentifiedImageError:                    # a clip or a sound
+                continue
+        return out
+    own = load([r for r in references if r not in carried])
+    return (load(frames) if not own or not run.values.get("frames") else []) + own + (load(carried) if run.settings.get("last_frame") is True else []) or None

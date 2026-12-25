@@ -21,7 +21,7 @@ export async function mountAll(manifest) {
   const hidden = [];
 
   for (const spec of manifest.modules || []) {
-    // Nothing to render. A module may exist purely to contribute ComfyUI nodes
+    // Nothing to render. A module may exist purely to contribute the backend nodes
     // (a loader, a model's compatibility module), and those have no panel and
     // no mount. Skipping is not hiding: there is no failure to report.
     if (!Object.keys(spec.settings || {}).length) continue;

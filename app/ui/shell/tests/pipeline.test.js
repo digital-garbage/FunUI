@@ -11,7 +11,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { check, load, describe, search } from "../pipeline.js";
+import { check, load, describe } from "../pipeline.js";
 
 function fetchRecording(response = { slots: [], refused: [], incomplete: [], queueable: true }) {
   const calls = [];
@@ -93,7 +93,3 @@ test("describe asks nothing for an empty list, and answers by class name", async
   assert.deepEqual(await describe(["A", "B"], { fetch: real }), { A: { node: "A" }, B: null });
 });
 
-test("search answers with nodes and a total even when the server sends neither", async () => {
-  const fetch = async () => ({ ok: true, json: async () => ({}) });
-  assert.deepEqual(await search("x", { fetch }), { nodes: [], total: 0 });
-});

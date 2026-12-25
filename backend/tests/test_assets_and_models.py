@@ -149,7 +149,8 @@ def test_model_cache_drops_the_oldest(tmp_path):
     a = cache.add("a", "A", {"unet": torch.nn.Linear(2, 2)})
     assert cache.get("a")[0] == "A" and a["unet"] in mem.parts
     cache.add("b", "B", {"unet": torch.nn.Linear(2, 2)})
-    assert cache.get("a") is None and a["unet"] not in mem.parts and len(mem.parts) == 1
+    assert a["unet"] not in mem.parts and len(mem.parts) == 1          # adding "b" pushed "a" out
+    assert cache.get("c") is None and not mem.parts                     # a model about to load takes the room first: "b" goes before "c" is built
 
 
 def test_model_cache_registers_all_parts_or_none():
@@ -188,3 +189,152 @@ def test_a_file_put_in_a_model_folder_after_the_start_is_listed_on_the_next_look
     assert lib.refresh(max_age=0) is True
     assert [f["name"] for f in lib.listing()] == ["h3-q4.gguf"] and lib.listing()[0]["kind"] == "denoiser"
     assert lib.refresh(max_age=3600) is False             # a look a moment ago is not repeated for every request
+
+
+def test_a_torch_adapter_is_listed_as_a_spark_adapter_and_never_as_a_lora(tmp_path):
+    (tmp_path / "models" / "loras").mkdir(parents=True)
+    (tmp_path / "models" / "spark").mkdir(parents=True)
+    (tmp_path / "models" / "loras" / "adapter.pt").write_bytes(b"a")
+    (tmp_path / "models" / "spark" / "second.pt").write_bytes(b"b")
+    (tmp_path / "models" / "loras" / "plain.safetensors").write_bytes(b"c")
+    (tmp_path / "models" / "vae").mkdir()
+    (tmp_path / "models" / "vae" / "not_a_vae.pt").write_bytes(b"d")
+    lib = Library(tmp_path / "models", tmp_path / "state", guess_comfy=False)
+    got = {f.name: f.kind for f in lib.scan()}
+    assert got == {"adapter.pt": "spark_adapter", "second.pt": "spark_adapter", "plain.safetensors": "lora"}
+
+
+def test_small_pickable_files_are_hashed_before_the_big_checkpoints(tmp_path):
+    from backend.model_files import Library
+    (tmp_path / "models" / "checkpoints").mkdir(parents=True)
+    (tmp_path / "models" / "spark").mkdir(parents=True)
+    (tmp_path / "models" / "checkpoints" / "base.safetensors").write_bytes(b"x" * 100)
+    (tmp_path / "models" / "spark" / "adapter.pt").write_bytes(b"y" * 500)
+    lib = Library(tmp_path / "models", tmp_path / "state", guess_comfy=False)
+    lib.scan()
+    order = []
+    lib.hash = lambda f: order.append(f.path.name)
+    lib.hash_all()
+    assert order == ["adapter.pt", "base.safetensors"]
+
+
+def test_a_weight_stored_as_integers_is_not_quietly_cast_to_floats():
+    import torch
+    import pytest
+    from backend import weights
+    module = torch.nn.Linear(2, 2)
+    state = {k: v.clone() for k, v in module.state_dict().items()}
+    state["weight"] = torch.tensor([[100, -100], [50, 3]], dtype=torch.int8)
+    with pytest.raises(weights.WeightsError, match="stored as"):
+        weights.assign(module, state, "test")
+
+
+def test_two_files_of_one_name_can_be_told_apart_and_a_copy_is_listed_once(tmp_path):
+    models, other = tmp_path / "models", tmp_path / "other"
+    _safetensors(models / "loras" / "a" / "x.safetensors", 4)
+    _safetensors(models / "loras" / "b" / "x.safetensors", 8)
+    _safetensors(other / "loras" / "a" / "x.safetensors", 16)
+    _safetensors(models / "loras" / "copy" / "x.safetensors", 4)
+    lib = Library(models, tmp_path / "state", guess_comfy=False, also=[other])
+    lib.scan()
+    lib.hash_all()
+    listed = lib.listing()
+    names = [f["name"] for f in listed]
+    assert len(names) == 3 == len(set(names)) and all(n.endswith("/x.safetensors") for n in names)
+    assert len({f["sha256"] for f in listed}) == 3
+    assert all(f.sha256 == shown["sha256"] for f, shown in lib.named())
+
+
+def test_a_file_added_later_never_takes_over_the_name_another_was_picked_by(tmp_path):
+    models, other = tmp_path / "models", tmp_path / "other"
+    _safetensors(other / "text_encoders" / "q.safetensors", 4)
+    lib = Library(models, tmp_path / "state", guess_comfy=False, also=[other])
+
+    def listed():
+        lib.scan(), lib.hash_all()
+        return lib.listing()
+    first = listed()[0]
+    assert first["name"] == "q.safetensors"
+    _safetensors(models / "text_encoders" / "q.safetensors", 8)
+    both = {f["name"]: f for f in listed()}
+    assert sorted(both) == ["models/text_encoders/q.safetensors", "other/text_encoders/q.safetensors"]
+    assert both["other/text_encoders/q.safetensors"]["sha256"] == first["sha256"] and all("q.safetensors" in f["also"] for f in both.values())
+    (models / "text_encoders" / "q.safetensors").unlink()
+    alone = listed()
+    assert [f["name"] for f in alone] == ["q.safetensors"] and "other/text_encoders/q.safetensors" in alone[0]["also"]
+
+
+def test_a_file_cut_short_fits_no_model(tmp_path):
+    from backend import identify
+    path = tmp_path / "m.safetensors"
+    _safetensors(path, 64)
+    whole = path.read_bytes()
+    for kept in (len(whole) - 10, 20, 4):                    # cut in the weights, in the header, and in its first bytes
+        path.write_bytes(whole[:kept])
+        assert identify.fits(path, "denoiser") == []
+
+
+def test_a_gguf_cut_short_fits_no_model(tmp_path):
+    gguf = pytest.importorskip("gguf")
+    import numpy as np
+    from backend import identify
+    path = tmp_path / "m.gguf"
+    w = gguf.GGUFWriter(str(path), "test")
+    w.add_tensor("a.weight", np.ones((64, 64), dtype=np.float16))
+    w.add_tensor("b.weight", np.ones((64, 64), dtype=np.float16))
+    w.write_header_to_file()
+    w.write_kv_data_to_file()
+    w.write_tensors_to_file()
+    w.close()
+    path.write_bytes(path.read_bytes()[:-5000])
+    assert identify.fits(path, "denoiser") == []
+
+
+def test_a_result_that_cannot_be_stored_leaves_nothing_behind(tmp_path, monkeypatch):
+    import backend.assets as mod
+    a = Assets(tmp_path)
+
+    def full(*_a):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(mod.os, "replace", full)
+    with pytest.raises(OSError):
+        a.put(b"data")
+    assert not list(tmp_path.rglob("*.tmp"))
+
+
+def test_pieces_of_a_run_that_ended_with_the_server_go_at_the_next_start(tmp_path):
+    from types import SimpleNamespace
+    from backend.__main__ import build
+    from backend.assets import Assets
+    from backend.jobs import Cancelled, Job, Queue
+    from backend.runner import JobContext, Runner
+    assets = Assets(tmp_path)
+    queue = Queue(tmp_path / "state", None, "1")
+    held = {}
+
+    def control(job):
+        def partial(kind, sha, frames, total, part=False):
+            job.partial = {"parts": [*((job.partial or {}).get("parts") or []), sha]}
+        return SimpleNamespace(partial=partial)
+
+    def piece(job, data):
+        ctx = JobContext.__new__(JobContext)
+        ctx.assets, ctx.control = assets, control(job)
+        return ctx.partial(data, "video", 1, 3, part=True)
+    cut, done, stopped = Job("cut", {}), Job("done", {}), Job("stopped", {})
+    lost, shared = piece(cut, b"cut off"), piece(cut, b"in a finished one too")
+    runner = Runner(None, assets, "cpu")
+    runner._call = lambda job, control: {"video_parts": [piece(job, b"whole"), shared]}
+    done.results, done.state = runner(done, None), "done"
+    queue._save(done)
+
+    def cancelled(job, control):
+        held["sha"] = piece(job, b"stopped")
+        raise Cancelled()
+    runner._call = cancelled
+    with pytest.raises(Cancelled):
+        runner(stopped, None)
+    assert not assets.has(held["sha"]) and assets.has(lost)
+    server = build(tmp_path, guess_comfy=False, device="cpu")
+    assert not server.assets.has(lost) and all(server.assets.has(sha) for sha in done.results["video_parts"])
+    assert not list(assets.unfinished.iterdir())

@@ -1,5 +1,8 @@
 """The enhancer's own transformers engine: how it reads any model's thinking and tool calls, and that a model streams through it."""
 
+import threading
+import time
+
 import pytest
 
 pytest.importorskip("transformers")
@@ -139,7 +142,7 @@ def test_the_rewrite_can_come_from_the_engine_and_a_missing_model_hands_the_prom
     assert "could not load" not in str(nodes.RUNS[-1].get("status"))                      # a loaded model serves; a different pick waits for the Load button
     tiny.model = None                                                                    # with nothing loaded, the pick is loaded for the request
     missing = _exec(None, "a fox", enabled=True, engine_model="not/a model", max_length=10)
-    assert missing.args[0] == "a fox" and "could not load the engine model" in nodes.RUNS[-1]["status"]
+    assert missing.args[0] == "a fox" and "could not load the model" in nodes.RUNS[-1]["status"]
 
 
 # --- a single-file fp8 checkpoint ----------------------------------------------
@@ -662,7 +665,7 @@ def test_a_model_is_named_short_in_the_status():
 def test_comfy_stop_cancels_a_rewrite_but_not_chat(monkeypatch):
     from engine.modules.prompt_enhancer import engine as eng
     stopped = {"on": False}
-    monkeypatch.setattr(eng, "comfy_interrupted", lambda: stopped["on"])
+    monkeypatch.setattr(eng, "job_stopped", lambda: stopped["on"])
     rewrite, chat = eng.Cancel(True), eng.Cancel(False)
     assert not rewrite.is_set() and not chat.is_set()
     stopped["on"] = True
@@ -759,7 +762,7 @@ def test_a_helper_model_without_tool_calls_works_through_tool_blocks_in_its_answ
 
     def fake(clip, text, **kw):
         asked.append(text)
-        assert "TOOL: set_clip_length" in kw["system_extra"]                                  # the text-mode instructions went in
+        assert "TOOL: set_clip_length" in kw["helper_text"]                                  # the text-mode instructions went in
         if len(asked) == 1:
             return 'TOOL: set_clip_length\n{"seconds": 6, "reason": "asked"}\nEND_TOOL', "ok", [], [], ""
         return "Clip length is 6 seconds now.", "ok", [], [], ""
@@ -1171,7 +1174,7 @@ def test_the_stop_button_ends_a_working_request_and_a_new_message_interrupts_and
         return "ok", "ok", [], [], ""
     monkeypatch.setattr(nodes.en, "converse", fake)
     results = {}
-    first = threading.Thread(target=lambda: results.setdefault("a", nodes.chat_reply("h:s", "first", engine_model="tiny", max_length=8, do_sample=False)))
+    first = threading.Thread(target=lambda: results.setdefault("a", nodes.chat_reply("h:s", "first", engine_model="tiny", max_length=8, do_sample=False, helper={"sheet": "x", "scenes": 1})))
     first.start()
     assert started.wait(5)
     assert nodes.stop_chat("h:s") is True
@@ -1183,10 +1186,10 @@ def test_the_stop_button_ends_a_working_request_and_a_new_message_interrupts_and
     # a new message while one is still working: that one is stopped, and the new one reads it together with the new message
     seen.clear()
     started.clear(), release.clear()
-    second = threading.Thread(target=lambda: results.setdefault("b", nodes.chat_reply("h:s", "second", engine_model="tiny", max_length=8, do_sample=False)))
+    second = threading.Thread(target=lambda: results.setdefault("b", nodes.chat_reply("h:s", "second", engine_model="tiny", max_length=8, do_sample=False, helper={"sheet": "x", "scenes": 1})))
     second.start()
     assert started.wait(5)
-    third = threading.Thread(target=lambda: results.setdefault("c", nodes.chat_reply("h:s", "third", engine_model="tiny", max_length=8, do_sample=False)))
+    third = threading.Thread(target=lambda: results.setdefault("c", nodes.chat_reply("h:s", "third", engine_model="tiny", max_length=8, do_sample=False, helper={"sheet": "x", "scenes": 1})))
     third.start()
     release.set()
     second.join(5), third.join(5)
@@ -1275,6 +1278,12 @@ def test_a_call_whose_closing_marker_never_comes_is_still_a_call():
     cut = []
     list(eng.Engine._pieces(["<|tool_call>call:edit_scene{scene:1,te"], eng.Splitter(d), cut, d))                                  # cut off by the length limit: told as unreadable, not dropped
     assert cut and cut[0]["name"] == "edit_scene" and cut[0].get("unreadable")
+    json_like = eng.Dialect("json", call_open="<c>", call_close="</c>", parse=eng._json_call)
+    for written, read in (('<c>{"name": "edit_scene", "arguments": {"scene": 1, "text": "a red fox runs thr', False), ('<c><function=edit_scene><parameter=text>a red fox runs thr', False),
+                          ('<c>{"name": "edit_scene", "arguments": {"scene": 1}}', True), ('<c><function=edit_scene><parameter=scene>1</parameter></function>', True)):
+        cut = []
+        list(eng.Engine._pieces([written], eng.Splitter(json_like), cut, json_like))
+        assert len(cut) == 1 and ("unreadable" not in cut[0]) is read, written          # half a text is never taken for the whole one
 
 
 def _llama_that_writes(tokens):
@@ -1571,16 +1580,42 @@ def test_a_gguf_that_cannot_fit_the_card_is_refused_instead_of_aborting_the_proc
     f.write_bytes(b"x" * 1000)
     monkeypatch.setattr(gguf, "weight_bytes", lambda path, projector="": 30 * 2 ** 30)
     freed, said = [], []
-    monkeypatch.setattr(gguf, "FREE_CARD", lambda: freed.append(1))
+    monkeypatch.setattr(gguf, "FREE_CARD", lambda needed: freed.append(needed // 2 ** 30))
     monkeypatch.setattr(torch.cuda, "empty_cache", lambda: None)
     monkeypatch.setattr(torch.cuda, "mem_get_info", lambda *a: (10 * 2 ** 30, 24 * 2 ** 30))
     with pytest.raises(RuntimeError, match="only 10 of 24 GB"):
         gguf.make_room(str(f), "", said.append)
-    assert freed == [1]                                                  # the backend let go of its models first
+    assert freed == [32]                                                 # the backend let go of its models first
     monkeypatch.setattr(torch.cuda, "mem_get_info", lambda *a: (40 * 2 ** 30, 48 * 2 ** 30))
     freed.clear()
     gguf.make_room(str(f), "", said.append)
     assert freed == []                                                   # room enough: nothing touched
+
+
+def test_a_safetensors_model_gets_the_room_of_the_backends_models_before_it_goes_to_the_card(monkeypatch, tmp_path):
+    import torch
+    from engine.modules.prompt_enhancer import engine as eng, fp8, gguf
+    f = tmp_path / "m.safetensors"
+    with open(f, "wb") as out:
+        out.truncate(9 * 2 ** 30)                                        # a file with a hole: no disk is used
+    order, room = [], [10 * 2 ** 30]
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "empty_cache", lambda: None)
+    monkeypatch.setattr(torch.cuda, "mem_get_info", lambda *a: (room[0], 24 * 2 ** 30))
+    monkeypatch.setattr(gguf, "FREE_CARD", lambda needed: order.append(needed // 2 ** 30))
+    monkeypatch.setattr(fp8, "build", lambda *a, **k: order.append("built") or torch.nn.Linear(1, 1))
+    monkeypatch.setattr("transformers.AutoTokenizer.from_pretrained", lambda folder: object())
+    e = eng.Engine()
+    monkeypatch.setattr(e, "_fetch", lambda source: (str(tmp_path), str(f)))
+    e.load("a/b::m.safetensors")
+    assert order == [11, "built"]                                        # 9 GB and 2 to work in, asked for before the weights go over
+    order.clear()
+    e.load("a/b::m.safetensors", precision="bf16")
+    assert order == [20, "built"]                                        # widened, the same file takes twice its size
+    order.clear()
+    room[0] = 24 * 2 ** 30
+    e.load("a/b::m.safetensors", precision="fp8")
+    assert order == ["built"]                                            # room enough: nothing touched
 
 
 def test_a_llama_build_that_dies_in_the_trial_process_is_an_error_not_a_dead_comfyui(monkeypatch, tmp_path):
@@ -1795,3 +1830,126 @@ def test_a_thrown_away_round_takes_back_only_what_it_wrote():
     live.discard(rid, answer=len("stuck stuck"), thinking=3)
     run = live.runs[rid]
     assert run["answer"] == "Round zero. " and run["thinking"] == ""
+
+
+def test_nothing_is_installed_until_the_person_says_yes(monkeypatch):
+    import importlib.util
+    from engine.modules.prompt_enhancer import gguf
+    gguf.ALLOWED.clear()
+    ran = []
+    monkeypatch.setattr(gguf, "wheel_index", lambda: ("https://x/cu124", True))
+    monkeypatch.setattr(importlib.util, "find_spec", lambda name, *a: None)
+    monkeypatch.setattr(gguf.subprocess, "Popen", lambda *a, **k: ran.append(a))
+    with pytest.raises(gguf.NeedsInstall) as asked:
+        gguf.ensure_llama()
+    assert not ran and "llama-cpp-python" in asked.value.what and "permission" in str(asked.value)
+    with pytest.raises(gguf.NeedsInstall):
+        gguf._pip(["x"], lambda t: None, "installing x")
+    assert not ran
+
+
+def test_a_load_that_wants_an_install_says_so_and_the_yes_route_loads_it_again(monkeypatch):
+    import asyncio
+    from engine.modules.prompt_enhancer import engine as eng, gguf, routes
+    e = eng.Engine()
+    e.install_needed = {"what": "llama-cpp-python", "source": "a/b", "precision": "auto"}
+    assert e.status()["install_needed"]["what"] == "llama-cpp-python"
+    started = []
+    monkeypatch.setattr(eng.ENGINE, "install_needed", {"what": "x", "source": "a/b", "precision": "fp8"})
+    monkeypatch.setattr(eng.ENGINE, "load_async", lambda source, precision="auto": started.append((source, precision)) or True)
+    gguf.ALLOWED.clear()
+    _name, rows = routes.routes()
+    handler = next(fn for m, path, fn in rows if path.endswith("/engine/allow_install"))
+    answer = asyncio.run(handler(None))
+    assert gguf.ALLOWED.is_set() and started == [("a/b", "fp8")] and eng.ENGINE.install_needed is None
+    assert b'"ok": true' in answer.body
+
+
+def test_stop_of_the_job_ends_a_rewrite_and_prismml_asks_before_it_fetches_anything(monkeypatch):
+    from engine.modules.prompt_enhancer import engine as eng, gguf, nodes, prism
+    def stop():
+        raise RuntimeError("stopped")
+    monkeypatch.setattr(nodes, "CANCEL", stop)
+    assert eng.Cancel(interruptible=True).is_set() and not eng.Cancel(interruptible=False).is_set()
+    monkeypatch.setattr(nodes, "CANCEL", lambda: None)
+    assert not eng.Cancel(interruptible=True).is_set()
+    gguf.ALLOWED.clear()
+    ran = []
+    monkeypatch.setattr(prism, "server_exe", lambda root: "")
+    monkeypatch.setattr(prism, "_run", lambda *a, **k: ran.append(a) or (True, ""))
+    with pytest.raises(gguf.NeedsInstall) as asked:
+        prism.ensure_server(lambda t: None)
+    assert not ran and "PrismML" in asked.value.what
+
+
+def test_tool_calls_left_when_the_rounds_ran_out_are_said_instead_of_done(tiny, comfyui, monkeypatch):
+    from engine.modules.prompt_enhancer import engine as eng, nodes
+    monkeypatch.setattr(nodes, "ENGINE", tiny)
+    monkeypatch.setattr(tiny.tok, "chat_template", "tools {{ tools }}", raising=False)
+    monkeypatch.setattr(eng, "dialect_for", lambda *a, **k: type("D", (), {"call_open": "<c>"})())
+    nodes.CONVOS.clear()
+
+    def stream(messages, **kw):
+        call = {"name": "find_settings", "args": {"query": "x"}}
+        yield {"kind": "call", "call": call}
+        yield {"kind": "end", "calls": [call], "tokens": 1, "tps": 1.0}
+    monkeypatch.setattr(tiny, "stream", stream, raising=False)
+    out = nodes.chat_reply("h:rounds", "what can be set?", engine_model="tiny", max_length=8, on_event=lambda ev: None, helper={"sheet": "x", "scenes": 1})
+    assert out["ok"] and "Stopped after 4 rounds" in out["reply"] and "not done" in out["reply"]
+    clip = eng.EngineClip(tiny, handler=lambda call: "ok", tools=[{}])
+    clip.run("", "hi")
+    assert clip.unfinished
+
+
+def test_stop_does_not_wait_for_the_first_download_of_the_model(monkeypatch):
+    e, go, stopped = eng.Engine(), threading.Event(), threading.Event()
+
+    class Stopped(Exception):
+        pass
+
+    def check():
+        if stopped.is_set():
+            raise Stopped()
+    fetched = []
+
+    def fetch(source):
+        assert e._job().source == source                              # the progress still reaches the page
+        go.wait(20)
+        fetched.append(source)
+        raise ValueError("the stand-in holds no model")
+    monkeypatch.setattr(e, "_fetch", fetch)
+    threading.Timer(0.3, stopped.set).start()
+    began = time.time()
+    with pytest.raises(Stopped):
+        e.serve("owner/name", check=check)
+    assert time.time() - began < 5 and not fetched
+    assert e.status()["phase"] == "idle" and e.status()["loading"] is None and not e.lock.locked()
+    go.set()
+    for _ in range(100):
+        if fetched:
+            break
+        time.sleep(0.02)
+    assert fetched == ["owner/name"], "the download goes on, so the next run finds the files"
+    stopped.clear()
+    with pytest.raises(ValueError, match="stand-in"):
+        e.serve("owner/name", check=check)
+    assert e.status()["phase"] == "error"
+
+
+def test_a_job_stopped_during_the_download_ends_as_stopped_and_not_as_a_failed_model(monkeypatch):
+    from backend.jobs import Cancelled
+    from engine.modules.prompt_enhancer import nodes
+
+    def cancelled():
+        raise Cancelled()
+
+    def serve(source, precision="auto", check=None):
+        check()
+    monkeypatch.setattr(nodes.ENGINE, "serve", serve)
+    monkeypatch.setattr(nodes, "CANCEL", cancelled)
+    with pytest.raises(Cancelled):
+        nodes.enhance_prompt("a fox", enabled=True, engine_model="owner/name")
+    stop = nodes.Stop()
+    stop.set()
+    with pytest.raises(nodes.Interrupted):
+        nodes._chat_reply("c", "hello", stop=stop, engine_model="owner/name")

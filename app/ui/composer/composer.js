@@ -14,3 +14,5 @@ export default composer;
 // Re-exported for the shell and the catalogue, which legitimately need to know
 // what registered. Modules never import this file directly.
 export { entries, has, UnknownElement } from "./internals/register.js";
+export { anchorNotices } from "./elements/notice.js";
+export { labelsIn } from "./elements/layout.js";

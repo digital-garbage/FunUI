@@ -9,6 +9,10 @@
 // Saving is DEBOUNCED and last-write-wins per project. Typing a prompt is one
 // edit per keystroke and each is a PUT of the whole project; without this the
 // server answers them out of order and an older body lands last.
+//
+// Another window may have saved the project meanwhile. The server refuses a
+// save made from an older copy and answers with the newer one; both sets of
+// changes are joined (merge.js) and saved again.
 
 const BASE = "/fun/api/projects";
 
@@ -27,18 +31,24 @@ function newId() {
 }
 
 async function json(method, path, body, keepalive) {
-  const res = await fetch(path, {
-    method, keepalive,
+  const text = body === undefined ? undefined : JSON.stringify(body);
+  const res = await reach(path, {
+    method, keepalive: Boolean(keepalive) && bytes(text || "") < KEEPALIVE,        // browsers refuse a keep-alive request over 64 KiB: a big project is sent the normal way
     headers: body === undefined ? {} : { "Content-Type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
+    body: text,
   });
   if (!res.ok) {
-    let detail = "";
-    try { detail = ((await res.json()).problems || [])[0] || ""; } catch { /* not JSON */ }
-    throw new Error(detail || `HTTP ${res.status}`);
+    let said = null;
+    try { said = await res.json(); } catch { /* not JSON */ }
+    throw Object.assign(new Error(((said && said.problems) || [])[0] || (said && said.error) || `HTTP ${res.status}`), { status: res.status, newer: said && said.project });
   }
   return res.status === 204 ? null : res.json();
 }
+
+import { reach } from "./api.js";
+import { dropMedia, missingMedia, startsWith } from "./edits.js";
+import { merge } from "./merge.js";
+import { ownerOf, UNIT_FIELDS } from "./scenes.js";
 
 export const list = () => json("GET", BASE).then((d) => d.projects || []);
 export const create = (name) => json("POST", BASE, { name });
@@ -53,9 +63,22 @@ const put = (project, keepalive) => json("PUT", `${BASE}/${encodeURIComponent(pr
  * selection. Nothing here draws; the timeline subscribes.
  */
 const TYPING = 1200;       // ms after the last keystroke that still counts as typing
-const KEPT = ["editor_settings", "models"];
+const LONGEST = 60000;     // ms an edit may wait for a pause before it is saved anyway
+const AGAIN = 15000;       // ms until a save that failed is tried again
+const KEEPALIVE = 60000;   // bytes a request may carry to outlive the page
+const bytes = (text) => new TextEncoder().encode(text).length;
+const KEPT = ["editor_settings", "models", "updated_at"];
 
-export function createProject({ onChange, onError, onOpen, keepConsistent, beforeSwitch = async () => {} } = {}) {
+/** `fn(doc)` on a project that is not open: read, changed, saved. When another window saves in between, once more on what it wrote. */
+async function elsewhere(id, fn) {
+  for (let tries = 3; ; tries -= 1) {
+    const doc = await read(id);
+    if (!fn(doc)) return false;
+    try { await put(doc); return true; } catch (err) { if (err.status !== 409 || !tries) throw err; }
+  }
+}
+
+export function createProject({ onChange, onError, onOpen, onStep, onSaved, onJoined, keepConsistent, beforeSwitch = async () => {} } = {}) {
   let project = null;
   let selected = null;
   // Every project this browser knows about, for the File menu. Read once at
@@ -80,12 +103,17 @@ export function createProject({ onChange, onError, onOpen, keepConsistent, befor
   if (typeof document !== "undefined") document.addEventListener("keydown", () => { lastKey = Date.now(); }, true);
   let saving = null;      // the PUT in flight, so a queued one waits for it
   let dirty = false;
+  let since = 0;          // when the oldest edit not yet written was made
   // Bumped by every open/newProject/importProject, BEFORE their own await --
   // so a switch that starts and then loses a race (two imports, or an import
   // overlapping an open()) can tell, once its fetch finally answers, that a
   // NEWER switch already won and abandon its own result instead of clobbering
   // whatever the user is actually looking at now.
   let generation = 0;
+  let base = null;            // {id, text}: the open project as the server last had it, what another window's changes are told from
+  const synced = (doc) => { base = { id: doc.id, text: JSON.stringify(doc) }; return doc; };
+  const filled = {};          // scene id -> the fields the server filled in: not a change anyone made
+  let gone = "";              // the id of the open project once it was deleted in another window: nothing of it can be saved
   let fresh = false;          // the open project was made just now (it takes the live pipeline as its own)
 
   // `keepConsistent(project)` restates what must follow from an edit (audio lanes follow their clips) before anyone is told.
@@ -93,8 +121,14 @@ export function createProject({ onChange, onError, onOpen, keepConsistent, befor
 
   /** Before an edit. Anything that changes what is SAVED calls this; selecting
    *  a scene does not, because a view is not an edit. */
-  function remember() {
+  // `typing` names the text field being typed in: letters typed there without a pause are one undo step together.
+  let typed = { key: "", at: 0 };
+  const PAUSE = 1000;
+  function remember(typing = "") {
     if (!project) return;
+    const going = typing && typing === typed.key && past.length && Date.now() - typed.at < PAUSE;
+    typed = { key: typing, at: Date.now() };
+    if (going) { future = []; return; }
     past.push(copy());
     if (past.length > LIMIT) past.shift();
     // A new edit ends the redo line. Keeping it would let a user redo their way
@@ -104,6 +138,7 @@ export function createProject({ onChange, onError, onOpen, keepConsistent, befor
 
   function step(from, to) {
     if (!project || !from.length) return false;
+    typed = { key: "", at: 0 };
     to.push(copy());
     const was = from.pop();
     // Same reason open/newProject/importProject/start bump it: an undo/redo
@@ -122,15 +157,18 @@ export function createProject({ onChange, onError, onOpen, keepConsistent, befor
     if (!(project.scenes || []).some((sc) => sc.id === selected)) {
       selected = (project.scenes || [])[0]?.id ?? null;
     }
+    const listed = recent.find((p) => p.id === project.id);
+    if (listed && project.name) listed.name = project.name;
     scheduleSave();
-    opened();                             // the project was REPLACED, not edited
+    changed();                            // still the same project: what follows a project (the playhead, what is picked, its preview) stays
+    if (onStep) onStep();
     return true;
   }
   // A DIFFERENT project is open now -- which is not the same event as a field
   // changing, and the things that follow a project are not the things that
   // follow an edit. Fired by every route in: start, open, new.
   const opened = () => { changed(); if (onOpen) onOpen(project); };
-  const forget = () => { past = []; future = []; };
+  const forget = () => { past = []; future = []; typed = { key: "", at: 0 }; };
 
   function scheduleSave() {
     // The object THIS edit actually touched, captured now -- not read back
@@ -141,25 +179,35 @@ export function createProject({ onChange, onError, onOpen, keepConsistent, befor
     // then saved -- once the timer finally fired -- against whatever project
     // had since replaced it.
     //
-    // ponytail: `dirty`/`timer`/`saving` stay single, shared flags rather than
-    // one per target. A second edit landing on a DIFFERENT project before this
-    // one's timer fires still cancels it (real, narrower race: an edit during
-    // a switch's gap, then another edit to the new project, both inside one
-    // debounce window). Upgrade to a per-target queue if that ever shows up
-    // outside a deliberately adversarial test.
+    // One set of flags is enough: a switch writes the edits of its own gap before it replaces the project (settle).
     const target = project;
+    if (!dirty) since = Date.now();
     dirty = true;
     if (timer) clearTimeout(timer);
     const every = Number(target && target.editor_settings && target.editor_settings.autosave_sec);
+    const left = () => Math.max(0, LONGEST - (Date.now() - since));
     const tick = () => {
-      // Never save under someone's fingers: wait until they have stopped typing.
-      const wait = TYPING - (Date.now() - lastKey);
+      // Never save under someone's fingers: wait until they have stopped typing, but not for ever.
+      const wait = Math.min(TYPING - (Date.now() - lastKey), left());
       if (wait > 0) timer = setTimeout(tick, wait);
       else flush(target);
     };
-    timer = setTimeout(tick, (every > 0 ? every : 3) * 1000);
+    const pause = (every > 0 ? every : 3) * 1000;
+    timer = setTimeout(tick, Math.min(pause, left()));
   }
 
+  let saveFailed = false;
+  /** Before another project replaces this one: its edits must have reached the server, or it stays open. */
+  async function saved() {
+    await flush();
+    if (project && gone === project.id) { dirty = false; return; }
+    if (saveFailed && dirty) throw new Error("This project could not be saved, so it stays open. Check the connection and try again.");
+  }
+  /** Edits made while the next project was on its way are written too, before it takes the place of this one. */
+  async function settle(mine) {
+    while (dirty && mine === generation) await saved();
+    return mine === generation;
+  }
   async function flush(target = project, leaving = false) {
     if (timer) { clearTimeout(timer); timer = null; }
     if (!target || !dirty) return saving;           // nothing new to write, but one on its way is waited for
@@ -167,17 +215,54 @@ export function createProject({ onChange, onError, onOpen, keepConsistent, befor
     // either order, and the loser is a version of the project the user has
     // already moved past.
     if (saving) { await saving.catch(() => {}); if (!dirty) return saving; }      // another flush wrote it meanwhile: wait for that write
-    dirty = false;
-    const body = { ...target };
-    saving = put(body, leaving).then((saved) => {
+    // Undo and Redo put another object in place of the open project: what is written, and what learns the server's stamp, is the one that is open.
+    const latest = () => (project && project.id === target.id ? project : target);
+    const write = async (tries) => {
+      dirty = false;
+      const sent = latest(), body = { ...sent };
+      let saved;
+      try { saved = await put(body, leaving); } catch (err) {
+        if (err.status !== 409 || !err.newer || !tries) throw err;
+        join(latest(), err.newer);
+        return write(tries - 1);
+      }
+      saveFailed = false;
       // Only the fields the server owns are taken back: replacing the whole
       // project would overwrite whatever was typed while the PUT was in flight.
-      if (target && saved && target.id === saved.id) target.updated_at = saved.updated_at;
-    }).catch((err) => {
-      dirty = true;                       // it is still unsaved, so say so
-      if (onError) onError(err);
+      if (saved && target.id === saved.id) { latest().updated_at = sent.updated_at = saved.updated_at; fill(sent, saved); synced(saved); }
+      if (onSaved) onSaved(target.id);
+    };
+    saving = write(3).catch((err) => {
+      const first = !saveFailed;
+      dirty = true; saveFailed = true;    // it is still unsaved, so say so
+      since = Date.now();                 // and the next try waits its turn again
+      if (err.status === 404 && gone !== target.id) gone = target.id;
+      else if (gone === target.id) return;
+      if (onError) onError(err, first);
+      if (gone === target.id) return;                     // deleted elsewhere: trying again cannot help
+      if (!timer && latest() === project) { timer = setTimeout(() => flush(latest()), AGAIN); if (timer.unref) timer.unref(); }        // tried again without waiting for the next edit
     }).finally(() => { saving = null; });
     return saving;
+  }
+
+  /** The server fills in what a scene made here did not say yet: taken over, or it would look like a change of this window's. */
+  function fill(target, saved) {
+    const add = (to, from, note) => Object.keys(from).forEach((k) => { if (to[k] === undefined && from[k] !== undefined) { to[k] = from[k]; if (note) note[k] = from[k]; } });
+    add(target, saved);
+    (target.scenes || []).forEach((sc) => { const same = (saved.scenes || []).find((s) => s.id === sc.id); if (same) add(sc, same, (filled[sc.id] ||= {})); });
+  }
+  /** Another window saved `target` first: its changes and the ones made here, together, in the same object. */
+  function join(target, newer) {
+    const from = base && base.id === target.id ? JSON.parse(base.text) : newer;
+    const both = merge(from, JSON.parse(JSON.stringify(target)), newer);
+    Object.keys(target).forEach((k) => delete target[k]);
+    Object.assign(target, both, { updated_at: newer.updated_at });
+    synced(newer);
+    if (target !== project) return;
+    if (!sceneAt(selected)) selected = (project.scenes || [])[0]?.id ?? null;
+    forget();                             // the steps back belong to a copy without the other window's changes
+    changed();
+    if (onJoined) onJoined();
   }
 
   const sceneAt = (id) => (project ? (project.scenes || []).find((s) => s.id === id) : null);
@@ -185,6 +270,7 @@ export function createProject({ onChange, onError, onOpen, keepConsistent, befor
   return {
     get project() { return project; },
     get fresh() { return fresh; },
+    get filled() { return filled; },
     get scenes() { return project ? project.scenes || [] : []; },
     get selectedId() { return selected; },
     get selected() { return sceneAt(selected); },
@@ -192,7 +278,7 @@ export function createProject({ onChange, onError, onOpen, keepConsistent, befor
     /** The most recent project, or a new one when there are none. */
     get recent() { return recent; },
 
-    async start() {
+    async start(tell = () => {}) {
       // Guarded like open/newProject/importProject, and for the same reason:
       // the page's own handlers (the File menu, the hidden file input) are
       // wired up by build() well before this is awaited, and both of start()'s
@@ -203,11 +289,22 @@ export function createProject({ onChange, onError, onOpen, keepConsistent, befor
       const found = await list();
       if (mine !== generation) return project;
       recent = found;
-      const opened_ = found.length ? await read(found[0].id) : await create("Untitled");
+      let opened_ = null;
+      const closed = [];
+      for (const one of found) {
+        try { opened_ = await read(one.id); break; } catch (err) {
+          if (!(err.status >= 400 && err.status < 500)) throw err;          // the server does not answer: the next project would fail too
+          closed.push(one.name || "Untitled");
+        }
+        if (mine !== generation) return project;
+      }
+      const made = !opened_;
+      if (made) opened_ = await create("Untitled");
       if (mine !== generation) return project;
-      project = opened_;
-      fresh = !found.length;
-      if (!found.length) recent = [{ id: project.id, name: project.name }];
+      project = synced(opened_);
+      fresh = made;
+      if (made) recent = [{ id: project.id, name: project.name }, ...found];
+      if (closed.length) tell(`${closed.map((n) => `“${n}”`).join(", ")} could not be opened: the project file cannot be read. It was kept, and the Log names it.`);
       selected = (project.scenes || [])[0]?.id ?? null;
       forget();                           // a project just opened has no past
       opened();
@@ -216,13 +313,13 @@ export function createProject({ onChange, onError, onOpen, keepConsistent, befor
 
     async open(id) {
       const mine = ++generation;
-      await beforeSwitch(); await flush();     // an edit still landing elsewhere (the pipeline) reaches THIS project first
+      await beforeSwitch(); await saved();     // an edit still landing elsewhere (the pipeline) reaches THIS project first
       const found = await read(id);
       // A newer switch already won this race (another open/new/import started
       // after this one and has already landed) -- applying this one now would
       // silently pull the user back to a project they already left.
-      if (mine !== generation) return project;
-      project = found;
+      if (!(await settle(mine))) return project;
+      project = synced(found);
       fresh = false;
       selected = (project.scenes || [])[0]?.id ?? null;
       forget();                           // a project just opened has no past
@@ -232,9 +329,10 @@ export function createProject({ onChange, onError, onOpen, keepConsistent, befor
 
     async newProject(name) {
       const mine = ++generation;
-      await beforeSwitch(); await flush();
+      await beforeSwitch(); await saved();
       const made = await create(name);
-      if (mine !== generation) {
+      const go = await settle(mine).catch((err) => { remove(made.id).catch(() => {}); throw err; });
+      if (!go) {
         // Superseded by a newer switch -- this one already created a real
         // project on the server that nothing will ever show. Best-effort:
         // a failed cleanup leaves an orphan, which is the pre-existing
@@ -242,7 +340,7 @@ export function createProject({ onChange, onError, onOpen, keepConsistent, befor
         remove(made.id).catch(() => {});
         return project;
       }
-      project = made;
+      project = synced(made);
       fresh = true;
       recent = [{ id: project.id, name: project.name }, ...recent];
       selected = (project.scenes || [])[0]?.id ?? null;
@@ -262,26 +360,34 @@ export function createProject({ onChange, onError, onOpen, keepConsistent, befor
      * on): imported always means "another one", even from the very checkout
      * it came from.
      */
-    async importProject(data) {
+    async importProject(data, tell = () => {}) {
       const mine = ++generation;
-      await beforeSwitch(); await flush();
+      await beforeSwitch(); await saved();
       const imported = await json("POST", `${BASE}/import`, data);
-      if (mine !== generation) {
+      const here = await json("GET", "/fun/api/media").then((r) => new Set((r.media || []).map((m) => m.id)), () => null);       // no answer: nothing is known to be missing
+      const go = await settle(mine).catch((err) => { remove(imported.id).catch(() => {}); throw err; });
+      if (!go) {
         remove(imported.id).catch(() => {});   // superseded -- see newProject()
         return project;
       }
-      project = imported;
+      const unread = imported.unread || [];
+      delete imported.unread;
+      project = synced(imported);
       fresh = false;
       recent = [{ id: project.id, name: project.name }, ...recent];
       selected = (project.scenes || [])[0]?.id ?? null;
-      // a project file carries no media: the pictures it named are not in this bin
-      const carried = Object.keys(project.fixed_references || {}).length > 0 || (project.scenes || []).some((sc) => (sc.references || []).length);
-      project.fixed_references = {};
-      for (const sc of project.scenes || []) sc.references = [];
+      // a project file carries no media: a picture it named that is not in this bin is let go
+      const lost = (id) => Boolean(here) && !here.has(id);
+      const carried = dropMedia(project, lost);
+      if (carried) tell("Some pictures of this project are not in your media bin, so their slots are empty now. A project file carries no media.");
+      const away = missingMedia(project, lost), named = [["videos", "video clip"], ["sounds", "sound"], ["pictures", "picture overlay"]]
+        .filter(([key]) => away[key]).map(([key, word]) => `${away[key]} ${word}${away[key] > 1 ? "s" : ""}`);
+      if (named.length) tell(`Not in your media bin: ${named.join(", ")}. They stay on the timeline but have nothing to play. Add the files to the bin and put them on the timeline again, or remove them.`);
+      if (unread.length) tell(`Some of this file could not be read and was left out: ${unread.slice(0, 5).join(", ")}${unread.length > 5 ? ` and ${unread.length - 5} more` : ""}.`);
       forget();
       opened();
       // the cleared state is what the server keeps too (not through the edit timer: a pending edit of the old project must stay pending)
-      if (carried) put({ ...imported }).then((saved) => { if (saved) imported.updated_at = saved.updated_at; }).catch((err) => { if (onError) onError(err); });
+      if (carried) put({ ...imported }).then((saved) => { if (saved) { imported.updated_at = saved.updated_at; if (project === imported && !dirty) synced(saved); } }).catch((err) => { if (onError) onError(err); });
       return project;
     },
 
@@ -326,15 +432,16 @@ export function createProject({ onChange, onError, onOpen, keepConsistent, befor
     edit(fn) {
       if (!project) return false;
       const before = JSON.stringify(project);
+      const redo = future, undo = past.slice();          // an edit that changes nothing leaves undo and redo alone
       remember();
       let result;
       try { result = fn(project); } catch (err) {         // a half-made edit must not stay in memory to be saved by the next one
         Object.keys(project).forEach((k) => delete project[k]);
         Object.assign(project, JSON.parse(before));
-        past.pop();
+        past = undo; future = redo;
         throw err;
       }
-      if (!result || JSON.stringify(project) === before) { past.pop(); return result; }
+      if (!result || JSON.stringify(project) === before) { past = undo; future = redo; return result; }
       if (!sceneAt(selected)) selected = ((project.scenes || [])[0] || {}).id || null;     // the selected scene was removed
       scheduleSave();
       changed();
@@ -358,7 +465,7 @@ export function createProject({ onChange, onError, onOpen, keepConsistent, befor
     setNegative(value) {
       if (!project) return;
       if (project.negative === value) return;
-      remember();
+      remember("negative");
       project.negative = value;
       scheduleSave();
       changed();
@@ -371,7 +478,7 @@ export function createProject({ onChange, onError, onOpen, keepConsistent, befor
     setAnchor(value) {
       if (!project) return;
       if (project.anchor === value) return;
-      remember();
+      remember("anchor");
       project.anchor = value;
       scheduleSave();
       changed();
@@ -383,7 +490,7 @@ export function createProject({ onChange, onError, onOpen, keepConsistent, befor
     setPostfix(value) {
       if (!project) return;
       if (project.postfix === value) return;
-      remember();
+      remember("postfix");
       project.postfix = value;
       scheduleSave();
       changed();
@@ -430,7 +537,7 @@ export function createProject({ onChange, onError, onOpen, keepConsistent, befor
         // scene.references unconditionally (a list to map over, never a
         // maybe-undefined field), and a scene born here has to look the same
         // as one that came back from the server.
-        source_image: project.fixed_source_image || null, references: [],
+        source_image: null, references: [], ...startsWith(project),
       };
       project.scenes.splice(at < 0 ? project.scenes.length : at + 1, 0, scene);
       selected = scene.id;                // you add a scene in order to fill it
@@ -467,9 +574,9 @@ export function createProject({ onChange, onError, onOpen, keepConsistent, befor
     /** One field of one scene. Everything a scene holds but its id goes through
      *  here, so there is one place that saves and one that says it changed. */
     setScene(id, key, value) {
-      const scene = sceneAt(id);
+      const scene = UNIT_FIELDS.includes(key) ? ownerOf(project, sceneAt(id)) : sceneAt(id);
       if (!scene || scene[key] === value) return;
-      remember();
+      remember(key === "text" || key === "anchor" ? `${id}|${key}` : "");
       scene[key] = value;
       scheduleSave();
       changed();
@@ -506,23 +613,62 @@ export function createProject({ onChange, onError, onOpen, keepConsistent, befor
         return;
       }
       try {
-        const doc = await read(projectId);
-        const scene = (doc.scenes || []).find((s) => s.id === sceneId);
-        if (!scene) return; // the scene itself is gone -- nothing to attach this to
-        scene.result = result;
-        await put(doc);
+        await elsewhere(projectId, (doc) => {
+          const scene = (doc.scenes || []).find((s) => s.id === sceneId);
+          if (!scene) return false; // the scene itself is gone -- nothing to attach this to
+          scene.result = result;
+          return true;
+        });
       } catch (err) {
         if (onError) onError(err);
       }
     },
 
-    /** `edit(fn)` on a project that may not be the open one: a run finishes for the project it was started in,
-     *  whatever is open by then. The open project takes the normal edit; another is read, changed and saved. */
+    /** What a run or a tool made goes into the open project. It is no step of Undo: every version one can step back or forward to gets it too,
+     *  so taking back an edit never takes a finished video away. `fn(project, copy)`: `copy` is true for those other versions. */
+    addMade(fn) {
+      if (!project) return false;
+      const here = fn(project, false);
+      for (const at of [...past, ...future]) fn(at.project, true);          // also when its scene was removed: Undo brings the scene back with the result
+      if (!here) return false;
+      typed = { key: "", at: 0 };
+      scheduleSave();
+      changed();
+      return true;
+    },
+
+    /** The same for a project that may not be the open one: a run finishes for the project it was started in, whatever is open by then. */
+    async addMadeTo(projectId, fn) {
+      if (project && project.id === projectId) return this.addMade(fn);
+      return this.editFor(projectId, fn);
+    },
+
+    /** `edit(fn)` on a project that may not be the open one. The open project takes the normal edit; another is read, changed and saved. */
     async editFor(projectId, fn) {
       if (project && project.id === projectId) return this.edit(fn);
-      const doc = await read(projectId);
-      if (!fn(doc)) return false;
-      await put(doc);
+      if (!(await elsewhere(projectId, fn))) return false;
+      if (onSaved) onSaved(projectId);
+      return true;
+    },
+
+    /** Another window saved this project: take what it wrote, unless this window has edits of its own on their way. Without this the
+     *  next save here would put its older copy back. The steps back belong to the older copy, so they go. */
+    async catchUp(id) {
+      const mine = generation, idle = () => mine === generation && project && project.id === id && !dirty && !saving;
+      if (!idle() || gone === id) return false;
+      let found;
+      try { found = await read(id); } catch (err) {
+        if (err.status !== 404 || mine !== generation || !project || project.id !== id) throw err;
+        gone = id;                          // deleted there: said now, not after the next edit or a whole run
+        if (onError) onError(err, true);
+        changed();
+        return false;
+      }
+      if (!idle() || found.updated_at === project.updated_at || JSON.stringify(found) === JSON.stringify(project)) return false;
+      project = synced(found);
+      if (!sceneAt(selected)) selected = (project.scenes || [])[0]?.id ?? null;
+      forget();
+      changed();
       return true;
     },
 
@@ -533,8 +679,19 @@ export function createProject({ onChange, onError, onOpen, keepConsistent, befor
     get canRedo() { return Boolean(project) && future.length > 0; },
 
     flush,
+    /** For work that reads the saved project on the server: the edits are written, or this says that they could not be. */
+    async stored() {
+      await flush();
+      if (project && gone !== project.id && saveFailed && dirty) throw new Error("The project could not be saved, so this was not started: it would use an older version. Check the connection and try again.");
+    },
     /** The page is going away (reload, close): write what the autosave timer has not yet, in a request that outlives the page. */
     leave() { if (dirty && project) flush(project, true); },
-    get unsaved() { return dirty; },
+    /** Whether closing the page now could lose the last edit: the last save did not arrive, or the project is too big for a request that outlives the page. */
+    get atRisk() { return this.unsaved && (saveFailed || bytes(JSON.stringify(project)) >= KEEPALIVE); },
+    /** The open project was deleted: nothing of it is written any more. */
+    dropEdits() { dirty = false; saveFailed = false; if (timer) { clearTimeout(timer); timer = null; } },
+    get unsaved() { return !this.gone && (dirty || Boolean(saving)); },
+    /** The open project was deleted in another window. */
+    get gone() { return Boolean(project) && gone === project.id; },
   };
 }

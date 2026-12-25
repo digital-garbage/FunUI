@@ -13,7 +13,7 @@ import struct
 import threading
 import warnings
 from pathlib import Path
-from typing import Dict, Iterable, List, Optional, Tuple
+from typing import Dict, Iterable, Optional, Tuple
 
 import torch
 
@@ -22,7 +22,7 @@ _DTYPES = {
     "I64": torch.int64, "I32": torch.int32, "I16": torch.int16, "I8": torch.int8, "U8": torch.uint8,
     "BOOL": torch.bool,
 }
-for _name, _attr in (("F8_E4M3", "float8_e4m3fn"), ("F8_E5M2", "float8_e5m2")):
+for _name, _attr in (("F8_E4M3", "float8_e4m3fn"), ("F8_E5M2", "float8_e5m2"), ("F8_E8M0", "float8_e8m0fnu")):
     if hasattr(torch, _attr):
         _DTYPES[_name] = getattr(torch, _attr)
 
@@ -31,6 +31,10 @@ MAX_HEADER = 100 * 1024 * 1024
 
 class WeightsError(ValueError):
     """A model file FunUI will not use, with the reason."""
+
+
+class UnfinishedFile(WeightsError):
+    """A file that ends before its own header says it does."""
 
 
 def header(path) -> Tuple[Dict[str, dict], Dict[str, str]]:
@@ -46,11 +50,13 @@ def header(path) -> Tuple[Dict[str, dict], Dict[str, str]]:
         with open(path, "rb") as f:
             raw = f.read(8)
             if len(raw) != 8:
-                raise WeightsError(f"{path.name} is too short to be a safetensors file.")
+                raise UnfinishedFile(f"{path.name} is too short to be a safetensors file.")
             (size,) = struct.unpack("<Q", raw)
             if size <= 0 or size > MAX_HEADER:
                 raise WeightsError(f"{path.name} does not have a readable safetensors header.")
             body = f.read(size)
+        if len(body) < size:
+            raise UnfinishedFile(f"{path.name} is cut short (an unfinished download?).")
     except OSError as exc:
         raise WeightsError(f"{path.name} cannot be read: {exc.strerror or exc}.") from None
     try:
@@ -67,7 +73,7 @@ def header(path) -> Tuple[Dict[str, dict], Dict[str, str]]:
     except (TypeError, KeyError, IndexError, ValueError):
         raise WeightsError(f"{path.name} has a damaged safetensors header.") from None
     if os.path.getsize(path) < end:
-        raise WeightsError(f"{path.name} is cut short (an unfinished download?).")
+        raise UnfinishedFile(f"{path.name} is cut short (an unfinished download?).")
     return parsed, meta
 
 
@@ -109,11 +115,6 @@ def load(path, prefix: str = "", keys: Optional[Iterable[str]] = None, dtype: Op
     return out
 
 
-_DTYPES = {"F64": torch.float64, "F32": torch.float32, "F16": torch.float16, "BF16": torch.bfloat16,
-           "I64": torch.int64, "I32": torch.int32, "I16": torch.int16, "I8": torch.int8, "U8": torch.uint8,
-           "BOOL": torch.bool, "F8_E4M3": torch.float8_e4m3fn, "F8_E5M2": torch.float8_e5m2}
-
-
 def mapped(path, prefix: str = "", packed: bool = False) -> Dict[str, torch.Tensor]:
     """Tensors under `prefix` that read straight from the file (memory-mapped), never copied in.
 
@@ -132,11 +133,11 @@ def mapped(path, prefix: str = "", packed: bool = False) -> Dict[str, torch.Tens
         if not size:
             raise WeightsError(f"{path} is empty.")
         mm = None
-        if hasattr(mmap, "MAP_NORESERVE"):
-            # private and writable, without reserving memory for copies that never happen: a
-            # file bigger than the machine's memory maps fine, and a stray write stays private
+        if os.name == "posix":
+            # Keep writes private even on macOS, where Python lacks MAP_NORESERVE.
+            # Avoid reserving memory for untouched pages where the flag exists.
             try:
-                mm = mmap.mmap(f.fileno(), 0, flags=mmap.MAP_PRIVATE | mmap.MAP_NORESERVE,
+                mm = mmap.mmap(f.fileno(), 0, flags=mmap.MAP_PRIVATE | getattr(mmap, "MAP_NORESERVE", 0),
                                prot=mmap.PROT_READ | mmap.PROT_WRITE)
             except OSError:
                 mm = None                     # strict memory accounting refuses it: read only then
@@ -222,8 +223,6 @@ def assign(module: torch.nn.Module, state: Dict[str, torch.Tensor], what: str) -
     for key, value in own.items():
         if list(value.shape) != list(state[key].shape):
             raise WeightsError(f"The {what} weight {key} is {list(state[key].shape)}, expected {list(value.shape)}.")
+        if value.is_floating_point() != state[key].is_floating_point():
+            raise WeightsError(f"The {what} weight {key} is stored as {state[key].dtype}, but the model needs {value.dtype}: the file is not for this model or is damaged.")
     module.load_state_dict({k: state[k].to(own[k].dtype) for k in own}, strict=True)
-
-
-def keys_under(tensors: Dict[str, dict], prefix: str) -> List[str]:
-    return [k[len(prefix):] for k in tensors if k.startswith(prefix)]

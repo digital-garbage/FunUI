@@ -10,6 +10,8 @@ import logging
 
 import torch
 
+from backend.attention import needs_dense
+
 BLOCK = 64
 CUBE = (4, 4, 4)
 DENSE_SHARE = 0.2            # the first share of the steps runs normal attention
@@ -73,6 +75,8 @@ def make_attention(st, cfg, rs, ck):
         layout, attn = info.get("layout"), info.get("attn")
         if q.ndim != 4 or q.shape[0] != 1 or q.shape != k.shape or q.shape != v.shape:
             return dense("not H3's packed self-attention")
+        if needs_dense(info):
+            return dense("weighted words or a limited window")
         if q.shape[2] < cfg["min_seq_len"]:
             return dense("shorter than the shortest input sped up")
         if st["dense_now"] or rs.step < DENSE_SHARE * max(1, rs.steps):

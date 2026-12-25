@@ -6,14 +6,17 @@ import torch.nn.functional as F
 from shared import markup as mk
 
 
-def place(tokenizer, text, seq_len):
+def place(tokenizer, text, seq_len, *, verify=False):
     """(first row of the prompt, [(char start, char end) per token]) for `text` as the LAST text of an encoded sequence of
     `seq_len` rows, or None when the tokenizer's pieces do not match the ids the encoder read."""
     ids = tokenizer.encode_text(text)
     n = len(ids)
     if n == 0 or n > seq_len:
         return None
-    offsets = list(tokenizer.tokenizer.encode(text, add_special_tokens=False).offsets)
+    encoded = tokenizer.tokenizer.encode(text, add_special_tokens=False)
+    if verify and list(ids) != list(encoded.ids):
+        return None
+    offsets = list(encoded.offsets)
     if len(offsets) != n:
         return None
     return seq_len - n, offsets

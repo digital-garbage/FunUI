@@ -7,11 +7,8 @@ prompt would render a blank video and blame the model.
 
 from __future__ import annotations
 
-import inspect
 import json
-import random
 import re
-import time
 
 from core import log, shortcuts as shortcuts_mod
 
@@ -44,9 +41,33 @@ Rules:
 
 Output: one paragraph of plain prose. No preamble, no headings, no markdown, no quotes around the whole answer. Output only the prompt itself."""
 
+PICTURE_PROMPT = """You expand short picture prompts into detailed ones for a text-to-image model.
+
+Rules:
+- Keep every element the user asked for. Never drop, replace or contradict one.
+- The result is one still picture: describe a single moment. No motion over time, no sound, no scene cuts.
+- Add concrete visual detail where the prompt is vague: lighting, materials, textures, clothing, setting, time of day, framing.
+- If the user asked for written words in the picture, reproduce them exactly. Never add words that were not asked for.
+- Do not add characters the user did not mention.
+
+Output: one paragraph of plain prose. No preamble, no headings, no markdown, no quotes around the whole answer. Output only the prompt itself."""
+
+DYNAMIC_PICTURE_PROMPT = PICTURE_PROMPT.replace("\n\nOutput:", "\n- Catch the subject in the middle of an action, not at rest.\n\nOutput:")
+
+EDIT_PICTURE_PROMPT = """You turn a short request into a clear instruction for a model that edits a picture.
+
+Rules:
+- Keep every change the user asked for. Never drop, replace or contradict one, and never add a change that was not asked for.
+- Say what changes, where in the picture, and how it should look: colour, material, light, size.
+- Say that everything else stays as it is.
+- Keep names such as "Picture 1" exactly as written.
+- No motion, no sound, no scene cuts.
+
+Output: one short paragraph of plain prose. No preamble, no headings, no markdown, no quotes around the whole answer. Output only the instruction itself."""
+
 #: what the Style choice selects; "default" must stay SYSTEM_PROMPT so an old workflow rewrites as before
 STYLES = {"default": SYSTEM_PROMPT, "dynamic": DYNAMIC_PROMPT}
-REQUEST_RULE = "The text under PROMPT TO REWRITE is the request: rewrite it. Whatever comes after it (a dictionary of entries, notes, a rating) is reference for you, not part of the prompt."
+REQUEST_RULE = "The text under PROMPT TO REWRITE is the request: rewrite it. Whatever stands around it (a rating, comments, an answer from the user, a dictionary of entries) is reference for you, not part of the prompt."
 FIXED_RULE = ("The prompt you rewrite is only the middle of a longer one. Fixed text before it: [[PROMPT_PREFIX]]\nFixed text after it: [[PROMPT_POSTFIX]]\n"
               "That text is added around your answer afterwards and stays exactly as it is. Use it only to understand the whole prompt: never repeat it, "
               "and write what you add so it reads well between the two.")
@@ -65,13 +86,6 @@ REFINE_RULE = ("You are checking your own rewrite of a prompt against the rules 
                "following the same rules. If the rewrite is already right, repeat it after FINAL: unchanged.")
 MARKS_RULE = ("Tokens like {M1}, {M2} stand for fixed markup. Copy every one into your answer exactly as written, "
               "once each, next to the words it belongs to. Never explain them or change them.")
-
-CHAT_SYSTEM = """REVISION: this time the user is giving feedback on your earlier rewrite.
-The message has labelled parts: ORIGINAL PROMPT (what the user wrote), YOUR LATEST REWRITE (your last answer, if shown) and USER FEEDBACK (their comments, oldest first).
-- Start from YOUR LATEST REWRITE (or the ORIGINAL PROMPT if none is shown) and change it as the feedback asks. Apply every comment; when two disagree, the later one wins.
-- Keep everything the feedback does not ask to change.
-- The feedback is instructions to you, not prompt text: never quote it, mention it or append it.
-Output only the revised prompt, nothing else."""
 
 BARE_INTRO = ("Scene and action user dictionary. Use it only as reference to adapt your output to the user's request. "
               "Do not output any dictionary entry verbatim, always rewrite.")
@@ -95,7 +109,7 @@ Your summary must include:
 Do not continue the conversation. Do not output any information that is non-essential for the summary (e.g. model's own thoughts).
 
 Your final answer is only a summary for the large language model to read."""
-COMPACT_HELPER_SYSTEM = """You are writing a summary of a conversation between a user and an assistant that controls a video project for them: it changes project settings, scenes, prompts and presets with tools, and each change needs the user's approval.
+COMPACT_HELPER_SYSTEM = """You are writing a summary of a conversation between a user and an assistant that controls a video project for them: it changes project settings, scenes and prompts with tools, and each change needs the user's approval.
 
 Your summary must include:
 
@@ -107,11 +121,10 @@ Do not continue the conversation and do not carry out any request in it. Do not 
 
 Your final answer is only a summary for the assistant to read."""
 COMPACT_ASK = "Write the summary of the conversation above."
-COMPACT_THINK_TOKENS = 3000  # the same with a thinking model: its reasoning comes out of this budget first
-COMPACT_TOKENS = 600         # longest summary the model may write
+COMPACT_TOKENS = 3000  # longest summary the model may write, its reasoning included
 COMPACT_AT = 0.8             # compact once a request would fill this share of the context window
 DEFAULT_WINDOW = 32768       # the working window when the model does not say or reports more, and nothing is set
-CONVO_KEEP = 200             # turns a compacting conversation holds in memory
+CONVO_KEEP = 200             # turns a conversation holds in memory; every one of them is sent
 CONVO_NATIVE_SYSTEM = """CONVERSATION: ongoing chat. The earlier turns are above, each answer followed by the user's rating and comments. The last message, starting with NEW REQUEST:, is the new request.
 - Rewrite only the new request, even if it repeats an earlier one (another scene, or a redo). Never say no prompt was given.
 - Earlier turns are history. Use the ratings and comments on them to correct yourself. Keep the characters, setting, style and tone they established unless the new request changes them.
@@ -122,13 +135,31 @@ CHAT_REPLY_SYSTEM = """CHAT: you are helping a person write prompts for a text-t
 The person is only chatting with you here: do not enhance or rewrite anything. React to the message and acknowledge it, answer directly and briefly (one to four sentences, plain text), and correct your notes if it calls for that. You may suggest wording, but never output a full rewritten prompt unless asked: rewrites happen later, when the person generates, and any comments they leave are applied then.
 Earlier turns are history: they were already answered, so answer only the newest message and never repeat or redo an earlier answer. Stay consistent with the earlier turns. Do not use markdown or headings."""
 NOTES_RULE = """NOTES: the person keeps standing notes that apply to every rewrite. When they state a lasting preference or correction, add it on a line of its own at the very end of your answer as "REMEMBER: <short instruction>". To drop a note that no longer applies, write "FORGET: <its number>". Never mention these lines in your answer. Do not note one-off requests."""
-PROMPT_FIELDS = {"chat_prompt": "CHAT_REPLY_SYSTEM", "notes_prompt": "NOTES_RULE", "compact_prompt": "COMPACT_SYSTEM", "revision_prompt": "CHAT_SYSTEM",
-                 "conversation_prompt": "CONVO_SYSTEM", "turns_prompt": "CONVO_NATIVE_SYSTEM", "marks_prompt": "MARKS_RULE", "fixed_prompt": "FIXED_RULE", "edit_prompt": "SELF_EDIT_RULE", "refine_prompt": "REFINE_RULE"}      # node input -> the built-in text an empty one means
+PROMPT_FIELDS = {"request_prompt": "REQUEST_RULE", "chat_prompt": "CHAT_REPLY_SYSTEM", "notes_prompt": "NOTES_RULE", "compact_prompt": "COMPACT_SYSTEM",
+                 "conversation_prompt": "CONVO_SYSTEM", "turns_prompt": "CONVO_NATIVE_SYSTEM", "marks_prompt": "MARKS_RULE", "fixed_prompt": "FIXED_RULE", "edit_prompt": "SELF_EDIT_RULE", "edit_text_prompt": "EDIT_TEXT_RULE", "refine_prompt": "REFINE_RULE",
+                 "briefing_prompt": "QUESTION_SYSTEM", "helper_prompt": "HELPER_RULE", "helper_text_prompt": "TEXT_RULE", "helper_compact_prompt": "COMPACT_HELPER_SYSTEM"}      # node input -> the built-in text an empty one means
+
+
+def kind_of(outputs, traits, has_picture) -> str:
+    """What a run makes, for the built-in instructions: "video", a "new" picture, or an "edit" of one. `outputs` and `traits`: the
+    model's own; `has_picture`: the job gives it a picture to start from."""
+    if "picture" not in outputs or "video" in outputs:
+        return "video"
+    return "edit" if has_picture and "start_picture" in traits else "new"
+
+
+def styles(kind="video") -> dict:
+    """{style: built-in instructions} for that kind of run. Editing a picture has one text whatever the style."""
+    if kind == "edit":
+        return {name: EDIT_PICTURE_PROMPT for name in STYLES}
+    return {"default": PICTURE_PROMPT, "dynamic": DYNAMIC_PICTURE_PROMPT} if kind == "new" else STYLES
 
 
 def defaults() -> dict:
     """What each empty system prompt field means, by the node input's name."""
-    return {k: globals()[v] for k, v in PROMPT_FIELDS.items()}
+    from . import briefing, helper
+    texts = {**globals(), "QUESTION_SYSTEM": briefing.QUESTION_SYSTEM, "HELPER_RULE": helper.HELPER_RULE, "TEXT_RULE": helper.TEXT_RULE}
+    return {k: texts[v] for k, v in PROMPT_FIELDS.items()}
 
 
 def pick(prompts, field) -> str:
@@ -136,9 +167,6 @@ def pick(prompts, field) -> str:
     return str((prompts or {}).get(field) or "").strip() or defaults()[field]
 
 
-NOTES_CHARS = 2000           # longest notes text sent
-CONVO_TURNS = 8              # how many earlier turns a conversation sends
-CONVO_CHARS = 1500           # longest earlier request or answer sent, in characters
 CHAT_LABELS = ("ORIGINAL PROMPT:", "YOUR LATEST REWRITE:", "USER FEEDBACK", "EARLIER IN THIS CONVERSATION", "NEW REQUEST:")
 CHARS_PER_TOKEN = 4          # turns the user's TOKEN limit into a character bound
 REPEAT_LIMIT = 3             # how often a sentence may repeat before it is a stuck model
@@ -164,13 +192,13 @@ def vocab(text) -> set[str]:
 def sources(shortcut_names=None, paths=None, say=None, library=None, loaded=None) -> list[list[dict]]:
     """Reference groups: the picked shortcuts as one group, then one per file (a
     SillyTavern lorebook with `entries`, or a FunUI shortcuts file). Entry:
-    {block, words|keys, vocab, whole, constant}. A missing shortcut or an unreadable
+    {block, words|keys, vocab, whole, constant, picked}. A missing shortcut or an unreadable
     file is skipped and said so -- through `say` when given. `library` (shortcut dicts) and `loaded` ({path: parsed file}) are what
     the person's own computer sent with the run: a backend elsewhere has neither their shortcuts nor their files."""
     say = say or (lambda m: log.warning("FunUI Prompt enhancer", m))
 
     def sc_entry(sc):
-        reps = [r for r in sc.replacements if r.strip()]
+        reps = list(dict.fromkeys(r for r in sc.replacements if r.strip()))
         lines = [f"[Shortcut] {sc.name}"]
         lines += reps if len(reps) == 1 else [f"Variant {i + 1}: {r}" for i, r in enumerate(reps)]
         # triggers are expanded away by now, so the content counts as a mention too
@@ -184,7 +212,7 @@ def sources(shortcut_names=None, paths=None, say=None, library=None, loaded=None
         if not name:
             continue
         if name.lower() in library:
-            picked.append(sc_entry(library[name.lower()]))
+            picked.append({**sc_entry(library[name.lower()]), "picked": True})
         else:
             say(f"reference shortcut {name!r} is not in the library; skipped")
     if picked:
@@ -224,10 +252,9 @@ def sources(shortcut_names=None, paths=None, say=None, library=None, loaded=None
 
 
 def reference(text, groups, intro="", names=True) -> str:
-    """Appended after the prompt the model rewrites. Per group: the entries the prompt
-    mentions, or the whole group when it mentions none (the model may need what the
-    prompt does not name). Shortcuts are mentioned by name, trigger, content or any
-    meaningful word of those; lore by its keywords, a constant entry joining any match."""
+    """Appended after the prompt the model rewrites: every shortcut picked by name, and of a file the entries the prompt
+    mentions (none when it mentions none). The same entry from two places is sent once. A file's shortcuts are mentioned by name,
+    trigger, content or any meaningful word of those; lore by its keywords, a constant entry joining any match."""
     low = str(text or "").lower()
 
     def said(word, whole=True, lore=False):
@@ -255,41 +282,17 @@ def reference(text, groups, intro="", names=True) -> str:
 
     blocks = []
     for group in groups or []:
-        hit = [e for e in group if mentioned(e)]
+        hit = [e for e in group if e.get("picked") or mentioned(e)]
         if hit:
             hit = [e for e in group if e.get("constant") or e in hit]
-        blocks += [e["block"] if names else e.get("bare", e["block"]) for e in (hit or group)]
+        blocks += [e["block"] if names else e.get("bare", e["block"]) for e in hit]
+    blocks = list(dict.fromkeys(blocks))                  # picked by name and in a file, or in two files: the model gets an entry once
     if not blocks:
         return ""
     return "\n\n" + (str(intro or "").strip() or (REFERENCE_INTRO if names else BARE_INTRO)) + "\n\n" + "\n\n".join(blocks)
 
 
 # --- chat --------------------------------------------------------------------
-
-def chat_block(chat, scene=None) -> str:
-    """The user's comments on earlier rewrites as the labelled part of the message:
-    the LATEST rewrite of this prompt and every comment since Reset, oldest first.
-    `chat` is a list of rounds {"rewrites": {"whole"|"<scene index>": text}, "comment"}.
-    Only the latest rewrite is shown (a model shown several picks one to repeat);
-    every comment stays, because the user expects all of them to still hold."""
-    rounds = [r for r in (chat or []) if isinstance(r, dict) and str(r.get("comment") or "").strip()]
-    if not rounds:
-        return ""
-    key = "whole" if scene is None else str(scene)
-    latest = ""
-    for r in rounds:
-        rewrites = r.get("rewrites") if isinstance(r.get("rewrites"), dict) else {}
-        prev = rewrites.get(key)
-        if prev is None and len(rewrites) == 1:
-            prev = next(iter(rewrites.values()))
-        if str(prev or "").strip():
-            latest = str(prev).strip()
-    parts = []
-    if latest:
-        parts.append("YOUR LATEST REWRITE:\n" + latest)
-    parts.append("USER FEEDBACK (oldest first):\n" + "\n".join("- " + str(r["comment"]).strip() for r in rounds))
-    return "\n\n" + "\n\n".join(parts)
-
 
 def _rating_of(kept, i, pending, pending_scene) -> str:
     """The rating line that is about answer `i`: it came with the next request that names this answer's scene (or, with no scene
@@ -329,40 +332,20 @@ def shown_turns(turns, pending="", pending_scene="") -> list:
             continue
         line = _rating_of(kept, i, pending, pending_scene)
         said = " | ".join(str(c).strip() for c in (t.get("feedback") or ()) if str(c).strip())
-        out.append((f"User commented: {said}" if said else "", (answer[:CONVO_CHARS].rstrip() + " [...]" if len(answer) > CONVO_CHARS else answer) + (f"\n{line}" if line else "")))
+        out.append((f"User commented: {said}" if said else "", answer + (f"\n{line}" if line else "")))
     return out
 
 
-def convo_block(turns, summary="", keep=CONVO_TURNS, pending="", pending_scene="") -> str:
-    """The earlier turns of a conversation as the first part of the message (oldest first, newest `keep` only), after the
+def convo_block(turns, summary="", pending="", pending_scene="") -> str:
+    """The earlier turns of a conversation, whole, as the first part of the message (oldest first), after the
     summary of the turns that were compacted."""
-    rows = shown_turns(turns, pending, pending_scene)[-keep:]
+    rows = shown_turns(turns, pending, pending_scene)
     summary = str(summary or "").strip()
     if not rows and not summary:
         return ""
-    cut = lambda x: str(x).strip()[:CONVO_CHARS + 200]      # noqa: E731   (the answer was cut before its rating was added)
     head = f"SUMMARY OF THE CONVERSATION SO FAR:\n{summary}\n\n" if summary else ""
-    body = ("EARLIER IN THIS CONVERSATION (oldest first):\n" + "\n".join((f"{cut(a)}\n" if a else "") + f"You: {cut(r)}" for a, r in rows) + "\n\n") if rows else ""
+    body = ("EARLIER IN THIS CONVERSATION (oldest first):\n" + "\n".join((f"{a}\n" if a else "") + f"You: {r}" for a, r in rows) + "\n\n") if rows else ""
     return head + body + "NEW REQUEST:\n"
-
-
-def context_window(clip) -> int:
-    """What the loaded text model says its context size is (tokens), or 0 when it does not say."""
-    if getattr(clip, "max_context", 0):
-        return int(clip.max_context)
-    seen, stack = set(), [getattr(clip, "cond_stage_model", None)]
-    while stack:
-        node = stack.pop()
-        if node is None or id(node) in seen:
-            continue
-        seen.add(id(node))
-        n = getattr(getattr(node, "config", None), "max_position_embeddings", None)
-        if isinstance(n, int) and n > 0:
-            return n
-        for name in ("transformer", "model", "clip", "llama_model", "gemma3_12b", "qwen3_8b"):
-            stack.append(getattr(node, name, None))
-        stack.extend(v for v in getattr(node, "__dict__", {}).values() if hasattr(v, "config") or hasattr(v, "transformer"))
-    return 0
 
 
 def rating_targets(turns) -> dict:
@@ -380,9 +363,10 @@ def rating_targets(turns) -> dict:
     return out
 
 
-def compact_turn(t, cut, aside=(), helper=False) -> str:
+def compact_turn(t, aside=(), helper=False) -> str:
     """One turn of the transcript for the note-taker, each part labelled. The person's prompts are never in it: only the writer's answers
     and what the person said about them (chat messages, comments, ratings). `aside`: ratings of this answer that came with later requests."""
+    cut = lambda x: str(x).strip()      # noqa: E731
     if t.get("kind") == "chat":
         return f"[Chat] User's message: {cut(t['request'])}\n{'Assistant' if helper else 'Model'}'s reply: {cut(t['reply'])}"
     rows = []
@@ -395,7 +379,7 @@ def compact_turn(t, cut, aside=(), helper=False) -> str:
     return "\n".join(rows)
 
 
-def transcript(turns, cut, helper=False) -> str:
+def transcript(turns, helper=False) -> str:
     """The turns for the note-taker. A rating goes beside the answer it is about: right before the next answer when that is the answer
     it rates, otherwise after the answer it names."""
     turns = [t for t in turns if isinstance(t, dict)]
@@ -405,29 +389,27 @@ def transcript(turns, cut, helper=False) -> str:
     aside = {}
     for i in away:
         aside.setdefault(targets[i], []).append(turns[i]["rating"])
-    return "\n\n".join(compact_turn({**t, "rating_here": (i in targets and i not in away) or not any(u.get("kind") != "chat" for u in turns[:i])}, cut, aside.get(i, ()), helper) for i, t in enumerate(turns))
+    return "\n\n".join(compact_turn({**t, "rating_here": (i in targets and i not in away) or not any(u.get("kind") != "chat" for u in turns[:i])}, aside.get(i, ()), helper) for i, t in enumerate(turns))
 
 
 def compact(clip, summary, turns, prompts=None, macros=None, helper=False, **sampling):
     """-> new notes text of the old notes plus these turns, or "" when the model could not write them."""
-    cut = lambda x: str(x).strip()[:CONVO_CHARS]      # noqa: E731
-    text = (f"EARLIER SUMMARY:\n{summary}\n\n" if summary else "") + "CONVERSATION:\n" + transcript(turns, cut, helper) + "\n\n" + COMPACT_ASK
-    # A repetition penalty would punish the notes for using the words they are about. Gemma 4 thinks first, with Google's own sampling.
-    plain = {"max_length": COMPACT_TOKENS, "do_sample": False, "thinking": False, "repetition_penalty": 1.0}
-    gemma = {"max_length": COMPACT_THINK_TOKENS, "do_sample": True, "thinking": True, "temperature": 1.0, "top_p": 0.95, "top_k": 64, "min_p": 0.05,
-             "repetition_penalty": 1.0, "presence_penalty": 0.0, "seed": 0}
-    raw, _ = generate(clip, expand_macros(COMPACT_HELPER_SYSTEM if helper and not str((prompts or {}).get("compact_prompt") or "").strip() else pick(prompts, "compact_prompt"), macros), text, **{**sampling, **(gemma if turn_style(clip) in ("gemma4", "engine") else plain), "image": None})
+    text = (f"EARLIER SUMMARY:\n{summary}\n\n" if summary else "") + "CONVERSATION:\n" + transcript(turns, helper) + "\n\n" + COMPACT_ASK
+    # A repetition penalty would punish the notes for using the words they are about.
+    own = {"max_length": COMPACT_TOKENS, "do_sample": True, "thinking": True, "temperature": 1.0, "top_p": 0.95, "top_k": 64, "min_p": 0.05,
+           "repetition_penalty": 1.0, "presence_penalty": 0.0, "seed": 0}
+    raw, _ = generate(clip, expand_macros(pick(prompts, "helper_compact_prompt" if helper else "compact_prompt"), macros), text, **{**sampling, **own, "image": None})
     return clean(raw)
 
 
-def briefing_question(clip, text, *, system="", reference_text="", notes="", earlier=(), **sampling) -> str:
+def briefing_question(clip, text, *, system="", reference_text="", notes="", earlier=(), prompts=None, macros=None, **sampling) -> str:
     """The one question the model would like answered before it rewrites `text` ("" when it needs none or could not say)."""
     from . import briefing
     body = "\n\n".join(x for x in (f"INSTRUCTIONS:\n{system}" if system else "", f"REFERENCE:\n{reference_text}" if reference_text else "",
                                     f"NOTES:\n{notes}" if str(notes or "").strip() else "",
                                     ("ALREADY ASKED IN THIS RUN (do not ask these again):\n" + "\n".join(f"- {q} -> {a or '(no answer)'}" for q, a in earlier)) if earlier else "", f"PROMPT TO REWRITE:\n{text}") if x)
     plain = {"max_length": 160, "do_sample": False, "thinking": False, "repetition_penalty": 1.0}
-    raw, _ = generate(clip, briefing.QUESTION_SYSTEM, body, **{**sampling, **plain})
+    raw, _ = generate(clip, expand_macros(pick(prompts, "briefing_prompt"), macros), body, **{**sampling, **plain})
     return briefing.clean(raw)
 
 
@@ -455,19 +437,32 @@ def extract_thinking(raw) -> str:
     return "\n\n".join(p.strip() for p in parts if p.strip())
 
 
+def without_thinking(raw) -> str:
+    """An answer without its thought. Whatever reads an answer for something to act on (notes, a question, blocks) reads this, never the thought."""
+    return re.sub(r"(?is)<think>.*", "", re.sub(r"(?is).*?</think>", "", str(raw or "")))
+
+
+def _quoted_whole(text) -> bool:
+    """Whether the quotes at both ends hold the whole text, and are not the first and the last of two spoken lines."""
+    if len(text) < 2 or text[0] not in "\"'\u201c" or text[-1] not in "\"'\u201d":
+        return False
+    close = "\u201d" if text[0] == "\u201c" else text[0]
+    inner = text[1:-1]
+    first = next((m.start() for m in re.finditer(re.escape(close), inner) if not (close == "'" and inner[m.start() + 1:m.start() + 2].isalnum())), -1)      # an apostrophe inside a word is no quote
+    return first < 0 or (close != "\u201d" and not inner[:first].rstrip("\\")[-1:].strip())          # the next one opens (a space before it): the outer pair is around everything
+
+
 def clean(raw, notes=True) -> str:
     """Strip what a chat model wraps around a prompt it was asked to output bare:
     thinking traces, code fences, "Here is..." preambles, whole-answer quotes.
     Quotes INSIDE the prompt survive -- speech is quoted on purpose."""
-    text = str(raw or "")
-    text = re.sub(r"(?is).*?</think>", "", text)
-    text = re.sub(r"(?is)<think>.*", "", text)
+    text = without_thinking(raw)
     text = re.sub(r"```[a-zA-Z]*\n?", "", text).replace("```", "")
     text = re.sub(r"(?i)^[\s*_#]*(here(?:'s| is)[^:\n]*:|(?:final |rewritten |new |revised )?(?:output|prompt|rewrite|result)\s*:)[\s*_]*", "", text.strip())
     if notes:
         text = re.sub(r"(?is)\n\s*\n[\s*_(\[-]*(?:notes?|explanation|changes made|what i changed|reasoning)\s*[:)\]*].*$", "", text)         # a closing note about what was done is not part of the prompt
     text = text.strip().strip("`").strip()
-    if len(text) > 1 and text[0] in "\"'“" and text[-1] in "\"'”":
+    if _quoted_whole(text):
         text = text[1:-1].strip()
     return text.strip()
 
@@ -505,204 +500,56 @@ def trim_runaway(text, max_length=None):
 
 # --- generation --------------------------------------------------------------
 
-def generation_device(clip) -> str:
-    """Where the text generation actually ran -- reported, not assumed. A 32B encoder
-    sharing a card with the DiT can end up on the CPU: minutes per call, invisible
-    from the text alone."""
-    for path in (("patcher", "load_device"), ("_device",), ("device",)):
-        probe = clip
-        for name in path:
-            probe = getattr(probe, name, None)
-            if probe is None:
-                break
-        if probe is not None:
-            return str(probe)
-    return "an unreported device"
-
-
-def _accepted(fn, swallows=False):
-    """Names `fn` takes, or None when it cannot be read or takes anything. A **kwargs
-    catch-all counts as taking anything, unless `swallows`: a tokenizer's **kwargs ignores
-    what it is given -- except the names its body reads back out of it (Qwen3-VL reads
-    `kwargs.get("image")`), which count."""
-    try:
-        params = inspect.signature(fn).parameters
-    except (TypeError, ValueError):
-        return None
-    names = set(params)
-    if any(p.kind is p.VAR_KEYWORD for p in params.values()):
-        if not swallows:
-            return None
-        try:
-            names |= set(re.findall(r"""\bkwargs\.get\(\s*["'](\w+)["']""", inspect.getsource(fn)))
-            names |= set(re.findall(r"""\bkwargs\[\s*["'](\w+)["']\s*\]""", inspect.getsource(fn)))
-        except (OSError, TypeError):
-            pass
-    return names
-
-
-def _is_gemma4(tokenizer) -> bool:
-    return any(c.__name__ == "Gemma4_Tokenizer" for c in type(tokenizer).__mro__)
-
-
-def turn_style(clip) -> str:
-    """How this encoder takes real role-tagged turns: "engine" (our own), "gemma4", "gemma3" or "chatml" (the Qwen family): a text that opens
-    with the format's own turn marker is used as written. "" when it has no such format we can trust."""
-    if getattr(clip, "is_engine", False):
-        return "engine"
-    outer = getattr(clip, "tokenizer", None)
-    stock = getattr(getattr(outer, "tokenize_with_weights", None), "__qualname__", "").startswith("SD1Tokenizer.")
-    inner = (getattr(outer, getattr(outer, "clip", None) or "", None) if stock else None) or outer
-    if inner is None:
-        return ""
-    names = {c.__name__ for c in type(inner).__mro__}
-    if "Gemma4_Tokenizer" in names:
-        return "gemma4"
-    if "Gemma3_Tokenizer" in names:
-        return "gemma3"
-    if any(n.startswith("Qwen") for n in names):
-        return "chatml"
-    return ""
-
-
-def native_turns(clip) -> bool:
-    """True when this encoder takes a conversation as real role-tagged turns."""
-    return bool(turn_style(clip))
-
-
-def role_text(style, system, rounds, user) -> str:
-    """The Gemma 3 or ChatML (Qwen) conversation as written: a system turn, each earlier request and answer, then the new request, the model's turn open."""
-    if style == "gemma3":
-        turn = lambda role, body: f"<start_of_turn>{role}\n{body}<end_of_turn>\n"      # noqa: E731
-        sys_turn = turn("system", system) if str(system).strip() else ""
-        return sys_turn + "".join((turn("user", q) if q else "") + turn("model", a) for q, a in rounds) + turn("user", user) + "<start_of_turn>model\n"
-    turn = lambda role, body: f"<|im_start|>{role}\n{body}<|im_end|>\n"                # noqa: E731
-    sys_turn = turn("system", system) if str(system).strip() else ""
-    return sys_turn + "".join((turn("user", q) if q else "") + turn("assistant", a) for q, a in rounds) + turn("user", user) + "<|im_start|>assistant\n"
-
-
-def gemma4_text(system, rounds, user, *, thinking=False, picture=False, primed=False) -> str:
-    """Gemma 4's own conversation format: a system turn, every earlier request and answer as user and model turns, then the new request."""
-    think = "<|think|>\n" if thinking else ""
-    sys_turn = f"<|turn>system\n{think}{system}<turn|>\n" if (thinking or str(system).strip()) else ""
-    past = "".join((f"<|turn>user\n{q}<turn|>\n" if q else "") + f"<|turn>model\n{a}<turn|>\n" for q, a in rounds)
-    media = "\n\n<|image><|image|><image|>\n\n" if picture else ""
-    opened = "<|channel>thought\n<channel|>" if primed and not thinking else ""
-    return f"{sys_turn}{past}<|turn>user\n{user}{media}<turn|>\n<|turn>model\n{opened}"
-
-
 def generate(clip, system, user, *, seed=None, rounds=(), image=None, thinking=False, max_length=400,
              temperature=0.7, top_p=0.92, top_k=50, min_p=0.05, repetition_penalty=1.3,
              presence_penalty=0.0, do_sample=True):
-    """(raw text, status). Through a CLIP that exposes ComfyUI's generate/decode pair.
-    No ComfyUI tokenizer takes a system prompt (they swallow unknown kwargs), so the
-    instructions go first in the user turn, inside the model's own chat template --
-    which is also what places an image marker."""
-    if getattr(clip, "is_engine", False):         # our own transformers engine, not ComfyUI's text generation
-        return clip.run(system, user, rounds=rounds, image=image, thinking=thinking, max_length=max(32, int(max_length)) if max_length else 0, temperature=temperature,
-                        top_p=top_p, top_k=top_k, min_p=min_p, repetition_penalty=repetition_penalty, presence_penalty=presence_penalty, do_sample=do_sample, seed=seed)
-    if isinstance(image, (list, tuple)):          # ComfyUI's own text encoders take one picture
-        image = image[0] if image else None
-    if clip is None or not hasattr(clip, "generate") or not hasattr(clip, "decode"):
-        return "", ("unavailable: the connected CLIP does not expose text generation; wire a "
-                    "generation-capable text encoder")
-    max_length = max(32, int(max_length)) if max_length else 4096          # ComfyUI's generation needs a number
-    started = time.time()
-    notes = []
-    try:
-        outer = getattr(clip, "tokenizer", None)
-        # The stock SD1Tokenizer forwards its kwargs to the per-encoder tokenizer, which then
-        # decides; a model that overrides it (MiniMax H3) is the one that decides.
-        stock = getattr(getattr(outer, "tokenize_with_weights", None), "__qualname__", "").startswith("SD1Tokenizer.")
-        inner = (getattr(outer, getattr(outer, "clip", None) or "", None) if stock else None) or outer
-        takes = _accepted(getattr(inner, "tokenize_with_weights", None), swallows=True)
-        merged = f"{system}\n\n{user}" if str(system).strip() else str(user)
-        style = turn_style(clip)
-        real = bool(style) and (bool(rounds) or bool(str(system).strip())) and (takes is None or "skip_template" in takes) and (style == "gemma4" or image is None)      # Qwen and Gemma 3 place a picture themselves: with one, the template is theirs
-        if real and style in ("gemma3", "chatml"):
-            merged = role_text(style, system, rounds, user)
-            notes.append("the conversation went in as real turns")
-        elif real:
-            merged = gemma4_text(system, rounds, user, thinking=thinking, picture=image is not None and (takes is None or "image" in takes),
-                                 primed=bool(getattr(inner, "prime_empty_thought", False)))
-            notes.append("the conversation went in as real turns")
-        # Only what this encoder's tokenizer really takes: the others swallow unknown kwargs
-        # silently, so a picture or chat template would be dropped while the status said "generated".
-        tk = {"min_length": 1}                       # Gemma pads to 1024 otherwise
-        for name, value in (("skip_template", real), ("thinking", bool(thinking))):
-            if takes is None or name in takes:
-                tk[name] = value
-        if image is not None:
-            if takes is None or "image" in takes:
-                tk["image"] = image
-            else:
-                notes.append("this text encoder takes no picture, so only the text was sent")
-        if takes is not None and "skip_template" not in takes:
-            notes.append("this text encoder has no chat template, so the instructions went in as raw text")
-        try:
-            tokens = clip.tokenize(merged, **tk)
-        except TypeError:                            # a CLIP wrapper with a fixed signature
-            tokens = clip.tokenize(merged, **({"image": image} if image is not None else {}))
-        sampling = bool(do_sample) and float(temperature) > 0     # temperature 0 would divide by zero
-        kwargs = dict(do_sample=sampling, max_length=max_length, temperature=max(float(temperature), 0.01),
-                      top_k=int(top_k), top_p=float(top_p), min_p=float(min_p),
-                      repetition_penalty=float(repetition_penalty), no_repeat_ngram_size=5,
-                      presence_penalty=float(presence_penalty),
-                      # ComfyUI seeds a torch Generator with this when sampling: None raises
-                      seed=int(seed) if seed else random.randrange(1, 2 ** 31))
-        accepted = _accepted(getattr(clip, "generate", None))
-        if accepted is not None:
-            kwargs = {k: v for k, v in kwargs.items() if k in accepted}
-        ids = clip.generate(tokens, **kwargs)
-        text = str(clip.decode(ids, skip_special_tokens=True) or "").strip()
-        return text, (f"generated {len(text)} chars in {time.time() - started:.1f}s on "
-                      f"{generation_device(clip)} (cap {max_length} tokens)"
-                      + "".join(f"; {n}" for n in notes))
-    except Exception as exc:                                    # noqa: BLE001
-        return "", f"generation failed: {exc}"
+    """(raw text, status), from the engine: `rounds` are the earlier (user, model) turns, sent as turns of their own."""
+    if clip is None:
+        return "", "unavailable: no model is loaded"
+    return clip.run(system, user, rounds=rounds, image=image, thinking=thinking, max_length=max(32, int(max_length)) if max_length else 0, temperature=temperature,
+                    top_p=top_p, top_k=top_k, min_p=min_p, repetition_penalty=repetition_penalty, presence_penalty=presence_penalty, do_sample=do_sample, seed=seed)
 
 
-def enhance(clip, text, *, system="", reference_text="", chat="", style="default", note="", history="", convo=None, notes="", prompts=None, macros=None, refine=0, **sampling):
-    """-> (text, status, info). On any failure the ORIGINAL text comes back."""
+def rating_shown(turns, scene="") -> bool:
+    """Whether the rating that comes with this request stands beside an answer in the turns that are sent."""
+    return any("\0" in answer for _, answer in shown_turns(turns, "\0", scene))
+
+
+def enhance(clip, text, *, system="", reference_text="", style="default", feedback="", answer="", rating="", history="", convo=None, notes="", prompts=None, macros=None, refine=0, **sampling):
+    """-> (text, status, info). On any failure the ORIGINAL text comes back. The request in order: `rating` and comments
+    (`feedback`), the prompt, `answer` (to a briefing question), the reference."""
     original = str(text or "").strip()
     info = {"before": original, "after": original, "thinking": "", "sent": "", "ok": False}
     if not original:
         return text, "skipped: the prompt is empty", info
     system = str(system or "").strip() or STYLES.get(style, SYSTEM_PROMPT)       # typed instructions win over the style
     system += notes_system(notes)
-    user = original + str(reference_text or "")
-    if chat:
-        # Labelled parts plus a revision rule in the SYSTEM turn: with the conversation merely
-        # appended, a model rewrote it as more prompt text and echoed it back.
-        system += "\n\n" + pick(prompts, "revision_prompt")
-        user = "ORIGINAL PROMPT:\n" + user + str(chat)
-    note = str(note or "").strip()
-    if note:                                            # one closing line, after everything else in the request
-        user += "\n\n" + note
+    feedback, answer, reference_text = (str(x or "") for x in (feedback, answer, reference_text))
+    user = original + ("\n\n" + answer.strip() if answer.strip() else "") + reference_text
     fixed = any(str((macros or {}).get(k) or "").strip() not in ("", "(none)") for k in ("PROMPT_PREFIX", "PROMPT_POSTFIX"))       # a prefix or postfix is told in the system turn
-    if not chat and (str(reference_text or "").strip() or note or fixed):
-        user = "PROMPT TO REWRITE:\n" + user           # with a dictionary or notes after it, a model must still know which part is the request
-        system += "\n\n" + REQUEST_RULE
-    rounds = ()
-    if convo and (history or convo.get("summary")) and native_turns(clip) and (sampling.get("image") is None or turn_style(clip) == "gemma4"):
+    ahead = [x.strip() for x in (str(rating or ""), feedback) if x.strip()]       # the rating of a rewrite that is not in the request, and the comments: never after the reference entries
+    if reference_text.strip() or answer.strip() or fixed or ahead:
+        user = "PROMPT TO REWRITE:\n" + user           # with a dictionary after it or comments before it, a model must still know which part is the request
+        system += "\n\n" + pick(prompts, "request_prompt")
+    user = "\n\n".join([*ahead, user])
+    summary, rounds = "", ()
+    if convo and (history or convo.get("summary")) and sampling.get("image") is None:
         # real turns: the model's own earlier answers (with their ratings) go in as turns of their own, the person's part being only their comments; the summary into the system turn
-        rounds = tuple((a[:CONVO_CHARS], r[:CONVO_CHARS + 200]) for a, r in shown_turns(convo.get("turns"), convo.get("pending_rating"), convo.get("pending_scene"))[-int(convo.get("keep") or CONVO_TURNS):])
+        rounds = tuple(shown_turns(convo.get("turns"), convo.get("pending_rating"), convo.get("pending_scene")))
         system += "\n\n" + pick(prompts, "turns_prompt")
-        if not rounds and str(convo.get("pending_rating") or "").strip():
-            user = str(convo["pending_rating"]).strip() + "\n\n" + user          # its answer was just folded into the summary: the rating still reaches the model
         user = "NEW REQUEST:\n" + user                                      # the label marks the last turn as the one to answer, whatever the earlier turns asked
         if str(convo.get("summary") or "").strip():
-            system += "\n\nSUMMARY OF THE CONVERSATION SO FAR:\n" + str(convo["summary"]).strip()
+            summary = "\n\nSUMMARY OF THE CONVERSATION SO FAR:\n" + str(convo["summary"]).strip()
     elif history:
         system += "\n\n" + pick(prompts, "conversation_prompt")
         user = str(history) + user
-    system = expand_macros(system, macros)
+    system = expand_macros(system, macros) + summary
     earlier = "".join(f"EARLIER TURN {i}\n" + (f"USER: {q}\n" if q else "") + f"MODEL: {a}\n\n" for i, (q, a) in enumerate(rounds, 1))
     info["sent"] = f"SYSTEM:\n{system}\n\n{earlier}USER:\n{user}"          # exactly what the model is given, whatever switches are on
     raw, status = generate(clip, system, user, rounds=rounds, **sampling)
     info["thinking"] = extract_thinking(raw)
     cleaned = clean(raw)
-    if chat or history or rounds:
+    if history or rounds:
         cleaned = cut_chat_echo(cleaned)
     out, overran = trim_runaway(cleaned, max_length=sampling.get("max_length"))
     if overran == "repeat":
@@ -732,10 +579,14 @@ def enhance(clip, text, *, system="", reference_text="", chat="", style="default
 def refine_once(clip, system, user, draft, prompts=None, macros=None, **sampling):
     """-> the improved rewrite after one self-check, or "" when the model gave nothing usable (the draft then stands)."""
     ask = f"RULES YOU WROTE UNDER:\n{system}\n\nWHAT YOU WERE GIVEN:\n{user}\n\nYOUR REWRITE:\n{draft}"
-    raw, status = generate(clip, expand_macros(pick(prompts, "refine_prompt"), macros), ask, **sampling)               # the picture goes with it: the check must see what the rewrite was written from
+    rule = pick(prompts, "refine_prompt")
+    raw, status = generate(clip, expand_macros(rule, macros), ask, **sampling)               # the picture goes with it: the check must see what the rewrite was written from
     text = clean(raw)
-    if "FINAL:" in text:
-        text = text.rsplit("FINAL:", 1)[1]
+    parts = re.split(r"(?im)\**\bFINAL\b(?:\s+(?:PROMPT|REWRITE|VERSION))?\**\s*:\**", text)
+    if len(parts) > 1:
+        text = parts[-1]
+    elif "FINAL:" in rule:                       # what it was told to write was not reached: these words are about the rewrite, not the rewrite
+        return ""
     text, _ = trim_runaway(cut_chat_echo(text.strip()), max_length=sampling.get("max_length"))
     visible = "".join(text.split())
     if not text or not re.search(r"[^\W\d_]{2,}", text) or sum(c.isalpha() for c in visible) < len(visible) // 4 or "failed" in status:
@@ -743,22 +594,22 @@ def refine_once(clip, system, user, draft, prompts=None, macros=None, **sampling
     return text.strip()
 
 
-def converse(clip, message, *, convo=None, notes="", prompts=None, macros=None, system_extra="", **sampling):
+def converse(clip, message, *, convo=None, notes="", prompts=None, macros=None, system_extra="", helper_text="", **sampling):
     """-> (reply, status, notes to add, notes to drop, the model's thinking): one live chat answer inside the conversation, under its own system prompt (not the rewrite's).
-    `convo`: {"summary", "turns", "keep"} as in enhance()."""
+    `convo`: {"summary", "turns"} as in enhance(). `helper_text`: the Helper's own instructions, which stand in for the Chat tab's.
+    Macros are filled in the prompts, never in what is told as it is (`helper_text`, the summary)."""
     message = str(message or "").strip()
     if not message:
         return "", "the message is empty", [], [], ""
-    system, rounds, user = pick(prompts, "chat_prompt") + "\n" + pick(prompts, "notes_prompt") + notes_system(notes, numbered=True) + (("\n\n" + system_extra) if system_extra else ""), (), message
+    system = ("" if helper_text else pick(prompts, "chat_prompt") + "\n") + pick(prompts, "notes_prompt") + notes_system(notes, numbered=True) + (("\n\n" + system_extra) if system_extra else "")
+    system, rounds, user = ((helper_text + "\n\n") if helper_text else "") + expand_macros(system, macros), (), message
     convo = convo or {}
-    if native_turns(clip) and (convo.get("turns") or convo.get("summary")):
-        rounds = tuple((a[:CONVO_CHARS], r[:CONVO_CHARS + 200]) for a, r in shown_turns(convo.get("turns"))[-int(convo.get("keep") or CONVO_TURNS):])
+    if convo.get("turns") or convo.get("summary"):
+        rounds = tuple(shown_turns(convo.get("turns")))
         if str(convo.get("summary") or "").strip():
             system += "\n\nSUMMARY OF THE CONVERSATION SO FAR:\n" + str(convo["summary"]).strip()
-    else:
-        user = convo_block(convo.get("turns"), convo.get("summary"), int(convo.get("keep") or CONVO_TURNS)) + message
-    raw, status = generate(clip, expand_macros(system, macros), user, rounds=rounds, **{**sampling, "image": None})
-    body, add, drop = parse_notes(raw)
+    raw, status = generate(clip, system, user, rounds=rounds, **{**sampling, "image": None})
+    body, add, drop = parse_notes(without_thinking(raw))            # what it only thought of is no wish
     text, _ = trim_runaway(cut_chat_echo(clean(body, notes=False)), max_length=sampling.get("max_length")) if sampling.get("max_length") else (cut_chat_echo(clean(body, notes=False)), "")      # unlimited: only the engine's own loop guard may stop it
     if not text:
         return "", (status if "failed" in status or "unavailable" in status else "the model returned nothing"), [], [], extract_thinking(raw)
@@ -766,14 +617,8 @@ def converse(clip, message, *, convo=None, notes="", prompts=None, macros=None, 
 
 
 def notes_lines(notes) -> list:
-    """The standing notes as a list of lines (blank lines dropped, the whole kept under NOTES_CHARS)."""
-    out, used = [], 0
-    for line in str(notes or "").splitlines():
-        line = line.strip()
-        if line and used + len(line) <= NOTES_CHARS:
-            out.append(line)
-            used += len(line)
-    return out
+    """The standing notes as a list of lines (blank lines dropped)."""
+    return [line.strip() for line in str(notes or "").splitlines() if line.strip()]
 
 
 MACROS = {
@@ -804,7 +649,7 @@ MACROS = {
 
 def macro_values(turns=(), summary="", comments=(), notes="", prompt="", rating="", chat_message="", prefix="", postfix="", rules="", length="", aspect="") -> dict:
     """-> {macro name: its text} from what the conversation holds (`turns` before this request; `chat_message`: the message being answered, if any)."""
-    cut = lambda x: str(x).strip()[:CONVO_CHARS]      # noqa: E731
+    cut = lambda x: str(x).strip()      # noqa: E731
     turns = [t for t in turns if isinstance(t, dict)]
     rewrites = [t for t in turns if t.get("kind") != "chat"]
     chats = [t for t in turns if t.get("kind") == "chat"]
@@ -823,7 +668,7 @@ def macro_values(turns=(), summary="", comments=(), notes="", prompt="", rating=
             "LAST_CHAT_MESSAGE": last(said), "CHAT_MESSAGE_HISTORY": older(said), "LAST_CHAT_REPLY": last(replies), "CHAT_REPLY_HISTORY": older(replies),
             "RATING": str(rating or "").strip() or none, "LAST_RATING": last(rated), "RATINGS_HISTORY": older(rated), "NOTES": "\n".join(f"{i}. {x}" for i, x in enumerate(lines, 1)) or none,
             "CONVERSATION_SUMMARY": str(summary or "").strip() or none,
-            "CONVERSATION": transcript(turns, cut) or none}
+            "CONVERSATION": transcript(turns) or none}
 
 
 def expand_macros(text, values) -> str:

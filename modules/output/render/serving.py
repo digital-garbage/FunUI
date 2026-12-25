@@ -1,8 +1,8 @@
-"""Playing a clip in the browser: serving the file, and the trimmed preview segments.
+"""Playing a clip in the browser: serving the file, and the clips that play backwards.
 
 Two rules this layer exists to keep (each cost a release in v4):
 
-* ffmpeg never runs on the event loop. ComfyUI has ONE loop for generation, every playing
+* ffmpeg never runs on the event loop. the backend has ONE loop for generation, every playing
   video stream and the editor API; a seconds-long encode inline stalls all of them.
 * A media URL serves the same bytes for as long as it exists. A file that cannot be served
   correctly YET (still being written) answers 503 so the player retries; one that cannot be
@@ -12,14 +12,20 @@ Two rules this layer exists to keep (each cost a release in v4):
 
 from __future__ import annotations
 
+from ..._core import log_policy
+
+import array
 import asyncio
 import hashlib
 import mimetypes
 import os
+import subprocess
+import sys
+import threading
 import time
 from collections import OrderedDict
 
-from ..._core import log, projects, video_pipe
+from ..._core import log, media, projects, video_pipe
 from . import effects, files
 
 try:
@@ -118,6 +124,30 @@ async def playable(path: str) -> str:
         raise web.HTTPBadGateway(reason="Video could not be prepared for playback (remux failed).")
 
 
+async def for_player(path: str) -> str:
+    """The file the monitor plays for a render: the render itself wherever browsers can play it (no encode, whatever window of it is
+    shown), else one H.264 copy of the whole of it, made once."""
+    try:
+        sig = files.signature(path)
+        if files.is_isobmff(path) and files.moov_position(path) == "none":
+            raise _unavailable("Video file is still being written.")
+        if await asyncio.to_thread(files.plays_in_browsers, path, sig):
+            return await playable(path)
+        key = ("h264", path)
+        async with _lock(key):
+            hit = _remuxed.get(key)
+            if not (hit and hit[0] == sig and os.path.isfile(hit[1])):
+                out = files.temp_file("funui_preview_" + hashlib.md5(f"{path}|{sig[0]}|{sig[1]}".encode()).hexdigest()[:16] + ".mp4")
+                await asyncio.to_thread(files.trim, path, out, fast=True)
+                hit = (sig, out)
+                _remuxed.put(key, hit)
+            return hit[1]
+    except OSError:
+        raise web.HTTPNotFound()
+    except files.ClipError as exc:
+        raise web.HTTPBadGateway(reason=str(exc).splitlines()[-1][:120] if str(exc) else "The video could not be prepared for playback.")
+
+
 def cache_headers(q, seconds: int) -> dict:
     """How long a browser may keep an answer without asking again.
 
@@ -128,15 +158,19 @@ def cache_headers(q, seconds: int) -> dict:
 
 
 def saved_name(identity, ext="") -> str:
-    """What the browser's own "Save video as" calls the file: a hash of which video it is, never ComfyUI's FunUI_00001_.
+    """What the browser's own "Save video as" calls the file: a hash of which video it is, never the numbered name it was saved under.
     The same video always gets the same name, so saving it twice overwrites or asks instead of piling up copies."""
     return hashlib.sha1(str(identity).encode()).hexdigest()[:12] + (ext or os.path.splitext(str(identity))[1] or ".mp4")
 
 
 async def result(request) -> "web.StreamResponse":
-    """GET/HEAD a ComfyUI render by (filename, subfolder, type), seekable and Range-served."""
+    """GET/HEAD a render by (filename, subfolder, type), or a video of the media bin by its id (`bin`), seekable and Range-served.
+    `play`: for the monitor, in a format every browser plays."""
     q = request.query
-    path = files.comfy_path(q.get("filename", ""), q.get("subfolder", ""), q.get("type", "output"))
+    if q.get("bin"):
+        path = str((media.path_for(q["bin"]) if media.is_id(q["bin"]) else None) or "")
+    else:
+        path = files.comfy_path(q.get("filename", ""), q.get("subfolder", ""), q.get("type", "output"))
     if not path or not os.path.isfile(path):
         raise web.HTTPNotFound()
     if request.method == "HEAD":
@@ -148,13 +182,14 @@ async def result(request) -> "web.StreamResponse":
     ctype = mimetypes.guess_type(path)[0] or "application/octet-stream"
     name = saved_name(path)
     if ctype.startswith("video/"):
-        path = await playable(path)
+        path = await (for_player if q.get("play") else playable)(path)
+        ctype = mimetypes.guess_type(path)[0] or ctype                 # a copy made for the monitor is an MP4, whatever the file was
     return web.FileResponse(path, headers={"Content-Type": ctype, **cache_headers(q, 3600),
                                            "Content-Disposition": f'inline; filename="{name}"'})
 
 
 async def poster(request) -> "web.StreamResponse":
-    """GET a small still of a ComfyUI render, made once and kept in ComfyUI's temp folder."""
+    """GET a small still of a render, made once and kept in the temp folder."""
     q = request.query
     path = files.comfy_path(q.get("filename", ""), q.get("subfolder", ""), q.get("type", "output"))
     if not path or not os.path.isfile(path):
@@ -176,9 +211,9 @@ async def poster(request) -> "web.StreamResponse":
 def gone(media_list) -> dict:
     """Which of these renders ({filename, subfolder, type}) have no file any more: {"known": bool, "gone": [indices]}.
 
-    Renders live in ComfyUI's temp folder, which ComfyUI empties when it starts. A project still naming them would show
-    clips that cannot play, so the app asks here and forgets the ones that are gone. `known` False: ComfyUI's folders
-    cannot be asked (not running under ComfyUI), so nothing may be concluded."""
+    Renders live in the temp folder, which is emptied when the server starts. A project still naming them would show
+    clips that cannot play, so the app asks here and forgets the ones that are gone. `known` False: the folders
+    cannot be asked, so nothing may be concluded."""
     if not (files.comfy_dir("temp") and files.comfy_dir("output")):
         return {"known": False, "gone": []}
     out = []
@@ -191,16 +226,57 @@ def gone(media_list) -> dict:
     return {"known": True, "gone": out}
 
 
-# --- preview segments ---------------------------------------------------------
+# --- clips that play backwards --------------------------------------------------
+
+
+PEAK_RATE = 50                                   # loudest value of each 20 ms: enough for the widest zoom
+_PEAKS: dict = {}
+_PEAKING = threading.Semaphore(2)                # a long cut asks for every clip at once
+
+
+def peaks(q) -> dict:
+    """The outline of a file's sound for the timeline: {"rate", "peaks": 0..255}. `q` names a media-bin file (`bin`) or a render
+    (`filename`, `subfolder`, `type`). A file that is gone or silent has none."""
+    none = {"rate": PEAK_RATE, "peaks": []}
+    if q.get("bin"):
+        found = media.path_for(q["bin"]) if media.is_id(q["bin"]) else None
+        path = str(found) if found else None
+    else:
+        path = files.comfy_path(q.get("filename"), q.get("subfolder") or "", q.get("type") or "output")
+    if not path or not os.path.isfile(path) or files.is_picture(path):
+        return none
+    stat = os.stat(path)
+    key = (path, stat.st_size, stat.st_mtime_ns)
+    with _PEAKING:
+        if key not in _PEAKS:
+            try:
+                found = subprocess.run([files.ffmpeg(), "-v", "error", "-i", path, "-t", "7200", "-vn", "-af", "aresample=first_pts=0", "-ac", "1", "-ar", "8000", "-f", "s16le", "-"],
+                                       capture_output=True, timeout=300)
+            except (OSError, subprocess.SubprocessError, files.ClipError):
+                return none
+            samples = array.array("h")
+            samples.frombytes(found.stdout[:len(found.stdout) // 2 * 2])
+            if sys.byteorder == "big":
+                samples.byteswap()
+            step = 8000 // PEAK_RATE
+            out = [min(255, max(max(part), -min(part)) * 255 // 32767) for part in (samples[i:i + step] for i in range(0, len(samples), step))]
+            while len(_PEAKS) >= 64:
+                _PEAKS.pop(next(iter(_PEAKS)))
+            _PEAKS[key] = out
+        return {"rate": PEAK_RATE, "peaks": _PEAKS[key]}
 
 
 def scene_clip(project, scene_id: str, render: dict | None = None, window: dict | None = None) -> dict:
-    """The trim a scene's preview segment must show: the same window the export uses.
+    """The window of its render that a scene shows: the same one the export uses.
 
     `window` ({dur, src_in} from the URL) wins over the saved project: the editor autosaves
     seconds after a trim, and a segment is cached for an hour under its URL, so the bytes
-    must follow what the URL says, never a project that has not caught up."""
+    must follow what the URL says, never a project that has not caught up. A scene the saved
+    project does not hold yet is answered from `render` and `window` alone."""
     scene = next((s for s in project.scenes if s.id == scene_id), None)
+    window = window or {}
+    if scene is None and render is not None and (window.get("dur") or 0) > 0:
+        scene = projects.Scene(id=scene_id)
     if scene is None or scene.excluded:
         raise KeyError(f"scene {scene_id}")
     render = render if render is not None else (project.scene_renders.get(scene_id) or {})
@@ -210,7 +286,6 @@ def scene_clip(project, scene_id: str, render: dict | None = None, window: dict 
     fps = float(scene.eff_fps(project) or 25)
     dur = float(scene.source_dur) if scene.source_dur is not None else scene.eff_frames(project) / fps
     src_in = float(scene.source_in or 0)
-    window = window or {}
     if window.get("dur") is not None and window["dur"] > 0:
         dur = window["dur"]
     if window.get("src_in") is not None and window["src_in"] >= 0:
@@ -248,6 +323,15 @@ def query_render(q) -> dict | None:
                       "type": q.get("type") or "output"}}
 
 
+def bin_clip(q) -> dict | None:
+    """A video of the media bin, named by its id, with its window in the query (the monitor asks for one that plays backwards)."""
+    window = query_window(q)
+    if not q.get("bin") or not (window["dur"] or 0) > 0:
+        return None
+    return {"bin_media_ref": q["bin"], "filename": q["bin"], "subfolder": "", "type": "bin",
+            "in": max(0.0, window["src_in"] or 0.0), "dur": window["dur"]}
+
+
 def ghost_clip(q) -> dict | None:
     """A removed scene whose clip still previews has no scene: the whole window is in the query."""
     if not q.get("filename") or q.get("dur") is None:
@@ -266,16 +350,15 @@ DARK_MEAN, DARK_PEAK = 20.0, 70.0     # a fade-out is dark AND flat: a night sce
 _frames: dict = {}                   # what a window's last frame was saved as: key -> (media id, brightness)
 
 
-def lossless_last(src: str, clip: dict) -> str | None:
-    """The lossless copy Save Video kept of a render's last picture, when the clip ends where the render does; else None."""
-    have = files.duration(src)
-    if not have or float(clip["in"]) + float(clip["dur"] or 0) < have - 1.5 / (clip["fps"] or 25.0):
-        return None                 # trimmed short of the render's end: that picture is not this clip's last
-    found = os.path.join(files.comfy_dir("temp") or "", video_pipe.last_frame_name(src))
-    if not (os.path.isfile(found) and os.path.getsize(found)):
-        return None
-    # The picture is written right after its video. One older than the video belongs to an earlier video of the same name.
-    return found if os.path.getmtime(found) >= os.path.getmtime(src) - 1.0 else None
+def as_generated(clip: dict) -> tuple:
+    """-> (the file holding the clip's frames as generated, before look, watermark, upscale and interpolation; whether it is that file):
+    the clip's own file when it was never changed, or when the original is gone."""
+    here = {"filename": clip["filename"], "subfolder": clip["subfolder"], "type": clip["type"]}
+    original = video_pipe.raw_of(here)
+    src = files.comfy_path(original["filename"], original["subfolder"], original["type"])
+    if src and os.path.isfile(src) and (original != here or not video_pipe.was_changed(here)):
+        return src, True
+    return files.clip_path(clip), False
 
 
 def last_frame(project, scene_id: str, render: dict | None = None, window: dict | None = None, first: bool = False, at_fraction=None) -> dict:
@@ -285,31 +368,23 @@ def last_frame(project, scene_id: str, render: dict | None = None, window: dict 
     (v4's i2i lesson), so the caller may refuse it. The same window answers from the bin it saved to."""
     from ..._core import media
     clip = scene_clip(project, scene_id, render, window)       # a render just made, and the trim the page shows, win over the saved project
-    src = files.clip_path(clip)
+    src, raw = as_generated(clip)
     sig = files.signature(src)
     key = (clip["filename"], clip["subfolder"], clip["type"], clip["in"], clip["dur"], first, at_fraction, sig)
     hit = _frames.get(key)
     if hit and media.path_for(hit[0]):
         return {"media_id": hit[0], "brightness": hit[1], "dark": hit[1] < DARK_MEAN and hit[2] < DARK_PEAK}
-    exact = None if first or at_fraction is not None else lossless_last(src, clip)
-    if exact:                       # the picture the sampler decoded, not the encoded video's copy of it
-        brightness, peak = files.judge(exact)
-        with open(exact, "rb") as fh:
-            entry = media.save_scratch(f"last_frame_{projects.safe_part(scene_id)[:12]}.png", fh.read(), os.path.dirname(exact))
-        log.info("Continuity", f"took the lossless last frame of scene {projects.safe_part(scene_id)[:40]} -> {entry['filename']} (brightness {brightness:.0f})")
-        _frames[key] = (entry["id"], brightness, peak)
-        return {"media_id": entry["id"], "brightness": brightness, "dark": brightness < DARK_MEAN and peak < DARK_PEAK}
     out = files.temp_file(f"funui_last_{projects.safe_part(project.id)[:8]}_{projects.safe_part(scene_id)}_{int(time.time() * 1000)}.png")
     try:
-        brightness, peak = files.last_frame(src, out, clip["in"], clip["dur"], clip["fps"], first, at_fraction)
+        brightness, peak = files.last_frame(src, out, clip["in"], clip["dur"], native_fps(src, clip["fps"]) if raw else clip["fps"], first, at_fraction)
         with open(out, "rb") as fh:
-            entry = media.save_scratch(f"last_frame_{projects.safe_part(scene_id)[:12]}.png", fh.read(), os.path.dirname(out))      # a working file in ComfyUI's temp folder, not an upload in the bin
+            entry = media.save_scratch(f"last_frame_{projects.safe_part(scene_id)[:12]}.png", fh.read(), os.path.dirname(out))      # a working file in the temp folder, not an upload in the bin
     finally:
         try:
             os.remove(out)
         except OSError:
             pass
-    log.info("Continuity", f"took the last frame of scene {projects.safe_part(scene_id)[:40]} -> {entry['filename']} (brightness {brightness:.0f})")
+    log_policy.detail(log, "Continuity", f"took the last frame of scene {projects.safe_part(scene_id)[:40]} -> {entry['filename']} (brightness {brightness:.0f})")
     _frames[key] = (entry["id"], brightness, peak)
     return {"media_id": entry["id"], "brightness": brightness, "dark": brightness < DARK_MEAN and peak < DARK_PEAK}
 
@@ -329,26 +404,20 @@ def native_fps(path: str, fallback: float) -> float:
 
 
 def tail(project, scene_id: str, render: dict | None = None, window: dict | None = None, reverse: bool = False,
-         frames: int = 49, video: bool = True, audio: bool = False) -> dict:
+         frames: int = 49, video: bool = True, audio: bool = False, *, at_fps: int | None = None, mute_video: bool = False) -> dict:
     """The end of a scene's render as a working file for the next shot: {video_id, sound, audio_id, frames, fps, raw, notes}.
 
-    The last `frames` pictures are cut from the file holding them as generated (before any upscale or interpolation, when that file
-    is still there), counted at that file's own frame rate, never the interpolated one. `video`: the pictures with their sound.
+    The last `frames` pictures are cut from the file holding them as generated (before any look, watermark, upscale or interpolation, when
+    that file is still there), counted at that file's own frame rate, never the interpolated one. `video`: the pictures with their sound.
     `audio`: their sound alone. A reversed clip ends on the render's first pictures, so those are taken and played backwards."""
     from ..._core import media
     clip = scene_clip(project, scene_id, render, window)
-    here = {"filename": clip["filename"], "subfolder": clip["subfolder"], "type": clip["type"]}
-    original = video_pipe.raw_of(here)
-    src = files.comfy_path(original["filename"], original["subfolder"], original["type"])
-    notes = []
-    raw = bool(src and os.path.isfile(src)) and (original != here or not video_pipe.was_changed(here))
-    if not raw:
-        src = files.clip_path(clip)
-        if video_pipe.was_changed(here):
-            notes.append("The file as generated is gone, so the end of the finished (upscaled or interpolated) video was used.")
+    src, raw = as_generated(clip)
+    notes = [] if raw else ["The file as generated is gone, so the end of the finished video was used."]
     if files.is_picture(src):
         raise files.ClipError("The clip before it is a picture, so there is no video to take the end of.")
     fps = native_fps(src, float(clip["fps"] or 25.0)) if raw else float(clip["fps"] or 25.0)      # a finished file may hold more frames per second than were generated
+    fps = at_fps or fps
     frames = max(1, min(int(frames), MAX_TAIL_FRAMES))
     have = files.duration(src) or 0.0
     begin = max(0.0, float(clip["in"]))
@@ -367,15 +436,21 @@ def tail(project, scene_id: str, render: dict | None = None, window: dict | None
     if video:
         dst = files.temp_file(f"funui_tail_{stem}_{int(time.time() * 1000)}.mp4")
         cmd = [files.ffmpeg(), *base, "-frames:v", str(count), "-c:v", "libx264", "-crf", "12", "-pix_fmt", "yuv420p", "-r", f"{fps:.4f}"]
-        cmd += (["-vf", "reverse", "-af", "areverse"] if reverse else []) + (["-c:a", "aac", "-b:a", "192k"] if has_sound else ["-an"]) + ["-movflags", "+faststart", dst]
+        video_sound = has_sound and not mute_video
+        filters = (["reverse"] if reverse else []) + ([f"fps={at_fps}"] if at_fps else [])
+        if filters:
+            cmd += ["-vf", ",".join(filters)]
+        if video_sound and reverse:
+            cmd += ["-af", files.backwards(span)]
+        cmd += (["-c:a", "aac", "-b:a", "192k"] if video_sound else ["-an"]) + ["-movflags", "+faststart", dst]
         _carry_file(media, files, cmd, dst, f"tail_{stem}.mp4", out, "video_id")
-        out["sound"] = has_sound
+        out["sound"] = video_sound and files.has_audio(str(media.path_for(out["video_id"])))      # the sound may end before this part starts
     if audio and has_sound:
         dst = files.temp_file(f"funui_tail_{stem}_{int(time.time() * 1000)}.wav")
-        cmd = [files.ffmpeg(), *base, "-vn"] + (["-af", "areverse"] if reverse else []) + ["-c:a", "pcm_s16le", dst]
+        cmd = [files.ffmpeg(), *base, "-vn"] + ["-af", files.backwards(span) if reverse else files.IN_PLACE] + ["-c:a", "pcm_s16le", dst]
         _carry_file(media, files, cmd, dst, f"tail_{stem}.wav", out, "audio_id")
-    log.info("Continuity", f"took the last {count} frame(s) ({span:.2f} s at {fps:g} fps) of scene {stem} from {'the file as generated' if raw else 'the render'}"
-             + (", with sound" if out["video_id"] and has_sound else "") + (", sound alone" if out["audio_id"] else ""))
+    log_policy.detail(log, "Continuity", f"took the last {count} frame(s) ({span:.2f} s at {fps:g} fps) of scene {stem} from {'the file as generated' if raw else 'the render'}"
+             + (", with sound" if out["video_id"] and out["sound"] else "") + (", sound alone" if out["audio_id"] else ""))
     return out
 
 
@@ -384,6 +459,9 @@ def _carry_file(media, files, cmd, dst, name, out, key):
         files.run(cmd)
         with open(dst, "rb") as fh:
             data = fh.read()
+        if key == "audio_id" and len(data) <= 128:              # a WAV header and no samples
+            out["notes"].append("The sound of the clip before it ends too early to carry.")
+            return
         out[key] = media.save_scratch(name, data, os.path.dirname(dst))["id"]
     finally:
         try:
@@ -393,10 +471,11 @@ def _carry_file(media, files, cmd, dst, name, out, key):
 
 
 async def segment(request, project) -> "web.StreamResponse":
+    """A clip played backwards, which no browser can do by itself: its window, cut and turned round."""
     q = request.query
     scene_id = request.match_info["scene_id"]
     try:
-        clip = scene_clip(project, scene_id, query_render(q), query_window(q))
+        clip = bin_clip(q) or scene_clip(project, scene_id, query_render(q), query_window(q))
     except KeyError as exc:
         clip = ghost_clip(q)
         if clip is None:
@@ -410,15 +489,13 @@ async def segment(request, project) -> "web.StreamResponse":
         return web.json_response({"detail": str(exc)}, status=503)
     if files.is_isobmff(src) and files.moov_position(src) == "none":
         return web.json_response({"detail": "Source video is still being written."}, status=503, headers=RETRY_AFTER)
-    reverse = str(q.get("rev") or "") in ("1", "true", "yes")
-    if reverse:
-        refusal = effects.reverse_refusal(clip.get("dur"), clip.get("fps") or 24)
-        if refusal:
-            return web.json_response({"detail": refusal}, status=400)
+    refusal = effects.reverse_refusal(clip.get("dur"), files.rate(src) or clip.get("fps") or 24, files.dimensions(src))          # the file's own frames are what is held
+    if refusal:
+        return web.json_response({"detail": refusal}, status=400)
     # Everything that changes the bytes is in the key (the source's signature too: a clip
     # re-rendered at the same path must not keep serving the old encode).
     key = (f"{project.id}:{scene_id}:{clip['filename']}:{clip['subfolder']}:{clip['type']}:"
-           f"{clip['in']}:{clip['dur']}:{'rev' if reverse else ''}:{sig[0]}:{sig[1]}")
+           f"{clip['in']}:{clip['dur']}:{sig[0]}:{sig[1]}")
     async with _lock(key):
         headers = {**cache_headers(q, 3600),
                    "Content-Disposition": f'inline; filename="{saved_name(key, ".mp4")}"'}
@@ -429,7 +506,7 @@ async def segment(request, project) -> "web.StreamResponse":
             out = files.temp_file(f"funui_preview_{projects.safe_part(project.id)[:8]}_"
                                   f"{projects.safe_part(scene_id)}_{int(time.time() * 1000)}.mp4")
             await asyncio.to_thread(files.trim, src, out, clip.get("in"), clip.get("dur"),
-                                    fast=True, reverse=reverse)
+                                    fast=True, reverse=True)
             got = files.duration(out)
             if got is not None and got <= 0:           # a window past the end trims to a file with no picture
                 os.remove(out)

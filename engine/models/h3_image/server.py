@@ -17,15 +17,16 @@ from backend import gguf_weights
 from backend.quant import install_quantized
 from engine.models.h3 import dit
 from engine.models.h3 import sampling as S
-from engine.models.h3.server import (TEXT_PRECISIONS, TEXT_WORKING, WORKING_BASE, _cast_and_load, _say, int8_denoiser, load_text_encoder,
-                                     load_video_vae, mxfp8_denoiser, fp8_denoiser)
+from engine.models.h3.server import (TEXT_PRECISIONS, TEXT_WORKING, WORKING_BASE, _cast_and_load, _say, changing_weights, finish_lazy, int8_denoiser, load_text_encoder,
+                                     load_video_vae, mxfp8_denoiser, fp8_denoiser, packed_note, room_unpacked)
 
 CANVAS_MULTIPLE = 32
 IMAGE_SIZE = 2048
 IMAGE_REF_SHORT_EDGE = 1024                    # Qwen sees each picture at a 1024 short edge
 IMAGE_REF_VAE_MAX_SHORT_EDGE = 2048            # the VAE at a short edge within 1024 to 2048
 MAX_REFERENCES = 16
-WEIGHTS = ("stored", "mxfp8", "int8", "fp8")
+from engine.models.h3_image import WEIGHTS as _DECLARED_WEIGHTS
+WEIGHTS = ("stored",) + tuple(_DECLARED_WEIGHTS)
 SAMPLING_KEYS = {"steps": int, "sampler": str, "schedule": str}
 WORKING_PER_TOKEN = 192 << 10
 
@@ -46,18 +47,23 @@ def load_image_denoiser(path, dtype=torch.float32):
 def size_short_edge(width, height, low, high):
     """Aspect-preserving scale putting the short edge inside [low, high], rounded to the canvas grid."""
     scale = min(max(min(width, height), low), high) / min(width, height)
+    scale = min(scale, max(1.0, 4.0 * high / max(width, height)))      # a very long, thin picture never grows past a few times the long edge limit
     return tuple(max(CANVAS_MULTIPLE, round(side * scale / CANVAS_MULTIPLE) * CANVAS_MULTIPLE) for side in (width, height))
 
 
 class H3Image:
-    def __init__(self, files: Dict[str, Path], dtype=torch.float32, weights: str = "stored", device=None):
+    def __init__(self, files: Dict[str, Path], dtype=torch.float32, weights: str = "stored", device=None, check=lambda: None):
+        """`check` runs between the parts and raises when the run was stopped."""
         from engine.models.h3.tokenizer import H3Tokenizer
         self.text_encoder = load_text_encoder(files["text_encoder"])
+        check()
         self.tokenizer = H3Tokenizer()
         self.denoiser = load_image_denoiser(files["denoiser"], dtype)
+        check()
         self.weights_note = (mxfp8_denoiser(self.denoiser, device) if weights == "mxfp8"
                              else int8_denoiser(self.denoiser, device) if weights == "int8"
                              else fp8_denoiser(self.denoiser) if weights == "fp8" else "")
+        check()
         self.vae, self.vae_info = load_video_vae(files["video_vae"], torch.float32 if dtype == torch.float32 else torch.float16)
         if self.vae_info.kind not in ("h3_image", "ph3_image"):
             raise ValueError(f"{Path(files['video_vae']).name} is not an H3-Image VAE (it decodes video).")
@@ -85,7 +91,8 @@ class H3Image:
     def decode(self, latent):
         from engine.models.h3.vae import decode_latents
         with torch.no_grad():
-            return decode_latents(self.vae, self.vae_info, latent.to(next(self.vae.parameters()).device)).cpu()
+            pictures = decode_latents(self.vae, self.vae_info, latent.to(next(self.vae.parameters()).device)).cpu()
+        return pictures[:, 0] if pictures.ndim == 5 else pictures          # one picture has no time axis: [1, H, W, 3]
 
     def denoise(self, cond, shape, seed, sigmas, stepper, hooks, device, wrap=None, state=None, run_hooks=None, refs=None,
                 stepper_wrap=None, noise_edit=None):
@@ -182,25 +189,28 @@ def run(manifest, ctx) -> dict:
     from backend.sampling import schedules, steppers
     size = manifest["size"]
     width, height = size["width"], size["height"]
+    if width % 16 or height % 16 or width < 16 or height < 16:
+        raise ValueError(f"A picture's size is a multiple of 16; {width}x{height} is not.")
     settings = sampling_settings(manifest)
     precision = manifest["model"].get("text_precision", "fp32")
     if precision not in TEXT_PRECISIONS:
         raise ValueError(f"The text encoder runs in {', '.join(TEXT_PRECISIONS)}; {precision!r} is not one of them.")
     weights_kind = manifest["model"].get("weights", "stored")
-    if weights_kind not in WEIGHTS:
-        raise ValueError(f"MiniMax H3-Image weights are {' or '.join(WEIGHTS)}; {weights_kind!r} is not one of them.")
+    if weights_kind not in WEIGHTS:             # a format this model has no fast path for: it runs as stored, said and never refused
+        ctx.note("MiniMax H3-Image", f"{weights_kind} weights have no fast path for this model; it runs on the plain path")
+        weights_kind = "stored"
     if weights_kind == "mxfp8":
         from backend.quant import mxfp8_fast
-        if not mxfp8_fast(ctx.device):
-            raise ValueError(f"MXFP8 needs an NVIDIA card of the Blackwell generation; this backend runs on {ctx.device}. Pick weights as stored.")
+        if not mxfp8_fast(ctx.device):             # still runs, on the plain (slower) path: said, never refused
+            ctx.note("MiniMax H3-Image", f"mxfp8 weights have fast kernels only on NVIDIA Blackwell cards; on {ctx.device} they run on the plain path, which is slower")
     files = manifest["model"]["files"]
     shas = {part: files[part]["sha256"] for part in ("denoiser", "text_encoder", "video_vae")}
     key = ("h3_image", tuple(sorted(shas.items())), str(ctx.dtype), weights_kind)
     hit = ctx.cache.get(key)
     if hit is None:
-        _say(ctx, f"loading MiniMax H3-Image ({weights_kind} weights) to {ctx.device}")
+        _say(ctx, f"loading MiniMax H3-Image ({weights_kind} weights) to {ctx.device}", compact="Loading MiniMax H3-Image")
         dtype = torch.float32 if ctx.device.type == "cpu" else ctx.dtype
-        model = H3Image({p: ctx.model_file(s) for p, s in shas.items()}, dtype=dtype, weights=weights_kind, device=ctx.device)
+        model = H3Image({p: ctx.model_file(s) for p, s in shas.items()}, dtype=dtype, weights=weights_kind, device=ctx.device, check=ctx.check_cancel)
         if model.weights_note:
             ctx.note("MiniMax H3-Image", model.weights_note)
         names = ctx.cache.add(key, model, model.parts(), stream={"h3i.dit": "blocks", "h3i.text": "model.layers"})
@@ -220,7 +230,7 @@ def run(manifest, ctx) -> dict:
         vision = [resize(p, *size_within_area(p.shape[2], p.shape[1], PH3_VISION_PIXELS)) for p in originals]
     else:
         vision = [resize(p, *size_short_edge(p.shape[2], p.shape[1], IMAGE_REF_SHORT_EDGE, IMAGE_REF_SHORT_EDGE)) for p in originals]
-    _say(ctx, "encoding the prompt" + (f" with {len(vision)} picture(s)" if vision else ""))
+    _say(ctx, "encoding the prompt" + (f" with {len(vision)} picture(s)" if vision else ""), compact="Encoding prompt")
     with ctx.memory.use(names["h3i.text"], working_bytes=TEXT_WORKING):
         cond = model.encode(prepared["prompt"], precision, images=vision)
     ctx.check_cancel()
@@ -231,8 +241,6 @@ def run(manifest, ctx) -> dict:
                 fitted = size_within_area(p.shape[2], p.shape[1], width * height) if ph3 else size_short_edge(p.shape[2], p.shape[1], IMAGE_REF_SHORT_EDGE, IMAGE_REF_VAE_MAX_SHORT_EDGE)
                 z = model.encode_picture(resize(p, *fitted), ctx.device)
                 refs.append({"kind": "image", "latent_h": z.shape[-2], "latent_w": z.shape[-1], "latent": z})
-    if width % 16 or height % 16 or width < 16 or height < 16:
-        raise ValueError(f"A picture's size is a multiple of 16; {width}x{height} is not.")
     shape = torch.Size([1, 24, 1, height // 16, width // 16])
     base = schedules.SCHEDULES[settings["schedule"]](model.sampling, settings["steps"])
     hooks.state.steps = len(base) - 1
@@ -250,8 +258,18 @@ def run(manifest, ctx) -> dict:
             raise FloatingPointError(f"The denoiser returned NaN or infinity at step {i + 1}.")
         ctx.progress(i + 1, steps)
 
+    if hooks.merges:
+        ctx.note("LoRA", "Merge into the weights is not used with this model: the LoRAs work beside the weights, with the same strength")
+    hooks.merge_in(ctx.device, False)             # this model does not fold LoRA into its weights: what a module asked to merge rides beside the layer instead
     _say(ctx, f"sampling {steps} steps at {width}x{height}")
-    working = WORKING_BASE + (height // 32) * (width // 32) * WORKING_PER_TOKEN
+    tokens = (height // 32) * (width // 32) + sum((r["latent_h"] // 2) * (r["latent_w"] // 2) for r in refs)          # the pictures ride in the same sequence
+    working = WORKING_BASE + tokens * WORKING_PER_TOKEN
+    if names["h3i.dit"] in getattr(ctx.memory, "parts", {}):                    # a packed (3 to 6 bit) file: unpacked once where the card has the room
+        ctx.memory.release(names["h3i.dit"])
+        with changing_weights(ctx, key):
+            finish_lazy(model.denoiser, ctx.device, ctx.memory.parts[names["h3i.dit"]], room_unpacked(ctx.memory, names["h3i.dit"], model.denoiser, working))
+        if packed_note(model.denoiser):
+            ctx.note("MiniMax H3-Image", packed_note(model.denoiser))
     with ctx.memory.use(names["h3i.dit"], working_bytes=working):
         latent = model.denoise(cond, shape, manifest["seed"], sigmas, steppers.STEPPERS[settings["sampler"]], hooks.stepper(before, after),
                                ctx.device, wrap=hooks.wrap, state=hooks.state, run_hooks=hooks, refs=refs,
@@ -259,7 +277,7 @@ def run(manifest, ctx) -> dict:
     ctx.check_cancel()
     ctx.memory.release(names["h3i.dit"])
     ctx.join("decode", model=model)
-    _say(ctx, "decoding the picture")
+    _say(ctx, "decoding the picture", compact="Decoding image")
     with ctx.memory.use(names["h3i.vae"]):
         pixels = model.decode(latent)
     if not torch.isfinite(pixels).all():

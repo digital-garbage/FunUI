@@ -1,10 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { addScene, removeScene, removeFromPlan, restoreToPlan, reorder, resize, trimLeft, slip, split, nudge } from "../edits.js";
+import { addScene, removeScene, restoreToPlan, reorder, resize, trimLeft, slip, split, nudge, dropMedia, missingMedia, useForAll, referenceForAll } from "../edits.js";
 import { seconds, segments } from "../scenes.js";
 
 const mk = (extra = {}) => ({
-  num_frames_per_scene: 97, frame_rate: 25, scene_renders: {}, scene_ghosts: [],
+  num_frames_per_scene: 97, frame_rate: 25, scene_renders: {},
   scenes: [{ id: "a", text: "A", source: { type: "empty" } }, { id: "b", text: "B", source: { type: "carry" } }],
   ...extra,
 });
@@ -15,13 +15,13 @@ test("a new scene goes on the end, empty", () => {
   assert.deepEqual([p.scenes.length, sc.text, sc.source.type], [3, "", "carry"]);
 });
 
-test("removing a scene with a render leaves a ghost where it was; one without just goes", () => {
+test("removing a scene leaves nothing behind: no clip, no render", () => {
   const p = mk({ scene_renders: { b: { media: { filename: "x.mp4" }, inSec: 2 } } });
   removeScene(p, "b");
   assert.deepEqual(p.scenes.map((s) => s.id), ["a"]);
-  assert.deepEqual([p.scene_ghosts[0].id, p.scene_ghosts[0].afterSceneId, p.scene_ghosts[0].inSec], ["b", "a", 2]);
+  assert.equal(p.scene_renders.b, undefined);
   removeScene(p, "a");
-  assert.equal(p.scene_ghosts.length, 1, "a scene that never rendered leaves nothing");
+  assert.deepEqual([p.scenes, p.scene_renders], [[], {}]);
 });
 
 test("removing the root of a cut hands its prompt and source to the next cut", () => {
@@ -33,12 +33,16 @@ test("removing the root of a cut hands its prompt and source to the next cut", (
   assert.deepEqual([left.cut_offset_frames, left.text, left.source.type], [0, "A", "empty"]);
 });
 
-test("a unit with a render stays on the timeline when taken out of the plan, and can come back", () => {
-  const p = mk({ scene_renders: { a: { media: { filename: "x.mp4" } } } });
-  removeFromPlan(p, "a");
-  assert.deepEqual([p.scenes[0].excluded, p.scenes[0].removed_from_plan], [true, true]);
+test("a scene an earlier build took out of the plan can come back", () => {
+  const p = mk();
+  Object.assign(p.scenes[0], { excluded: true, removed_from_plan: true });
   restoreToPlan(p, "a");
   assert.deepEqual([p.scenes[0].excluded, p.scenes[0].removed_from_plan], [false, false]);
+});
+test("several picked clips move together and keep their order", () => {
+  const p = {};
+  assert.equal(reorder(p, ["c", "a"], 2, ["a", "b", "c", "d"]), true);
+  assert.deepEqual(p.timeline_order, ["b", "d", "a", "c"]);
 });
 
 test("reordering the cut pins an order and never touches the plan", () => {
@@ -80,6 +84,12 @@ test("a split makes two clips of one unit that keep playing the same render", ()
   assert.equal(split(p, "a", 5), false, "no cut inside the first grid step");
 });
 
+test("a pause after a clip stays after its second half when it is split", () => {
+  const p = { num_frames_per_scene: 97, frame_rate: 25, scenes: [{ id: "a", text: "", gap_after_sec: 1.25 }, { id: "b", text: "" }] };
+  split(p, "a", 25);
+  assert.deepEqual(p.scenes.map((s) => s.gap_after_sec || 0), [0, 1.25, 0]);
+});
+
 test("removing the first cut of a unit hands its takes to the clip that becomes the root", async () => {
   const { removeScene } = await import("../edits.js");
   const p = { scenes: [{ id: "a", text: "x", frames: 8 }, { id: "b", gen_unit_id: "a", cut_offset_frames: 8, frames: 8 }], scene_variants: { a: [{ promptId: "p" }] }, scene_renders: {} };
@@ -107,4 +117,108 @@ test("nudge: a clip dropped later leaves a pause before it, dropped back it clos
   assert.equal(nudge(p, "b", 1), true);                     // cannot start before the clip in front of it ends
   assert.equal(p.scenes[0].gap_after_sec, 0);
   assert.equal(nudge(p, "a", 4), false);                    // the first clip has nothing before it to hold a pause
+});
+
+test("removing the root of a cut hands over the pictures and prefix it has now, not those of the split", () => {
+  const p = mk();
+  Object.assign(p.scenes[0], { references: ["old"], first_frame: "f0", last_frame: "l0", anchor: "old prefix" });
+  const second = split(p, "a", 49);
+  Object.assign(p.scenes[0], { references: ["new"], first_frame: "f1", last_frame: null, source_image: "s1" });
+  delete p.scenes[0].anchor;
+  removeScene(p, "a");
+  const left = p.scenes.find((s) => s.id === second.id);
+  assert.deepEqual([left.references, left.first_frame, left.last_frame, left.source_image, "anchor" in left], [["new"], "f1", null, "s1", false]);
+});
+
+test("media gone from the bin leaves every place the model would be given it from", () => {
+  const p = mk({ fixed_source_image: "x", fixed_references: { x: 1, k: 2 } });
+  Object.assign(p.scenes[0], { source_image: "x", first_frame: "x", last_frame: "k", references: ["k", "x"] });
+  Object.assign(p.scenes[1], { last_frame: "x" });
+  assert.equal(dropMedia(p, (id) => id === "x"), true);
+  assert.deepEqual([p.fixed_source_image, p.fixed_references], [null, { k: 2 }]);
+  assert.deepEqual([p.scenes[0].source_image, p.scenes[0].first_frame, p.scenes[0].last_frame, p.scenes[0].references], ["", null, "k", ["k"]]);
+  assert.equal(p.scenes[1].last_frame, null);
+  assert.equal(dropMedia(p, (id) => id === "x"), false, "nothing left to drop");
+});
+
+test("what is set for all scenes is what a new scene starts with, wherever it is made", async () => {
+  const { useForAll, referenceForAll, clearReferences } = await import("../edits.js");
+  const { applyStory } = await import("../story.js");
+  const p = mk();
+  assert.deepEqual(useForAll(p, "first_frame", "x"), { on: true, n: 2, back: 0 });
+  useForAll(p, "source_image", "y");
+  referenceForAll(p, "r", { has: () => false, room: () => true });
+  const sc = addScene(p);
+  assert.deepEqual([sc.first_frame, sc.source_image, sc.references, sc.last_frame], ["x", "y", ["r"], undefined]);
+  sc.references.push("z");
+  assert.deepEqual(p.every_references, ["r"], "a scene's own list is its own");
+  applyStory(p, ["A", "B", "", "new one"], undefined, []);
+  const made = p.scenes.find((s) => s.text === "new one");
+  assert.deepEqual([made.first_frame, made.source_image, made.references], ["x", "y", ["r"]]);
+  dropMedia(p, (id) => id === "x" || id === "r");
+  assert.deepEqual([p.fixed_first_frame, p.every_references, p.scenes[0].first_frame], [null, [], null]);
+  referenceForAll(p, "q", { has: () => false, room: () => true });
+  clearReferences(p);
+  assert.deepEqual(addScene(p).references, undefined, "cleared: new scenes start with none");
+  useForAll(p, "source_image", "y");
+  assert.deepEqual([p.fixed_source_image, p.scenes[0].source_image], [null, ""]);
+});
+
+test("a split keeps the length of a clip made before the project's length was changed", () => {
+  for (const frames of [72, 192]) {          // the project's length is now shorter, or longer, than the 5 s video
+    const p = { num_frames_per_scene: frames, frame_rate: 24, scenes: [{ id: "a", text: "x", frames_mode: "project" }], scene_renders: { a: { media: { filename: "v.mp4" }, durationSec: 121 / 24, inSec: 0 } } };
+    const second = split(p, "a", 97, { step: 8, base: 1 });
+    assert.ok(second, "inside what is shown");
+    const total = (p.scenes[0].frames + second.frames) / 24;
+    assert.ok(Math.abs(total - 121 / 24) < 0.1, `5 s stay 5 s, got ${total}`);
+  }
+});
+
+test("a picture taken off all scenes gives each scene back what it had, through a change of picture and a save", async () => {
+  const { useForAll, referenceForAll } = await import("../edits.js");
+  for (const key of ["first_frame", "last_frame", "source_image"]) {
+    let p = { scenes: [{ id: "a", [key]: "own" }, { id: "b" }, { id: "c", [key]: "x" }] };
+    useForAll(p, key, "x");
+    p = JSON.parse(JSON.stringify(p));
+    useForAll(p, key, "y");                                   // another one for all, before the first was taken off
+    p.scenes[1][key] = "late";                                // picked by hand since
+    p.scenes.push({ id: "d", [key]: "y" });                   // added since
+    const r = useForAll(p, key, "y");
+    assert.deepEqual([r.on, r.back, ...p.scenes.map((s) => s[key] || null)], [false, 2, "own", "late", "x", null], key);
+  }
+  const p = { scenes: [{ id: "a", references: ["r", "z"] }, { id: "b" }] };
+  const on = { has: (s) => (s.references || []).includes("r"), room: () => true };
+  referenceForAll(p, "r", on);
+  assert.deepEqual(p.scenes.map((s) => s.references), [["r", "z"], ["r"]]);
+  assert.equal(referenceForAll(p, "r", on).n, 1);
+  assert.deepEqual(p.scenes.map((s) => s.references), [["r", "z"], []], "a scene's own pick stays");
+});
+
+test("a picture that left the media bin is not given back to a scene", async () => {
+  const { useForAll } = await import("../edits.js");
+  const p = { scenes: [{ id: "a", first_frame: "gone" }] };
+  useForAll(p, "first_frame", "x");
+  dropMedia(p, (id) => id === "gone");
+  useForAll(p, "first_frame", "x");
+  assert.equal(p.scenes[0].first_frame, null);
+});
+
+test("the half that is left of a split scene gets back what the scene had before a picture for all", () => {
+  const p = { scenes: [{ id: "a", text: "x", first_frame: "own", references: ["R"], frames: 97 }, { id: "z", text: "y", references: [], frames: 97 }] };
+  const every = { has: (s) => (s.references || []).includes("R"), room: () => true };
+  useForAll(p, "first_frame", "all"); referenceForAll(p, "R", every);
+  const half = split(p, "a", 49);
+  removeScene(p, "a");
+  useForAll(p, "first_frame", "all"); referenceForAll(p, "R", every);
+  const left = p.scenes.find((s) => s.id === half.id);
+  assert.deepEqual([left.first_frame, left.references, p.scenes.find((s) => s.id === "z").references], ["own", ["R"], []]);
+});
+
+test("what the timeline plays from the media bin and is not there is counted, each file once, and stays", () => {
+  const p = { scenes: [{ id: "a", source: { type: "video", media_ref: "x" } }, { id: "b", source: { type: "video", media_ref: "x" } }, { id: "c", source: {} }],
+    audio_tracks: [{ media_ref: "y" }, { pinned_bin_ref: "z" }, { media_ref: "here" }], overlay_tracks: [{ media_ref: "w" }, { kind: "text" }] };
+  const before = JSON.stringify(p);
+  assert.deepEqual(missingMedia(p, (id) => id !== "here"), { videos: 1, sounds: 2, pictures: 1 });
+  assert.deepEqual(missingMedia(p, () => false), { videos: 0, sounds: 0, pictures: 0 });
+  assert.equal(JSON.stringify(p), before);
 });

@@ -7,6 +7,9 @@ def decode(run) -> None:
     sha = run.settings.get("file") or ""
     if not sha:
         return
+    if getattr(run.hooks.state, "dwd", False):
+        run.note("not used: the pi-H3 DWD adapter paints the finished picture itself, so no VAE decodes it")
+        return
     model = run.model
     if not hasattr(model, "load_video_decoder"):
         raise ValueError("This model has no separate video decoder to swap.")

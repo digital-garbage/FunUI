@@ -40,3 +40,11 @@ def test_a_model_without_a_separate_decoder_is_told():
     run = ModuleRun("decode_vae", {"file": "a" * 64}, RunHooks(), ctx(ModelCache(Memory())), model=object(), values={})
     with pytest.raises(ValueError, match="no separate video decoder"):
         server.decode(run)
+
+
+def test_with_an_adapter_that_paints_the_picture_the_file_is_not_loaded_and_the_log_says_so():
+    FakeModel.loads, hooks, station = 0, RunHooks(), {}
+    hooks.state.dwd = True
+    run = ModuleRun("decode_vae", {"file": "a" * 64}, hooks, ctx(ModelCache(Memory())), model=FakeModel(), values=station)
+    server.decode(run)
+    assert FakeModel.loads == 0 and not station and "not used" in run.notes[0]

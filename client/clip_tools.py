@@ -5,6 +5,7 @@ its own that the page polls, one at a time. The new file lands in this app's tem
 """
 
 import asyncio
+import functools
 import os
 import shutil
 import threading
@@ -15,11 +16,14 @@ from aiohttp import web
 
 from core import jobs, video_pipe
 
-from .connection import ServerError, file_sha256
+from .connection import DownloadStopped, ServerError, file_sha256
 
 SUBFOLDERS = {"upscale": "funui_upscaled", "interpolate": "funui_interpolated"}
 RTX_UPSCALE = "NVIDIA RTX Super Resolution"
 BUSY_MODELS = [0]            # upscale-model jobs queued or running here (a reloaded page asks)
+TOOL_KINDS = {}
+ASKED = {}                   # job -> {tool, media, project_id, client}: what a page asked for, until a page has read how it ended
+TOOL_JOBS = set()            # every Upscale and Interpolate job queued or running here: Generate stays on "Generating" while one is, also on a reloaded page
 
 
 class ToolFailed(Exception):
@@ -33,22 +37,11 @@ def _session(backend):
     return session
 
 
-def run_tool(backend, tool, media, model, options, interrupted=lambda: None) -> dict:
-    """Blocking. Send the clip, wait for the backend's job, fetch the result. -> {"media": {filename, subfolder, type}}."""
-    conn = _session(backend).conn
-    src = video_pipe.comfy_path(media.get("filename"), media.get("subfolder") or "", media.get("type") or "output")
-    if not src or not os.path.isfile(src):
-        raise ToolFailed(f"{media.get('filename')} is not in the {media.get('type') or 'output'} folder (anymore).")
-    interrupted()
-    sha = file_sha256(Path(src))
-    try:
-        conn.upload(Path(src), sha, should_stop=lambda: _stopped(interrupted))
-        interrupted()
-        started = conn._json("POST", "/api/tools/run", {"tool": tool, "sha": sha, "name": os.path.basename(src),
-                                                         "model": model or "", "options": options or {}})
-    except ServerError as exc:
-        raise ToolFailed(str(exc)) from None
-    remote = started["job_id"]
+HELD: dict = {}                 # backend job -> why it has not begun (another run has the card)
+
+
+def _followed(conn, remote: str, interrupted) -> dict:
+    """Wait for a tool's job on the backend; raises what ended it early."""
     lost = 0
     while True:
         try:
@@ -70,21 +63,69 @@ def run_tool(backend, tool, media, model, options, interrupted=lambda: None) -> 
             if lost > 30:
                 raise ToolFailed("Lost contact with the backend.") from None
             continue
+        if got.get("waiting"):
+            HELD[remote] = str(got["waiting"])
+        else:
+            HELD.pop(remote, None)
         if got["state"] == "error":
             raise ToolFailed(got.get("error") or "failed inside the backend")
         if got["state"] == "stopped":
             raise jobs.Stopped()
         if got["state"] == "done":
-            break
+            return got
+
+
+def run_tool(backend, tool, media, model, options, interrupted=lambda: None, on_here=lambda *shas: None) -> dict:
+    """Blocking. Send the clip, wait for the backend's job, fetch the result. -> {"media": {filename, subfolder, type}}. `on_here(*shas)`:
+    told what the backend holds and this computer has too."""
+    conn = _session(backend).conn
+    src = video_pipe.comfy_path(media.get("filename"), media.get("subfolder") or "", media.get("type") or "output")
+    if not src or not os.path.isfile(src):
+        raise ToolFailed(f"{media.get('filename')} is not in the {media.get('type') or 'output'} folder (anymore).")
+    interrupted()
+    request = {"tool": tool, "name": os.path.basename(src), "model": model or "", "options": options or {}}
+    pieces = video_pipe.parts_of(src) if tool == "upscale" else []           # Interpolate needs both pictures at every seam, so it gets the whole clip
+    started = None
+    if pieces:                                              # a streamed video the backend made: it still holds the pieces, so nothing is sent
+        try:
+            started = conn._json("POST", "/api/tools/run", {**request, "sha": pieces[0], "shas": pieces})
+        except ServerError as exc:
+            if exc.status == 0:
+                raise ToolFailed(str(exc)) from None        # any other answer: this backend does not hold them all, the whole clip goes
+    if started is None:
+        sha = file_sha256(Path(src))
+        try:
+            conn.upload(Path(src), sha, should_stop=lambda: _stopped(interrupted))
+            if media.get("type") == "temp":                 # a result that went back up, not a file of the person's
+                on_here(sha)
+            interrupted()
+            started = conn._json("POST", "/api/tools/run", {**request, "sha": sha})
+        except ServerError as exc:
+            raise ToolFailed(str(exc)) from None
+    remote = started["job_id"]
+    try:
+        got = _followed(conn, remote, interrupted)
+    finally:
+        HELD.pop(remote, None)
     result = got["result"]
     folder = Path(video_pipe.comfy_dir("temp") or "") / SUBFOLDERS[tool]
     folder.mkdir(parents=True, exist_ok=True)
     name = video_pipe.free_name(str(folder), media["filename"], "x" if tool == "interpolate" else (model or "up"))
+    made = result.get("shas") or []
+    files = [folder / f".{remote}-{k:05d}.mov" for k in range(len(made))]
     try:
-        conn.download(result["sha"], folder / name)
-    except ServerError as exc:
+        for one, dest in zip(made or [result["sha"]], files or [folder / name]):
+            conn.download(one, dest, should_stop=lambda: _stopped(interrupted))
+        if made:
+            video_pipe.join_files(files, folder / name, folder)
+        on_here(*(made or [result["sha"]]))
+    except DownloadStopped:
+        raise jobs.Stopped() from None
+    except (ServerError, video_pipe.ClipError) as exc:
         raise ToolFailed(f"The result could not be brought to this computer: {exc}") from None
-    video_pipe.inherit_last_frame(media["filename"], name)
+    finally:
+        for piece in files:
+            piece.unlink(missing_ok=True)
     video_pipe.inherit_raw(media, name)             # the next shot continues from the picture before this step, not after it
     return {"media": {"filename": name, "subfolder": SUBFOLDERS[tool], "type": "temp"}}
 
@@ -97,7 +138,8 @@ def _stopped(interrupted) -> bool:
     return False
 
 
-def register(table, base: str, backend) -> None:
+def register(table, base: str, backend, on_here=lambda *shas: None, open_pages=set) -> None:
+    """`open_pages()`: the ids of the pages that are open now."""
     def bad(detail, status=400):
         return web.json_response({"detail": detail}, status=status)
 
@@ -117,9 +159,18 @@ def register(table, base: str, backend) -> None:
         except ServerError:
             return {}
 
-    def start(tool, media, model, options, models: bool):
+    def start(tool, media, model, options, models: bool, body):
         job = jobs.new(stoppable=True)
-        task = asyncio.create_task(jobs.run(job, run_tool, backend, tool, media, model, options, error=(ToolFailed, ValueError), stoppable=True, exclusive=True))
+        for old in [j for j in ASKED if jobs.get(j) is None]:
+            del ASKED[old]
+        ASKED[job] = {"tool": tool, "media": media, "project_id": str(body.get("project_id") or ""), "client": str(body.get("client") or "")}
+        task = asyncio.create_task(jobs.run(job, functools.partial(run_tool, on_here=on_here), backend, tool, media, model, options, error=(ToolFailed, ValueError), stoppable=True, exclusive=True))
+        TOOL_JOBS.add(job)
+        TOOL_KINDS[job] = tool
+        def finished(_task):
+            TOOL_JOBS.discard(job)
+            TOOL_KINDS.pop(job, None)
+        task.add_done_callback(finished)
         if models:
             BUSY_MODELS[0] += 1
             task.add_done_callback(lambda _t: BUSY_MODELS.__setitem__(0, max(0, BUSY_MODELS[0] - 1)))
@@ -135,7 +186,7 @@ def register(table, base: str, backend) -> None:
     async def _models(_req):
         got = await asyncio.to_thread(info)
         up = got.get("upscale") or {}
-        return web.json_response({"models": up.get("models") or [], "rtx": up.get("rtx"), "rtx_offered": bool(got) and (up.get("rtx") is not None or bool(up.get("rtx_why")))})
+        return web.json_response({"models": up.get("models") or [], "rtx": up.get("rtx"), "rtx_offered": bool(got) and (up.get("rtx") is not None or bool(up.get("rtx_why"))), "why": str(up.get("rtx_why") or "")})
 
     @table.post(base + "/api/m/render/upscale")
     async def _upscale(req):
@@ -144,7 +195,35 @@ def register(table, base: str, backend) -> None:
         if media is None or not isinstance(model, str) or not model:
             return bad("Send {media: {filename, subfolder, type}, model, rtx_options}.")
         options = body.get("rtx_options") or "{}"
-        return start("upscale", media, model, options, model != RTX_UPSCALE)
+        return start("upscale", media, model, options, model != RTX_UPSCALE, body)
+
+    @table.get(base + "/api/m/render/tool_jobs")
+    async def _tool_jobs(_req):
+        return web.json_response({"running": sorted(TOOL_JOBS), "kinds": sorted({TOOL_KINDS[j] for j in TOOL_JOBS if j in TOOL_KINDS}), "waiting": next(iter(list(HELD.values())), "")})
+
+    @table.post(base + "/api/m/render/tool_jobs/stop")
+    async def _stop_tool_jobs(_req):
+        return web.json_response({"stopped": [j for j in sorted(TOOL_JOBS) if jobs.stop(j)]})
+
+    @table.post(base + "/api/m/render/tool_jobs/left")
+    async def _left(req):
+        """A page that has just opened asks for the jobs nobody waits for: {client, tool} -> {"jobs": [{job_id, media, project_id}]}. Its own from
+        before a reload, and those whose page was closed. They are this page's from here on, which puts the result on its clip."""
+        body, found = await body_of(req), []
+        client, here = str(body.get("client") or ""), open_pages()
+        for job, one in ASKED.items():
+            state = (jobs.get(job) or {}).get("state")
+            if not client or one["tool"] != body.get("tool") or not one["project_id"] or state in (None, "stopped") or (one["client"] != client and one["client"] in here):
+                continue
+            one["client"] = client
+            found.append({"job_id": job, "media": one["media"], "project_id": one["project_id"]})
+        return web.json_response({"jobs": found})
+
+    @table.post(base + "/api/m/render/tool_jobs/{job}/told")
+    async def _told(req):
+        """A page has the end of this job."""
+        ASKED.pop(req.match_info["job"], None)
+        return web.json_response({})
 
     @table.get(base + "/api/m/render/upscale_busy")
     async def _busy(_req):
@@ -164,7 +243,7 @@ def register(table, base: str, backend) -> None:
     async def _frames(_req):
         got = await asyncio.to_thread(info)
         fg = got.get("interpolate") or {}
-        return web.json_response({"rtx": fg.get("rtx"), "rtx_offered": bool(got) and (fg.get("rtx") is not None or bool(fg.get("rtx_why")))})
+        return web.json_response({"rtx": fg.get("rtx"), "rtx_offered": bool(got) and (fg.get("rtx") is not None or bool(fg.get("rtx_why"))), "why": str(fg.get("rtx_why") or "")})
 
     @table.post(base + "/api/m/interpolate/run")
     async def _run(req):
@@ -172,7 +251,7 @@ def register(table, base: str, backend) -> None:
         media = media_of(body)
         if media is None:
             return bad("Send {media: {filename, subfolder, type}, options}.")
-        return start("interpolate", media, "", body.get("options") or {}, False)
+        return start("interpolate", media, "", body.get("options") or {}, False, body)
 
     table.post(base + "/api/m/interpolate/jobs/{job}/stop")(stop)
     table.get(base + "/api/m/interpolate/jobs/{job}")(job)

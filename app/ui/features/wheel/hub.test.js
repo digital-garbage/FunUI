@@ -37,9 +37,9 @@ test("the wheel's settings are saved with the project and come back on a fresh b
     // change it through the real settings panel
     const handle = app.editorSettings[0]();
     document.body.appendChild(handle.node); const panel = handle.node;
-    const half = [...panel.querySelectorAll("button,[role=radio]")].find((b) => b.textContent.trim() === "Half wheel");
-    const left = [...panel.querySelectorAll("button,[role=radio]")].find((b) => b.textContent.trim() === "Left");
-    half.click(); left.click();
+    const pick = (label, value) => { const box = panel.querySelector(`select[aria-label="${label}"]`); assert.equal(box.disabled, false, label); box.value = value; box.dispatchEvent(new window.Event("change", { bubbles: true })); };
+    assert.equal(panel.querySelector('select[aria-label="A half wheel opens"]').disabled, true, "the side counts for a half wheel only");
+    pick("Shape", "half"); pick("A half wheel opens", "left");
     await project.flush();
     assert.deepEqual(readPrefs(app), { shape: "half", side: "left", enabled: null });
 
@@ -74,10 +74,10 @@ test("the wheel offers Clear references and the guidance switch, both opt-in, an
     assert.equal(guidance, true);
     assert.equal(find("guidance-off").label, "Enable guidance enhancements");
     assert.equal(find("camera-off").optIn, true);
-    assert.equal(find("camera-off").label, "Disable camera move enhancements");
+    assert.equal(find("camera-off").label, "Disable Movement infusion");
     await find("camera-off").run();
     assert.equal(camera, true);
-    assert.equal(find("camera-off").label, "Enable camera move enhancements");
+    assert.equal(find("camera-off").label, "Enable Movement infusion");
     assert.ok(!find("clear-refs").when(), "nothing to clear without references");
     project.project.scenes.push({ id: "other", references: ["m9"] });
     assert.ok(find("clear-refs").when(), "a reference in any scene counts, not only the selected one");
@@ -92,7 +92,7 @@ test("Quick A/B is an opt-in wheel action, offered as soon as it is ticked, and 
   const project = createProject({});
   await project.start();
   let ran = 0;
-  const app = { dom: createDom(), project, pipeline: { allOff: () => false, setAllOff: async () => {} }, actions: [], editorSettings: [], lastRun: { n: 0 }, runner: { quickAB: async () => { ran += 1; } } };
+  const app = { dom: createDom(), project, pipeline: { allOff: () => false, setAllOff: async () => {}, plainRun: (s) => s }, actions: [], editorSettings: [], lastRun: { n: 0 }, runner: { quickAB: async () => { ran += 1; } } };
   const off = hub.setup({ host: document.createElement("div"), app });
   try {
     const a = app.actions.find((x) => x.id === "quick-ab");
@@ -121,5 +121,23 @@ test("Freeze learning is an opt-in wheel action that flips the taste module's sw
     assert.equal(a.label, "Resume learning");
     await a.run();
     assert.equal(values.taste.freeze, false);
+  } finally { off(); }
+});
+
+test("the wheel takes twelve actions: a thirteenth is refused with a word, not dropped in silence", async () => {
+  server();
+  localStorage.clear();
+  const project = createProject({});
+  await project.start();
+  const app = { dom: createDom(), project, pipeline: { allOff: () => false }, actions: Array.from({ length: 13 }, (_, i) => ({ id: `x${i}`, label: `Extra ${i}`, optIn: i === 12, run() {} })), editorSettings: [] };
+  const off = hub.setup({ host: document.createElement("div"), app });
+  try {
+    project.setPref("wheel", { shape: "full", side: "right", enabled: app.actions.slice(0, 12).map((a) => a.id) });
+    const panel = app.editorSettings[0]().node;
+    const box = () => [...panel.querySelectorAll(".cx-check-row")].find((r) => r.textContent.includes("Extra 12")).querySelector("input");
+    box().checked = true; box().dispatchEvent(new window.Event("change"));
+    assert.equal(readPrefs(app).enabled.length, 12);
+    assert.equal(box().checked, false);
+    assert.match(document.body.textContent, /holds 12 actions/);
   } finally { off(); }
 });

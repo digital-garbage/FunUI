@@ -1,9 +1,9 @@
 """Randomizer: loosen or tighten how firmly chosen blocks weigh the prompt.
 
-Ported from v5. Scales the query before attention at the named blocks, which is softmax temperature without
+Scales the query before attention at the named blocks, which is softmax temperature without
 ever building the score matrix: Q/T . K == (Q . K)/T. Above 1 the model is less sure which tokens matter and
 wanders; below 1 it commits harder to what the prompt already made confident. It can only re-weigh what is in
-context, so unlike added noise it stays inside the prompt. Validated on H3 by eye: keep it moderate, and off
+context, so unlike added noise it stays inside the prompt. Keep it moderate, and off
 blocks a steering module is already pushing on. Known good: 0.75x (sharper) at blocks 2-10, or blocks 29-46.
 With a Block map of the model, the change is spread between the blocks by what each can take.
 """
@@ -15,6 +15,7 @@ SIDE = "server"
 STATION = "sample"
 MOUNT = "generation.sampling"
 CATEGORY = "sampling"
+FAMILY = "Attention"
 STATUS = "proven"
 REQUIRES = ["video_stream"]
 HOOKS = ["attention"]

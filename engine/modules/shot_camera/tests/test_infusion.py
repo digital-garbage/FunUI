@@ -61,7 +61,7 @@ def test_the_modules_own_words_are_never_infused():
 
 def test_a_reframe_can_be_infused_too():
     _habit("hand")
-    a, b = "She sways her hips from side to side.", "She turns and walks out through the door."
+    a, b = "She sways from side to side.", "She turns and walks out through the door."
     out, info = engine.add_reframes(f"[Shot 1] {a} {b}", seed=1, chance=1, pieces=[a, b], infuse=1.0, bank=memory.infusion_bank("P"))
     assert "hand" in out.split(a)[1] and "infuse:yes" in info["arms"] and "infused:hand" in info["arms"]
     plain, plain_info = engine.add_reframes(f"[Shot 1] {a} {b}", seed=1, chance=1, pieces=[a, b])

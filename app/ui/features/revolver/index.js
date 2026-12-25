@@ -14,14 +14,14 @@ export default {
         c.label.section({ text: "Shortcut revolver" }),
         c.hint.default({ text: "Off: a random pick that may repeat. On: nothing repeats until the whole set has been used." }),
         c.toggle.default({ label: "Shortcut revolver", checked: s.enabled, disabled: busy, onChange: (v) => save({ enabled: v, random: s.random }) }),
-        s.enabled ? c.toggle.default({ label: "Random", hint: "Off: replacements fire in order, then the cycle restarts. On: any order, still no repeats. Changing either restarts all cycles.", checked: s.random, disabled: busy, onChange: (v) => save({ enabled: s.enabled, random: v }) }) : null,
-      ].filter(Boolean));
+        c.toggle.default({ under: true, label: "Random", hint: "Off: replacements fire in order, then the cycle restarts. On: any order, still no repeats. Changing either restarts all cycles.", checked: s.random, disabled: busy || !s.enabled, onChange: (v) => save({ enabled: s.enabled, random: v }) }),
+      ]);
       const save = async (next) => {
         draw(next, true);
         try { const now = await api.setRevolver(next.enabled, next.random); draw(now); p.setPref("revolver", { enabled: Boolean(now.enabled), random: Boolean(now.random) }); }
         catch (err) { c.toast.warn({ text: `Revolver not changed: ${err.message}` }); api.revolver().then((s) => draw(s)).catch(() => {}); }
       };
-      page.set([c.hint.default({ text: "Loading…" })]);
+      page.set([c.hint.busy({ text: "Loading…" })]);
       api.revolver().then((s) => draw(s)).catch(() => page.set([c.banner.warn({ text: "Could not load revolver settings." })]));
       return page;
     });

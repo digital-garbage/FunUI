@@ -1,4 +1,5 @@
-// Shot camera memory: the words and views the camera has learned from your prompts and ratings, to read and forget.
+// Movement infusion memory: the words and views the camera has learned from your prompts and ratings, to read and forget.
+import { deleteKind, tasteKey } from "../../shell/rating_keys.js";
 import { composer as c } from "../../composer/composer.js";
 
 export const shotMemory = (app) => function mount() {
@@ -6,23 +7,23 @@ export const shotMemory = (app) => function mount() {
   let data = null, error = "";
 
   async function refresh() {
-    try { data = await app.api.shotMemory(); error = ""; } catch (err) { data = null; error = err.message; }
+    try { data = await app.api.shotMemory(tasteKey(app.pipeline)); error = ""; } catch (err) { data = null; error = err.message; }
     draw();
   }
   async function forget(kind, name) {
-    const what = kind === "all" ? "everything the camera has learned" : `“${name}”`;
-    if (!(await c.modal.dialogue({ title: "Forget", message: `Forget ${what}? This cannot be undone.`, tone: "danger", confirmLabel: "Forget" }).result)) return;
-    try { await app.api.forgetShotMemory(kind, name); } catch (err) { c.toast.warn({ text: err.message }); }
+    if (kind === "all") { if (await deleteKind(app, tasteKey(app.pipeline), "shot_camera", "Movement infusion")) refresh(); return; }
+    if (!(await c.modal.dialogue({ title: "Forget", message: `Forget “${name}”? This cannot be undone.`, tone: "danger", confirmLabel: "Forget" }).result)) return;
+    try { await app.api.forgetShotMemory(kind, name, tasteKey(app.pipeline)); } catch (err) { c.toast.warn({ text: err.message }); }
     refresh();
   }
   const row = (label, hint, kind, name) => c.settingsRow.default({ label, hint, control: c.button.sm({ label: "Forget", tone: "danger", onClick: () => forget(kind, name) }) });
   function draw() {
     if (error) return page.set([c.banner.warn({ text: `Could not read the camera's memory: ${error}` })]);
-    if (!data) return page.set([c.hint.default({ text: "Loading…" })]);
+    if (!data) return page.set([c.hint.busy({ text: "Loading…" })]);
     const words = data.words || [], views = data.views || [];
     const details = data.details || [];
     const infusion = data.infusion || [];
-    if (!words.length && !views.length && !(data.arms || []).length && !details.length && !infusion.length) return page.set([c.emptyState.default({ icon: "◎", title: "Nothing learned yet", hint: "Learns which words, views and details you liked. Needs Shot camera with camera moves, views or liked details on; then rate your renders." })]);
+    if (!words.length && !views.length && !(data.arms || []).length && !details.length && !infusion.length) return page.set([c.emptyState.default({ icon: "◎", title: "Nothing learned yet", hint: "Learns which words, views and details you liked. Needs Movement infusion with camera moves, views or liked details on; then rate your renders." })]);
     page.set([c.hint.default({ text: `${data.prompts} prompts seen · ${data.shots} shots reviewed. Forget anything that taught it the wrong thing.` }),
       ...(details.length ? [c.label.section({ text: "Liked details" }), ...details.map((d) => row(d.phrase, `${d.kept ? "will be added" : "dropped"} · liked ${d.good.toFixed(1)} · disliked ${d.bad.toFixed(1)}`, "detail", d.phrase))] : []),
       ...(views.length ? [c.label.section({ text: "Views" }), ...views.map((v) => row(v.view, `liked ${v.good.toFixed(1)} · disliked ${v.bad.toFixed(1)}`, "view", v.view))] : []),

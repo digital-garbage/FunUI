@@ -8,6 +8,8 @@ const MODE = { LOW: "Fast", MEDIUM: "Balanced", HIGH: "Best" };
 export const modeLabel = (m) => MODE[m] || m;
 
 /** -> the interpolated media, or throws a sentence. `sleep` is injectable so a test need not wait. */
-export async function interpolate(api, media, opts, sleep) {
-  return waitJob(api.interpolateJob, (await api.interpolate(media, opts)).job_id, sleep, api.stopInterpolateJob);
+export async function interpolate(api, media, opts, sleep, projectId) {
+  return follow(api, (await api.interpolate(media, opts, projectId)).job_id, sleep);
 }
+/** Wait for a job that is on its way already. */
+export const follow = (api, id, sleep) => waitJob(api.interpolateJob, id, sleep, api.stopInterpolateJob, api.toolJobTold);

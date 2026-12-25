@@ -7,6 +7,8 @@
 
 import { define } from "../internals/register.js";
 import { el } from "../internals/el.js";
+import { glyphNode } from "../internals/icons.js";
+import { foldHints } from "../internals/hintmark.js";
 import { uid } from "../internals/ids.js";
 import { roving } from "../internals/focus.js";
 
@@ -61,7 +63,7 @@ define("checkboxRow", "default", ({ label, hint, checked, disabled, onChange } =
     el("label", { cls: "cx-check-face", attrs: { for: id }, children: [box, text] }),
   ] });
   return {
-    node,
+    node: foldHints(node),
     get value() { return input.checked; },
     setValue(v) { input.checked = Boolean(v); },
     destroy: () => node.remove(),
@@ -81,10 +83,11 @@ define("checklist", "default", ({ items = [], values = [], onChange, label } = {
     node.append(el("div", { cls: "cx-check-row", children: [
       input,
       el("label", { cls: "cx-check-face", attrs: { for: id }, children: [
-        box, el("span", { cls: "cx-check-label", text: item.label }),
+        box, ...(item.icon ? [glyphNode(item.icon, "cx-check-icon")] : []), el("span", { cls: "cx-check-text", children: [el("span", { cls: "cx-check-label", text: item.label }), item.hint ? el("span", { cls: "cx-hint", text: item.hint }) : null].filter(Boolean) }),
       ] }),
     ] }));
   }
+  foldHints(node);
   return {
     node,
     get value() { return [...chosen]; },
@@ -150,6 +153,9 @@ for (const size of ["md", "sm"]) {
     }
     if (value !== undefined) node.value = value;
     if (onChange) node.addEventListener("change", () => onChange(node.value));
+    // The box may be narrower than the words in it: they are cut with "…" and said in full under the pointer.
+    let said = "";
+    node.addEventListener("pointerenter", () => { if (node.title === said) node.title = said = (node.options[node.selectedIndex] || {}).textContent || ""; });
     return {
       node,
       get value() { return node.value; },
@@ -170,8 +176,9 @@ for (const size of ["md", "sm"]) {
     const buttons = options.map((option) => {
       const b = el("button", {
         cls: ["cx-segment", "cx-focusable"],
-        text: option.label,
-        attrs: { type: "button", role: "radio", "aria-checked": String(option.value === current) },
+        text: option.icon ? undefined : option.label,
+        children: option.icon ? glyphNode(option.icon, "cx-seg-icon") : undefined,
+        attrs: { type: "button", role: "radio", "aria-checked": String(option.value === current), title: option.title, "aria-label": option.icon ? option.title : undefined },
       });
       b.classList.toggle("cx-on", option.value === current);
       b.addEventListener("click", () => { current = option.value; sync(); if (onChange) onChange(current); });
@@ -197,14 +204,14 @@ for (const size of ["md", "sm"]) {
   });
 }
 
-define("toggle", "default", ({ label, hint, checked, disabled, onChange } = {}) => {
+define("toggle", "default", ({ label, hint, checked, disabled, onChange, under = false } = {}) => {
   const id = uid("toggle");
   const input = el("input", { cls: "cx-toggle-input",
     attrs: { type: "checkbox", id, disabled, role: "switch" } });
   input.checked = Boolean(checked);
   if (onChange) input.addEventListener("change", () => onChange(input.checked));
 
-  const node = el("div", { cls: "cx-toggle-row", children: [
+  const node = el("div", { cls: ["cx-toggle-row", under ? "cx-under" : null], children: [
     input,
     el("label", { cls: "cx-check-face cx-toggle-face", attrs: { for: id }, children: [
       el("span", { cls: "cx-check-text", children: [
@@ -217,7 +224,7 @@ define("toggle", "default", ({ label, hint, checked, disabled, onChange } = {}) 
   ] });
 
   return {
-    node,
+    node: foldHints(node),
     get value() { return input.checked; },
     setValue(v) { input.checked = Boolean(v); },
     destroy: () => node.remove(),

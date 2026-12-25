@@ -16,6 +16,18 @@ def _pack(a: np.ndarray) -> dict:
     return {"dtype": a.dtype.str, "shape": list(a.shape), "data": base64.b64encode(a.tobytes()).decode("ascii")}
 
 
+def _picture(row):
+    c, _frames, h, w = row["rows"]["latent"].shape
+    return c, h, w
+
+
+def _made_at(shape, size) -> bool:
+    """Whether a clip kept as (channels, height, width) in the model's own small picture belongs to a run of this size: one whole number scales both sides."""
+    _c, h, w = shape
+    width, height = int(size.get("width") or 0), int(size.get("height") or 0)
+    return width % w == 0 and height % h == 0 and width // w == height // h
+
+
 def prepare(run):
     if run.taste is None:
         raise LookupError("off: set a Taste key first, it is what your ratings teach")
@@ -24,10 +36,15 @@ def prepare(run):
     if not rows:
         run.note("learning: nothing banked yet")
         return {"bank": {"neg": [], "pos": []}}, {}
-    shape = rows[-1]["rows"]["latent"].shape               # clips of other sizes cannot be matched against this run
-    same = [r for r in rows if r["rows"]["latent"].shape == shape]
+    # Clips are matched frame by frame, so their length may differ. The width and height may not.
+    shapes = [_picture(r) for r in rows]
+    fits = [s for s in shapes if _made_at(s, run.size)] if run.size else shapes
+    if not fits:
+        run.note(f"none of the {len(rows)} rated clip(s) was made at this run's size, so nothing is steered")
+        return {"bank": {"neg": [], "pos": []}}, {}
+    same = [r for r, s in zip(rows, shapes) if s == fits[-1]]
     if len(same) < len(rows):
-        run.note(f"{len(rows) - len(same)} banked clip(s) left out: made at another size than the latest one")
+        run.note(f"{len(rows) - len(same)} rated clip(s) left out: made at another size than this run")
     bank, used = {"neg": [], "pos": []}, 0
     for side, keep in (("neg", [r for r in same if r["reward"] < 0][-BANK:]), ("pos", [r for r in same if r["reward"] > 0][-BANK:])):
         for r in reversed(keep):

@@ -70,3 +70,105 @@ def test_a_module_error_becomes_a_job_error_naming_it(monkeypatch):
     with pytest.raises(JobFailed) as err:
         st.join("load", None, RunHooks(), model=None)
     assert err.value.module == "boom" and err.value.stage == "load" and "not a LoRA" in err.value.reason
+
+
+def test_a_low_rank_addition_adds_scale_times_up_down_x_and_rows_land_in_place():
+    from backend.hooks import Addition, WeightAdditions
+    torch.manual_seed(0)
+    layer = torch.nn.Linear(8, 12, bias=False)
+    x = torch.randn(3, 8)
+    base = layer(x).detach()
+    down, up = torch.randn(2, 8), torch.randn(12, 2)
+    adds = WeightAdditions()
+    adds.add(layer, Addition(down, up, 0.5))
+    with torch.no_grad():
+        assert torch.allclose(layer(x), base + 0.5 * (x @ down.T @ up.T), atol=1e-5)
+    adds.detach()
+    part = torch.nn.Linear(8, 12, bias=False)
+    with torch.no_grad():
+        want = part(x).clone()
+    adds.add(part, Addition(down, up[:4], 2.0, rows=(4, 4)))
+    with torch.no_grad():
+        want[:, 4:8] += 2.0 * (x @ down.T @ up[:4].T)
+        assert torch.allclose(part(x), want, atol=1e-5)
+    adds.detach()
+
+
+def test_a_hook_on_the_second_mlp_layer_keeps_the_fused_swiglu_path_out_of_the_way():
+    from engine.models.h3 import dit
+    mlp = dit.MLP(8, 4)
+    called = []
+    mlp.fc2.forward_swiglu = lambda h: called.append(1) or h[..., :4].new_zeros(h.shape[:-1] + (8,))
+    x = torch.randn(2, 8)
+    mlp(x)
+    assert called                                           # no hook: the fused entry is used
+    called.clear()
+    mlp.fc2.register_forward_hook(lambda m, a, o: o + 1)
+    out = mlp(x)
+    assert not called and out.shape == (2, 8)
+
+
+
+def test_reference_row_lora_on_one_part_of_a_fused_qkv_layer_adds_to_its_own_columns_only():
+    """A CodecOPSD LoRA of q alone on H3's fused q/k/v layer: only the named rows of the sequence, and only q's columns."""
+    import torch
+    from backend.hooks import Addition, RowSpan, _make_hook
+    torch.manual_seed(0)
+    layer = torch.nn.Linear(4, 12, bias=False)
+    span = RowSpan()
+    span.start, span.end = 1, 3
+    down, up = torch.randn(2, 4), torch.randn(4, 2)
+    add = Addition(down=down, up=up, scale=1.0, rows=(4, 4), seq=span)
+    layer.register_forward_hook(_make_hook(layer, [add]))
+    x = torch.randn(5, 4)                                 # H3: [rows, features]
+    with torch.no_grad():
+        got, plain = layer(x), x @ layer.weight.T
+        want = plain.clone()
+        want[1:3, 4:8] += x[1:3] @ down.T @ up.T
+    assert torch.allclose(got, want, atol=1e-5)
+
+
+@pytest.mark.parametrize("error", [RuntimeError("size mismatch"), KeyError("weight")])
+def test_any_crash_of_a_module_is_named_after_it(monkeypatch, error):
+    import types
+    import sys
+    from shared.contract import validate
+    decl = validate({"contract": 2, "id": "crash", "title": "Crash", "side": "server", "station": "load"})
+    server = types.ModuleType("fake_crash.server")
+
+    def load(run):
+        raise error
+    server.load = load
+    monkeypatch.setitem(sys.modules, "fake_crash", types.ModuleType("fake_crash"))
+    monkeypatch.setitem(sys.modules, "fake_crash.server", server)
+    st = Stations({"plan": [{"station": "load", "module": "crash"}], "settings": {"crash": {}}}, {"crash": (decl, "fake_crash")})
+    with pytest.raises(JobFailed) as err:
+        st.join("load", None, RunHooks(), model=None)
+    assert err.value.module == "crash" and err.value.reason
+
+
+def test_a_module_that_says_it_is_idle_is_not_counted_as_unreached():
+    from shared.contract import validate
+    decl = validate({"contract": 2, "id": "quiet", "title": "Quiet", "side": "server", "station": "post"})
+    # built by hand: one step that never ran, with and without an idle test
+    class Fake(Stations):
+        def __init__(self):
+            self.steps = [("post", "quiet", None, {})]
+            self.done = []
+            self.idle = {}
+    fake = Fake()
+    assert fake.unreached() == ["post:quiet"]
+    fake.idle = {"quiet": lambda settings: True}
+    assert fake.unreached() == []
+
+
+def test_the_access_key_is_not_kept_in_the_log_file(tmp_path, monkeypatch):
+    import sys
+    from backend import logfile
+    out, err = sys.stdout, sys.stderr
+    try:
+        path = logfile.install(tmp_path)
+        print("Open it on this computer with: http://127.0.0.1:8190/fun/?key=SECRETKEY123", flush=True)
+    finally:
+        sys.stdout, sys.stderr = out, err
+    assert "SECRETKEY123" not in path.read_text(encoding="utf-8") and "?key=" in path.read_text(encoding="utf-8")

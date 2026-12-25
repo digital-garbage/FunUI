@@ -1,13 +1,13 @@
 """The prompt enhancer's own text engine, on transformers.
 
-ComfyUI's text generation answers only when it is finished and offers no say over what the model writes. This engine
-loads a Hugging Face model of its own, streams what it writes as it forms (thinking and answer apart), and reads the
-tool calls a Gemma 4 model writes. It is optional: with no engine model set, the enhancer keeps using ComfyUI's encoder.
+This engine loads a Hugging Face model of its own, streams what it writes as it forms (thinking and answer apart), and
+reads the tool calls a Gemma 4 model writes. With no engine model set, the enhancer asks for one to be picked.
 
 Nothing here imports torch or transformers until a model is asked for, so a machine without them loads the module.
 """
 
 import copy
+import logging
 import os
 import random
 import re
@@ -15,11 +15,10 @@ import shutil
 import threading
 import time
 
-from core import log
+from core import log, log_policy
 
 THINK_BUDGET = 3000      # tokens a thinking model may reason in, on top of the length setting for its answer
 REPO_FILES = ["*.json", "*.safetensors", "*.jinja", "*.model", "*.txt", "*.tiktoken"]      # no GGUF or other copies of the same weights
-MAX_PICTURES = 4          # pictures sent to the model in one request
 
 SHARD = re.compile(r"(.+)-(\d{5})-of-(\d{5})(\.[A-Za-z0-9]+)")
 
@@ -120,10 +119,11 @@ def same_model(a, b):
     return key(parts[0]) == key(parts[1])
 
 
-def _say(message):
-    """A line in FunUI's log: the engine does not run through ComfyUI, so this is how its loading and writing can be followed there."""
+def _say(message, *, essential=False):
+    """A line in FunUI's log: the engine runs on its own, so this is how its loading and writing can be followed there."""
     try:
-        log.info("FunUI Prompt enhancer", message)
+        if essential or log_policy.xverbose:
+            log.info("FunUI Prompt enhancer", message)
     except Exception:                                               # noqa: BLE001 -- a log line never stops the model
         pass
 
@@ -149,13 +149,14 @@ def _json_call(text):
     raw = str(text or "").strip()
     xml = re.match(r"<function=([\w.-]+)>(.*?)(?:</function>|\Z)", raw, re.S)           # Qwen 3.5: <function=name><parameter=key>value</parameter></function>
     if xml:
-        got = {}
+        got, written = {}, {}
         for key, value in re.findall(r"<parameter=([\w.-]+)>\s*(.*?)\s*(?:</parameter>|(?=<parameter=)|\Z)", xml.group(2), re.S):
             try:
                 got[key] = json.loads(value) if value[:1] in "[{" or value in ("true", "false", "null") or re.fullmatch(r"-?\d+(\.\d+)?", value) else value
             except ValueError:
                 got[key] = value
-        return {"name": xml.group(1), "args": got}
+            written[key] = value
+        return {"name": xml.group(1), "args": got, "written": written}
     try:
         data = loose_json(raw)
     except ValueError:
@@ -169,6 +170,17 @@ def _json_call(text):
         except ValueError:
             return None
     return {"name": data["name"], "args": args if isinstance(args, dict) else {}}
+
+
+def as_declared(call, tools) -> dict:
+    """The XML form writes every value without quotes, so "25" can be a number or a text. What the tool declares decides: a text stays as it was written."""
+    written = call.pop("written", None)
+    spec = next((t.get("function") or {} for t in tools or () if (t.get("function") or {}).get("name") == call["name"]), {})
+    for key, value in (written or {}).items():
+        kind = ((spec.get("parameters") or {}).get("properties", {}).get(key) or {}).get("type")
+        if kind == "string" or (isinstance(kind, list) and "string" in kind and not isinstance(call["args"].get(key), (list, dict, bool, type(None)))):
+            call["args"][key] = value
+    return call
 
 
 DIALECTS = (
@@ -380,7 +392,7 @@ _QUANT_WORDS = re.compile(r"[-_.](fp8|fp16|bf16|fp32|scaled|e4m3fn|e5m2|nvfp4|mx
 
 
 def guess_base(filename):
-    """The Hugging Face model a ComfyUI text encoder file was made from, found by its name: -> "owner/name" of a repo that has a config.json."""
+    """The Hugging Face model a text encoder file was made from, found by its name: -> "owner/name" of a repo that has a config.json."""
     from huggingface_hub import HfApi
     stem = os.path.splitext(os.path.basename(filename))[0]
     core = _QUANT_WORDS.sub("", stem).strip("-_. ")
@@ -394,11 +406,11 @@ def guess_base(filename):
                 return mid
         except Exception:                                           # noqa: BLE001 -- the next one
             continue
-    raise ValueError(f"no Hugging Face model named '{core}' was found for its config: name the base model, as comfy:{os.path.basename(filename)}@owner/name")
+    raise ValueError(f"no Hugging Face model named '{core}' was found for its config: name the base model: add @owner/name after this file in the Engine model box")
 
 
 def write_embedded_tokenizer(weights, folder) -> bool:
-    """ComfyUI's text-encoder files carry the tokenizer (`tokenizer_json`): write it as tokenizer.json in `folder`. -> whether one was there."""
+    """Text-encoder files carry the tokenizer (`tokenizer_json`): write it as tokenizer.json in `folder`. -> whether one was there."""
     try:
         from safetensors import safe_open
         with safe_open(str(weights), "pt") as f:
@@ -423,8 +435,13 @@ def label(source):
     return f"{repo} ({len(files)} files)" if files else source.partition("@")[0]
 
 
-def comfy_interrupted() -> bool:
+def job_stopped() -> bool:
     """Whether the job being served was told to stop. False outside a job."""
+    from . import nodes
+    try:
+        nodes.CANCEL()
+    except Exception:                                   # noqa: BLE001 -- the job's own "stopped" signal, whatever its type
+        return True
     return False
 
 
@@ -432,7 +449,7 @@ ASKING = threading.local()                    # `.stop`: the flag of the Helper 
 
 
 class Cancel(threading.Event):
-    """A request's stop flag. With `interruptible`, ComfyUI's own interrupt (the Stop button) sets it too: used for a rewrite that runs inside a generation."""
+    """A request's stop flag. With `interruptible`, the job's Stop sets it too: used for a rewrite that runs inside a generation."""
 
     def __init__(self, interruptible=False, also=None):
         super().__init__()
@@ -440,7 +457,7 @@ class Cancel(threading.Event):
         self.also = also                          # another flag that stops it too: the Helper's own Stop, for the request this thread is serving
 
     def is_set(self):
-        return super().is_set() or (self.interruptible and comfy_interrupted()) or (self.also is not None and self.also.is_set())
+        return super().is_set() or (self.interruptible and job_stopped()) or (self.also is not None and self.also.is_set())
 
 
 class Turns:
@@ -499,7 +516,17 @@ class Job:
 
     def __init__(self, source):
         self.source, self.dir, self.total, self.message = source, "", 0, ""
+        self.stopped = False               # the request that asked for it was stopped
         self.lenient = False               # a download takes whatever was picked; only a load needs a model file among them
+
+
+REASONING_START = re.compile(r"\s*(\W{0,4}(let me|let's|okay[,.]|ok[,.]|first,|wait[,.]|hmm|alright|so,? the user|the user( wants| is asking| asked| has)|user'?s request|thinking process|thinking:|analy[sz]e|deconstruct|step 1|1\.\s*\*{0,2}(analy[sz]e|deconstruct|understand|identify|review)))", re.IGNORECASE)
+UNTAGGED_THOUGHT_CAP = 1024            # tokens a model that reasons in the answer may spend before the app closes the thought for it
+
+
+def reasons_aloud(text) -> bool:
+    """Whether a rewrite's first words are a model thinking out loud, not the rewrite itself."""
+    return bool(REASONING_START.match(str(text or "")[:160]))
 
 
 def repeating(text, times=3):
@@ -518,6 +545,7 @@ class Engine:
         self.dl_lock, self._dl_worker = threading.Lock(), None          # downloading alone
         self._jobs, self._source_locks = threading.local(), {}
         self.ld = self.dl = None               # the load and the download that are running now (they run side by side)
+        self.install_needed = None             # what a load wants installed and waits for a yes on: {"what", "source", "precision"}
         self.load_error = ""                   # why the last load failed while an older model kept serving
         self.turns = Turns()                   # one request at a time, first come first served
         self.model = self.tok = None
@@ -547,7 +575,7 @@ class Engine:
         return {"busy": busy, "phase": self.phase, "message": message, "source": shown, "label": label(shown), "device": self.device,
                 "loading": {"source": ld.source, "label": label(ld.source), "message": ld.message or "starting"} if ld else None,
                 "download": {"source": dl.source, "label": label(dl.source), "message": dl.message, "downloaded": size, "total": dl.total} if dl else None,
-                "load_error": self.load_error, "downloaded": size, "total": fetching.total if fetching else 0}
+                "install_needed": self.install_needed, "load_error": self.load_error, "downloaded": size, "total": fetching.total if fetching else 0}
 
     BASE_FILES = ["*.json", "*.jinja", "*.model", "*.txt", "*.tiktoken"]      # a base model's config and tokenizer, never its weights
 
@@ -567,7 +595,7 @@ class Engine:
         * `owner/name`: a Hugging Face repo (all of it, bar copies in other formats);
         * `owner/name::path/file.safetensors`: only that one file of the repo (an fp8 file without the bf16 ones). A repo with no config.json of its own
           takes the config and tokenizer of its base model (read from the repo's tags), or of `@owner/base` when you name one;
-        * `comfy:file.safetensors`: a file from ComfyUI's text encoders list. Its config and tokenizer come from the matching Hugging Face
+        * `comfy:file.safetensors`: a file from the backend's text encoders list. Its config and tokenizer come from the matching Hugging Face
           model, found by the file's name, or from `@owner/base` when you name one."""
         job = self._job()
         if os.path.isdir(source):
@@ -579,7 +607,10 @@ class Engine:
         if source.startswith("comfy:"):
             name, _, base = source[6:].partition("@")
             path = comfy_file(name)
-            target = os.path.join(models_dir(), "comfy__" + re.sub(r"[^\w.\-]+", "_", os.path.splitext(os.path.basename(path))[0]))
+            tag = re.sub(r"[^\w.\-]+", "_", os.path.splitext(os.path.basename(path))[0])
+            if base.strip():                                  # a different base is a different config: it gets its own folder
+                tag += "__" + re.sub(r"[^\w.\-]+", "_", base.strip())
+            target = os.path.join(models_dir(), "comfy__" + tag)
             job.dir = target
             if os.path.exists(os.path.join(target, ".complete")):
                 return os.path.join(target, "base"), path
@@ -591,7 +622,7 @@ class Engine:
             return os.path.join(target, "base"), path
         match = re.fullmatch(r"([\w.\-]+/[\w.\-]+)(?:::([^@]+))?(?:@([\w.\-]+/[\w.\-]+))?", source)
         if not match:
-            raise ValueError(f"'{source}' is neither a folder, a Hugging Face id like owner/name, nor comfy:<file in the text encoders list>")
+            raise ValueError(f"'{source}' is neither a folder, a Hugging Face id like owner/name, nor a file picked from the list of the backend's model folders")
         repo, wanted, base = match.groups()
         extra = [f.strip() for f in (wanted or "").split("|")[1:] if f.strip()]          # more files of the same repo (the other parts of a split model)
         wanted = (wanted or "").split("|")[0].strip()
@@ -602,8 +633,10 @@ class Engine:
             wanted, extra = picked[0], picked[1:]
         target = local_dir(repo) + (("__" + re.sub(r"[^\w.\-]+", "_", os.path.splitext(wanted)[0])) if wanted else "")
         job.dir = target
-        if os.path.exists(os.path.join(target, ".complete")) and all(os.path.isfile(os.path.join(target, f)) for f in [wanted, *extra] if f.lower().endswith(".gguf")):
-            return self._cached(target)                              # everything picked is there already
+        picked_ggufs = [f for f in [wanted, *extra] if f.lower().endswith(".gguf")]
+        here = picked_ggufs and all(os.path.isfile(os.path.join(target, f)) for f in picked_ggufs)
+        if here or (os.path.exists(os.path.join(target, ".complete")) and all(os.path.isfile(os.path.join(target, f)) for f in picked_ggufs)):
+            return self._cached(target)                              # everything picked is there already: no call to the network
         info = HfApi().model_info(repo, files_metadata=True)
         files = {s.rfilename: s.size or 0 for s in info.siblings}
         parts = shard_set(wanted, files)                             # one part of a split model names them all
@@ -665,7 +698,7 @@ class Engine:
         marker = open(os.path.join(target, ".complete")).read().strip()
         return (os.path.join(target, "base"), os.path.join(target, marker)) if marker else (target, "")
 
-    def load(self, source, precision="auto"):
+    def load(self, source, precision="auto", check=None):
         """Make `source` the loaded model (a no-op when it already is). Blocks; raises with the reason.
         `precision` ("auto", "fp8", "bf16") only matters for a single fp8 file; a different one loads it again.
         The model that is loaded keeps serving while the new one's files are fetched; it is unloaded just before the new one is built, so the two never share memory."""
@@ -675,31 +708,58 @@ class Engine:
             raise ValueError("no engine model is set")
         if self.model is not None and same_model(self.source, source) and (self.precision == precision or not self.weights):
             return
-        return self._load(source, precision)
+        return self._load(source, precision, check)
 
-    def serve(self, source, precision="auto"):
+    def serve(self, source, precision="auto", check=None):
         """What a request calls: use the model that is loaded, whatever the setting names now; only with nothing loaded does it load `source`.
-        Switching models is the Load button's job, so a download or a changed pick never swaps the model under a request."""
+        Switching models is the Load button's job, so a download or a changed pick never swaps the model under a request.
+        `check`: raises when the request was stopped. It is asked while the files are fetched, which can take many minutes the first time."""
         if self.model is not None:
             return
-        self.load(source, precision)
+        self.load(source, precision, check) if check else self.load(source, precision)
 
-    def _load(self, source, precision):
+    def _fetch_unless_stopped(self, source, job, check):
+        """`_fetch` for a request that can be stopped. The fetch itself goes on after a stop, so the next request finds the files."""
+        if check is None:
+            return self._fetch(source)
+        got = {}
+
+        def work():
+            self._jobs.job = job
+            try:
+                got["files"] = self._fetch(source)
+            except Exception as exc:                                # noqa: BLE001 -- raised to the request below
+                got["failed"] = exc
+        worker = threading.Thread(target=work, daemon=True, name="funui-engine-fetch")
+        worker.start()
+        while worker.is_alive():
+            worker.join(0.2)
+            try:
+                check()
+            except Exception:
+                job.stopped = True
+                raise
+        if "failed" in got:
+            raise got["failed"]
+        return got["files"]
+
+    def _load(self, source, precision, check=None):
         with self.lock:
             if self.model is not None and same_model(self.source, source) and (self.precision == precision or not self.weights):
                 return
             job = self.ld = Job(source)
             self._jobs.job = job
             self.load_error = ""
+            self.install_needed = None
             first = self.model is None                                 # nothing serves yet: the page shows the load as the model's own state
             if first:
                 self.source = self.wanted = source
                 self.phase = "loading"
             started = time.time()
             job.message = f"looking for {source}"
-            _say(f"engine: loading {source} (the first time downloads it)")
+            _say(f"engine: loading {source} (the first time downloads it)", essential=True)
             try:
-                folder, weights = self._fetch(source)
+                folder, weights = self._fetch_unless_stopped(source, job, check)
                 weighted = bool(weights)
                 self._remember(source, job.dir)                       # what to type to use this download again
                 _say(f"engine: files are in place after {time.time() - started:.0f}s, loading the model")
@@ -728,6 +788,10 @@ class Engine:
                         if not (weights and write_embedded_tokenizer(weights, folder)):
                             raise ValueError(f"{exc} (the model has no tokenizer.json; sentencepiece must be installed to read its older tokenizer file)") from exc
                         tok = AutoTokenizer.from_pretrained(folder)
+                    if cuda:
+                        from . import gguf
+                        parts = [weights] if weights else [os.path.join(folder, f) for f in os.listdir(folder) if f.endswith(".safetensors")]
+                        gguf.make_room_for_torch(parts, _say, 2 if weights and precision == "bf16" else 1)
                     if weights:                                          # one scaled-fp8 file: kept fp8 in memory, widened layer by layer
                         from . import fp8
                         def step(done, total):
@@ -751,12 +815,19 @@ class Engine:
                     self.phase, self.message = "ready", f"{label(source)} on {self.device}" + (f", {how}" if how else "")
                 _say(f"engine: {label(source)} is ready on {self.device}" + (f" as {how}" if how else "") + f" ({time.time() - started:.0f}s)")
             except Exception as exc:                                # noqa: BLE001 -- said in the status, raised to the caller
+                if job.stopped:                                     # nothing failed: the person stopped the request that asked for it
+                    if first:
+                        self.phase, self.message = "idle", ""
+                    raise
+                from . import gguf
+                if isinstance(exc, gguf.NeedsInstall):              # asked in the app: nothing is installed until the person says yes
+                    self.install_needed = {"what": exc.what, "source": source, "precision": precision}
                 if first:
                     self.model = self.tok = None
                     self.phase, self.message = "error", str(exc)
                 else:
                     self.load_error = f"could not load {label(source)}: {exc}"          # the old model is still there and still serves
-                _say(f"engine: could not load {source}: {exc}")
+                _say(f"engine: could not load {source}: {exc}", essential=True)
                 raise
             finally:
                 self.ld = None
@@ -793,7 +864,7 @@ class Engine:
                 _say(f"engine: downloaded {source}")
                 done = f"downloaded {label(source)}"
             except Exception as exc:                                # noqa: BLE001 -- said in the status, raised to the caller
-                _say(f"engine: could not download {source}: {exc}")
+                _say(f"engine: could not download {source}: {exc}", essential=True)
                 failed = f"download failed: {exc}"
                 if idle and self.ld is None:
                     self.phase, self.message = "error", failed
@@ -879,14 +950,53 @@ class Engine:
         finally:
             self.lock.release()
 
+    def yield_card(self) -> bool:
+        """Give the graphics card back when the backend needs it for a model: unload now if nothing is writing or loading. -> whether it freed anything."""
+        if self.model is None or self.turns.waiting() or not self.lock.acquire(blocking=False):
+            return False
+        self.lock.release()
+        try:
+            self.unload()
+        except ValueError:                                           # a load started in between
+            return False
+        return True
+
+    def kill(self) -> bool:
+        """After an out-of-memory: end the model and its llama-server now, even in the middle of a request (that request fails). -> whether one was loaded."""
+        had = self.model is not None
+        try:
+            from . import prism
+            prism.stop_all()
+        except Exception:                                           # noqa: BLE001
+            logging.getLogger(__name__).warning("could not stop the enhancer's server", exc_info=True)
+        closer = getattr(self.model, "close", None)
+        if callable(closer):
+            try:
+                closer()
+            except Exception:                                       # noqa: BLE001
+                pass
+        self.model = self.tok = self._snap = None
+        self.phase, self.message = "idle", ""
+        import gc
+        gc.collect()
+        return had
+
     def unload(self):
         # The load holds the lock for its whole download and then waits for a turn: waiting here for a turn first would wait for each other for ever.
         if not self.lock.acquire(blocking=False):
             raise ValueError("A model is being loaded right now. Unload it when that has finished.")
         try:
             with self.turns.exclusive("unloading the model"):
+                closer = getattr(self.model, "close", None)
+                if callable(closer):                                # a llama-server is ended here, not left to the garbage collector
+                    try:
+                        closer()
+                    except Exception:                               # noqa: BLE001
+                        logging.getLogger(__name__).warning("the enhancer's server did not close cleanly", exc_info=True)
                 self.model = self.tok = self._snap = None
                 self.phase, self.message = "idle", ""
+                import gc
+                gc.collect()                                        # a llama.cpp context lets go of the card when its object is collected
                 try:
                     import torch
                     if torch.cuda.is_available():
@@ -902,7 +1012,7 @@ class Engine:
         return bool(getattr(self.model, "gguf", False) and getattr(self.model, "projector", ""))
 
     def stream(self, messages, **options):
-        """One request at a time on the model, independent of ComfyUI: a chat sent while a rewrite runs waits its turn, and neither touches the generation's own memory use."""
+        """One request at a time on the model, a chat sent while a rewrite runs waits its turn, and neither touches the generation's own memory use."""
         if options.get("thinking") and int(options.get("max_new_tokens") or 0) > 0:                      # the reasoning has its own room: the length setting is for what is written after it
             options["max_new_tokens"] = int(options.get("max_new_tokens") or 400) + THINK_BUDGET
         place, ahead, doing = self.turns.take()
@@ -929,7 +1039,7 @@ class Engine:
         tok, model = self.tok, self.model
         if getattr(model, "gguf", False):
             yield from self._stream_gguf(messages, thinking=thinking, tools=tools, max_new_tokens=max_new_tokens, temperature=temperature, top_p=top_p, top_k=top_k,
-                                         min_p=min_p, repetition_penalty=repetition_penalty, presence_penalty=presence_penalty, seed=seed, greedy=greedy, image=image, interruptible=interruptible)
+                                         min_p=min_p, repetition_penalty=repetition_penalty, presence_penalty=presence_penalty, seed=seed, greedy=greedy, image=image, interruptible=interruptible, lookup=lookup)
             return
         kwargs = {"tools": tools} if tools else {}
         try:
@@ -976,7 +1086,7 @@ class Engine:
             extra, start, cache_obj = {}, 0, None
             if fast and compiled and not self.compile_off and str(getattr(model, "device", "")).startswith("cuda"):
                 extra["cache_implementation"] = "static"             # transformers compiles the decode step itself for a static cache on a graphics card
-                try:                                                 # without CUDA graphs: ComfyUI's memory allocator does not support them
+                try:                                                 # without CUDA graphs: the backend's memory allocator does not support them
                     from transformers.generation.configuration_utils import CompileConfig
                     extra["compile_config"] = CompileConfig(mode="default", fullgraph=False)
                 except Exception:                                    # noqa: BLE001 -- an older library: its own choice
@@ -1008,7 +1118,7 @@ class Engine:
                     except Exception:                               # noqa: BLE001 -- a model that cannot do the speed-ups still answers, the plain way
                         if compiled and not self.compile_off and stats["steps"] <= 2 and not self.cancel.is_set():
                             self.compile_off = True                 # this model or card cannot: off until the model is loaded again
-                            _say("engine: the compiled writing step did not work here, writing the plain way from now on")
+                            _say("engine: the compiled writing step did not work here, writing the plain way from now on", essential=True)
                             self._snap = None
                             run(False)
                             return
@@ -1023,7 +1133,7 @@ class Engine:
         worker.start()
         split, calls, call_text = Splitter(dialect, drops, opened), [], ""
         try:
-            yield from self._pieces(streamer, split, calls, dialect)
+            yield from self._pieces(streamer, split, calls, dialect, tools)
         finally:
             self.activity = {}
             if worker.is_alive():                           # the reader went away (page closed, request dropped): stop writing before the next request starts
@@ -1039,13 +1149,15 @@ class Engine:
         _say(f"engine: wrote {stats['tokens']} tokens in {took:.1f}s ({stats['tokens'] / took:.1f} tokens/s" + (f", {stats['cached']} prompt tokens reused)" if stats["cached"] else ")"))
         yield {"kind": "end", "calls": calls, "tokens": stats["tokens"], "seconds": round(took, 2), "tps": round(stats["tokens"] / took, 2), "cached": stats["cached"]}
 
-    def _stream_gguf(self, messages, *, thinking, tools, max_new_tokens, temperature, top_p, top_k, min_p, repetition_penalty, presence_penalty, seed, greedy, image=None, interruptible=False):
+    def _stream_gguf(self, messages, *, thinking, tools, max_new_tokens, temperature, top_p, top_k, min_p, repetition_penalty, presence_penalty, seed, greedy, image=None, interruptible=False, lookup=0):
         """The same events as `_stream`, from a GGUF model run by llama.cpp (which reuses the unchanged start of the prompt by itself)."""
         model = self.model
-        picture = model.pngs(image)[:MAX_PICTURES] if image is not None and model.projector else None
+        picture = model.pngs(image) if image is not None and model.projector else None
         text = model.render(messages, tools=tools, thinking=thinking, picture=len(picture) if picture else False)
         dialect = dialect_for({}, model.chat_template)
         text = close_thinking(text, dialect, thinking)
+        if not thinking:
+            _say(f"engine: thinking is off: the prompt ends with {text[-48:]!r}" + ("; the opening of a thought is also forbidden to the model" if getattr(model, "can_forbid", False) and dialect.think_open else ""))
         ends = ["<turn|>", "<|turn>", "<|im_end|>", "<end_of_turn>", "<|tool_response>", "<tool_response|>"] if dialect.name == "gemma4" else ["<|im_end|>", "<end_of_turn>", "<|eot_id|>"]
         drops = [model.bos, model.eos, *ends]
         opened = bool(dialect.think_open) and not dialect.label and text.rstrip().endswith(dialect.think_open)
@@ -1060,14 +1172,39 @@ class Engine:
         def run(prompt, room, into):
             return model.text_stream(prompt, max_new_tokens=room, temperature=temperature, top_p=top_p, top_k=top_k, min_p=min_p,
                                      repetition_penalty=repetition_penalty, presence_penalty=presence_penalty, seed=seed, greedy=greedy,
-                                     stops=ends, cancel=cancel, stats=into, picture=picture)
+                                     stops=ends, cancel=cancel, stats=into, picture=picture,
+                                     **({"forbid": [dialect.think_open]} if not thinking and dialect.think_open and getattr(model, "can_forbid", False) else {}),
+                                     **({"lookup": lookup} if getattr(model, "funui_lookup", False) else {}))
 
         def chunks():
+            nonlocal budget
             written, spent, over, thought, seen = "", 0, False, "", 0
             stream = run(text, int(max_new_tokens), stats)
+            # With thinking off, a model that thinks by default may move its reasoning into the answer. The first words tell: held back
+            # until they can be read, then the text is the model's thought (shown as thinking, under the Thinking budget) and not the rewrite.
+            deciding = not thinking and bool(dialect.think_close)
+            held = []
+            untagged = False
+
+            def settle():
+                nonlocal deciding, untagged, budget
+                deciding = False
+                if reasons_aloud(written):
+                    untagged = True
+                    split.mode = "thinking"
+                    budget = budget or UNTAGGED_THOUGHT_CAP
+                    stats["why"] = "the model wrote its reasoning as plain text with thinking off, so it was treated as thinking"
+                    _say("engine: the model reasons in its answer even with thinking off: handled as a thought (capped at %d tokens)" % budget)
             for piece in stream:
                 me.activity.update(stage="writing", tokens=stats["steps"], prompt=stats["prompt"])
                 written += piece
+                if deciding:
+                    held.append(piece)
+                    if len(written) < 120:
+                        continue
+                    settle()
+                    piece = "".join(held)
+                    held = []
                 yield piece
                 if dialect.think_close and split.mode == "thinking":
                     spent += 1
@@ -1081,6 +1218,9 @@ class Engine:
                         if repeating(thought):               # it says the same thing again and again: the thought is closed for it and it answers
                             over = "the thought went round in circles, so it was closed there"
                             break
+            if deciding and held:                                    # the whole answer was shorter than the reading window
+                settle()
+                yield "".join(held)
             if not over:
                 return
             stream.close()
@@ -1092,7 +1232,10 @@ class Engine:
             if int(max_new_tokens) and room <= 0:
                 stats["tokens"] = first
                 return
-            for piece in run(text + written + dialect.think_close + ("" if dialect.name == "gemma4" else "\n\n"), room, more):
+            base = text
+            if untagged and text.rstrip().endswith(dialect.think_close):        # the empty closed thought is opened again around what it wrote, so the answer follows its own thought
+                base = text.rstrip()[:-len(dialect.think_close)].rstrip() + "\n"
+            for piece in run(base + written.lstrip() + dialect.think_close + ("" if dialect.name == "gemma4" else "\n\n"), room, more):
                 me.activity.update(stage="writing", tokens=first + more.get("steps", 0), prompt=stats["prompt"])
                 yield piece
             stats["steps"] = stats["tokens"] = first + more.get("steps", 0)
@@ -1101,7 +1244,7 @@ class Engine:
                 stats["why"] = more["why"]
         split = Splitter(dialect, drops, opened)
         try:
-            yield from self._pieces(chunks(), split, calls, dialect)
+            yield from self._pieces(chunks(), split, calls, dialect, tools)
         finally:
             self.activity = {}
             cancel.set()
@@ -1117,7 +1260,7 @@ class Engine:
         yield {"kind": "end", "calls": calls, "tokens": stats["tokens"], "seconds": round(took, 2), "tps": round(tps, 2), "cached": 0, "read_seconds": round(read, 2), "why": stats.get("why", "")}
 
     @staticmethod
-    def _pieces(streamer, split, calls, dialect):
+    def _pieces(streamer, split, calls, dialect, tools=None):
         """The events the model's text makes as it arrives (tool calls are collected in `calls`)."""
         call_text = ""
 
@@ -1131,15 +1274,18 @@ class Engine:
                 else:
                     yield {"kind": kind, "text": part}
 
-        def finish():
-            """The call text gathered so far -> its event (a call that cannot be read is handed back as unreadable, so the model is told)."""
+        def finish(cut=False):
+            """The call text gathered so far -> its event (a call that cannot be read is handed back as unreadable, so the model is told).
+            `cut`: the writing ended before the closing marker, so the call counts only when its own text is complete."""
             nonlocal call_text
-            parsed = dialect.parse(call_text) if dialect.parse else None
+            whole = not cut or call_text.rstrip().endswith(("}", "</function>"))
+            parsed = dialect.parse(call_text) if dialect.parse and whole else None
             if not parsed and call_text.strip():                # not read: the model is told so (as the call's own answer) instead of the call vanishing
                 named = re.search(r"([\w.\-]+)", call_text.replace("call:", " ", 1))
                 parsed = {"name": named.group(1) if named else "unknown", "args": {}, "unreadable": call_text.strip()[:300]}
             call_text = ""
             if parsed:
+                parsed = as_declared(parsed, tools)
                 calls.append(parsed)
                 yield {"kind": "call", "call": parsed}
 
@@ -1147,7 +1293,7 @@ class Engine:
             yield from events(split.feed(chunk))
         yield from events(split.feed("", final=True))
         if call_text.strip():                                   # the turn ended (or was cut) before the call's closing marker: it is still a call
-            yield from finish()
+            yield from finish(cut=True)
 
 
 ENGINE = Engine()
@@ -1155,7 +1301,7 @@ ENGINE = Engine()
 
 class Live:
     """What the engine is writing right now, for the Enhance and Chat tabs to show while a rewrite runs inside a generation (the page cannot hear it
-    any other way: that run belongs to ComfyUI's queue). Every run keeps its own record, so a chat asked while a rewrite is still writing cannot
+    any other way: that run belongs to the generation queue). Every run keeps its own record, so a chat asked while a rewrite is still writing cannot
     take over or end the rewrite's view; the tabs read the latest rewrite, which stays until the next one starts."""
 
     def __init__(self):
@@ -1210,11 +1356,8 @@ LIVE = Live()
 
 
 class EngineClip:
-    """Stands in for a ComfyUI CLIP where the enhancer asks for text: `generate()` hands the request to the engine.
+    """Stands in for a text encoder where the enhancer asks for text: `generate()` hands the request to the engine.
     `on_event` hears each piece as it forms."""
-
-    is_engine = True
-    max_context = 0
 
     MAX_TOOL_ROUNDS = 4
 
@@ -1223,6 +1366,7 @@ class EngineClip:
         `live`: a name for what is being written ("rewrite"): the pieces are then also kept in LIVE for the tabs to show."""
         self.engine, self.on_event, self.tools, self.handler, self.calls, self.live = engine or ENGINE, on_event, tools, handler, [], live
         self.cache, self.lookup, self.compiled = bool(cache), max(0, int(lookup)), bool(compiled)
+        self.unfinished = False                                     # the last run ended with tool calls it had no round left for
 
     def run(self, system, user, *, rounds=(), thinking=False, max_length=0, temperature=0.7, top_p=0.92, top_k=50, min_p=0.05,
             repetition_penalty=1.0, presence_penalty=0.0, do_sample=True, seed=None, image=None):
@@ -1237,7 +1381,7 @@ class EngineClip:
                 messages.append({"role": "assistant", "content": str(a)})
         messages.append({"role": "user", "content": str(user)})
         started, thought, answer, speed, why = time.time(), "", "", "", ""
-        self.calls = []
+        self.calls, self.unfinished = [], False
         if self.live:
             rid = LIVE.start(self.live, str(user)[:80])
         try:
@@ -1280,10 +1424,14 @@ class EngineClip:
                     messages[-1] = last
                     continue
                 if not (round_calls and self.handler and step < self.MAX_TOOL_ROUNDS):
+                    self.unfinished = bool(round_calls and self.handler)
                     break
                 ids = [f"call{step}_{i}" for i in range(len(round_calls))]
                 messages.append({"role": "assistant", "content": said.strip(), "tool_calls": [{"id": i, "type": "function", "function": {"name": c["name"], "arguments": c["args"]}} for i, c in zip(ids, round_calls)]})
+                stop = getattr(ASKING, "stop", None)
                 for i, c in zip(ids, round_calls):
+                    if stop is not None and stop.is_set():          # the rest of the calls is not asked of a person who said Stop
+                        break
                     try:
                         result = str(self.handler(c))
                     except Exception as exc:                        # noqa: BLE001 -- the model hears that the tool failed and carries on
@@ -1291,6 +1439,8 @@ class EngineClip:
                     messages.append({"role": "tool", "tool_call_id": i, "name": c["name"], "content": result})
                     if self.on_event:
                         self.on_event({"kind": "tool_result", "name": c["name"], "result": result})
+                if stop is not None and stop.is_set():
+                    break
                 answer += "\n\n" if answer.strip() else ""
         except Exception as exc:                                    # noqa: BLE001 -- the enhancer hands the original prompt on and says why
             if self.live:
@@ -1304,7 +1454,7 @@ class EngineClip:
             note += "; the answer was cut because the model's context window was full (shorten the conversation or the prompts)"
         elif why.startswith("the answer reached its length limit"):
             note += "; the answer reached its length limit and may be cut (raise the length setting)"
-        elif why.startswith(("the thinking budget", "the thought went round")):
+        elif why.startswith(("the thinking budget", "the thought went round", "the model wrote its reasoning")):
             note += "; " + why
         elif why.startswith("it repeated the same text"):
             note += "; the model kept repeating itself, so the answer was stopped there (asked again twice already)"

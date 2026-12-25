@@ -28,9 +28,20 @@ PAIRS = (
 )
 # Other adapter kinds. Named so a file of them is told plainly that this FunUI does not apply them yet.
 OTHER = (".hada_w1_a", ".hada_t1", ".lokr_w1", ".lokr_w1_a", ".lokr_w2", ".lokr_t2", ".diff", ".diff_b", ".w_norm", ".set_weight",
-         ".oft_blocks", ".a1.weight", ".lora_mid.weight", ".dora_scale")
+         ".oft_blocks", ".a1.weight", ".lora_mid.weight", ".dora_scale", ".lora_magnitude_vector")
 
-# (prefix, replacement), tried on every module name, as v5 did.
+def _marked(key: str, mark: str) -> bool:
+    """The mark is a whole tail piece of the key: ".diff" is that, ".diffusion_model" is not."""
+    at = key.find(mark)
+    while at >= 0:
+        end = at + len(mark)
+        if end == len(key) or key[end] == ".":
+            return True
+        at = key.find(mark, at + 1)
+    return False
+
+
+# (prefix, replacement), tried on every module name.
 REKEY = (
     ("transformer.", ""), ("diffusion_model.", ""), ("model.diffusion_model.", ""),
     ("base_model.model.", ""), ("base_model.model.dit.", ""), ("base_model.model.diffusion_model.", ""),
@@ -69,23 +80,27 @@ class Spec:
         return blocks.ndim == 3 and blocks.shape[0] * blocks.shape[1] == out and blocks.shape[1] == blocks.shape[2]
 
     def lokr_parts(self):
-        """(w1, w2) with every low-rank half built, scaled as the file says."""
+        """(w1, w2) with every low-rank half built. The file's alpha over its rank counts once for the product, however many halves are low-rank."""
         t = self.tensors
-        w1 = t["lokr_w1"] if "lokr_w1" in t else (t["lokr_w1_a"] @ t["lokr_w1_b"]) * (self.alpha / t["lokr_w1_b"].shape[0] if self.alpha else 1.0)
-        w2 = t["lokr_w2"] if "lokr_w2" in t else (t["lokr_w2_a"] @ t["lokr_w2_b"]) * (self.alpha / t["lokr_w2_b"].shape[0] if self.alpha else 1.0)
-        return w1, w2
+        w1 = t["lokr_w1"] if "lokr_w1" in t else t["lokr_w1_a"] @ t["lokr_w1_b"]
+        w2 = t["lokr_w2"] if "lokr_w2" in t else t["lokr_w2_a"] @ t["lokr_w2_b"]
+        low = next((t[k] for k in ("lokr_w2_b", "lokr_w1_b") if k in t), None)
+        if self.alpha and low is not None:
+            w1 = w1 * (self.alpha / low.shape[0])
+        return w1, w2.flatten(1)                 # a convolution's kernel sides ride with its inputs
 
-    def addition(self, strength: float):
+    def addition(self, strength: float, layer=None):
         """What rides beside the layer for this run."""
         from backend import adapters
+        conv = layer if isinstance(layer, torch.nn.modules.conv._ConvNd) else None
         t = {k: v.float() for k, v in self.tensors.items()}
         if self.kind == "loha":
             scale = strength * (self.alpha / t["hada_w1_b"].shape[0] if self.alpha else 1.0)
-            return adapters.Weighted(lambda: adapters.loha_weight(t["hada_w1_a"], t["hada_w1_b"], t["hada_w2_a"], t["hada_w2_b"]), scale)
+            return adapters.Weighted(lambda: adapters.loha_weight(t["hada_w1_a"], t["hada_w1_b"], t["hada_w2_a"], t["hada_w2_b"]), scale, conv)
         if self.kind == "lokr":
             w1, w2 = Spec(self.kind, t, self.alpha).lokr_parts()
-            return adapters.Weighted(lambda: adapters.lokr_weight(w1, w2), strength)
-        return adapters.Rotation(t["oft_blocks"], float(self.alpha or 0.0), strength)
+            return adapters.Weighted(lambda: adapters.lokr_weight(w1, w2), strength, conv)
+        return adapters.Rotation(t["oft_blocks"], float(self.alpha or 0.0), strength, conv)
 
 
 SPEC_KEYS = {"loha": ("hada_w1_a", "hada_w1_b", "hada_w2_a", "hada_w2_b"), "lokr": ("lokr_w1", "lokr_w1_a", "lokr_w1_b", "lokr_w2", "lokr_w2_a", "lokr_w2_b"),
@@ -130,11 +145,11 @@ def split(lora: Dict[str, torch.Tensor]) -> Tuple[Dict[str, Pair], int]:
     other, specs = set(), specs_of(lora)
     for key in lora:
         for mark in OTHER:
-            if mark in key:
+            if _marked(key, mark):
                 base = key.split(mark)[0]
                 if base in specs:
                     break
-                if mark in (".lora_mid.weight", ".dora_scale") and base in pairs:
+                if mark in (".lora_mid.weight", ".dora_scale", ".lora_magnitude_vector") and base in pairs:
                     pairs.pop(base)                         # LoCon mid or DoRA: not a plain pair, so not applied half-way
                 other.add(base)
                 break
@@ -176,6 +191,7 @@ def key_map(components: Dict[str, torch.nn.Module], family: str) -> Dict[str, Tu
                         proc = proc[:-2]
                     for p in ("", "unet."):
                         out.setdefault(p + proc, target)
+                        out.setdefault(p + diff, target)             # PEFT and Kohya's Diffusers saving write the attention without ".processor"
     te = components.get("text_encoder")
     if te is not None:
         for name in layers(te):
@@ -241,7 +257,8 @@ def sd_unet_diffusers() -> Dict[str, str]:
 
 _DIFFUSERS = re.compile(r"(^|\.)(transformer_blocks|refiner_blocks)\.\d+\.")
 _WRAPPER = re.compile(r"^.*?(?=(?:token_refiner\.)?(?:transformer_blocks|refiner_blocks)\.\d+\.)")
-_SUFFIX = (("attn.to_out.0", "attn.out_proj"), ("ff.net.0.proj", "mlp.fc1"), ("ff.net.2", "mlp.fc2"))
+_SUFFIX = (("attn.to_out.0", "attn.out_proj"), ("ff.net.0.proj", "mlp.fc1"), ("ff.net.2", "mlp.fc2"),
+           ("attn.to_out", "attn.out_proj"), ("ff.fc_in", "mlp.fc1"), ("ff.fc_out", "mlp.fc2"))      # the second three: FastVideo's names (Mix Forcing)
 _QKV = ("to_q", "to_k", "to_v")
 
 
@@ -292,6 +309,7 @@ class Match:
     dropped: int                               # matched by name, wrong shape
     unplaced: int                              # no layer of this model has the name
     other: int                                 # adapter kinds not applied here
+    removed: int = 0                           # modules of blocks this shorter model was made without
 
 
 def _shape(layer) -> Tuple[int, int]:
@@ -319,11 +337,35 @@ def _fits(layer, p) -> bool:
     return up_rows == out
 
 
+_BLOCK_NUMBER = re.compile(r"(token_refiner[._])?((?:transformer_)?blocks[._])(\d+)(?=[._])")
+
+
+def renumbered(lora: Dict[str, torch.Tensor], den) -> Tuple[Dict[str, torch.Tensor], int]:
+    """A file made for the full model, for a shorter one that was made by taking blocks out of it (`dropped_blocks`): every block number becomes
+    the one that block has now, and what was made for a block that is gone is left out. -> (the file's tensors, how many modules were left out).
+    A file with no block number beyond the shorter model's last one was made for the shorter model, and stays as it is."""
+    dropped, count = sorted(getattr(den, "dropped_blocks", ())), len(getattr(den, "blocks", ()))
+    if not dropped:
+        return lora, 0
+    numbers = {key: (int(m[3]) if m and not m[1] else None) for key, m in ((k, _BLOCK_NUMBER.search(k)) for k in lora)}
+    if max((n for n in numbers.values() if n is not None), default=0) < count:
+        return lora, 0
+    out, gone = {}, set()
+    for key, tensor in lora.items():
+        n = numbers[key]
+        if n in dropped:
+            gone.add(re.split(r"\.(?:lora|hada|lokr|oft|alpha|dora|diff)", key)[0])
+            continue
+        out[key if n is None else _BLOCK_NUMBER.sub(lambda m: f"{m[2]}{n - sum(d < n for d in dropped)}", key, count=1)] = tensor
+    return out, len(gone)
+
+
 def match(lora: Dict[str, torch.Tensor], components: Dict[str, torch.nn.Module], family: str) -> Match:
+    den = components.get("denoiser")
+    lora, removed = renumbered(lora, den)
     pairs, other = split(lora)
     lost = 0
-    den = components.get("denoiser")
-    if family == "h3" and den is not None:
+    if family in ("h3", "h3_image") and den is not None:          # the same layers under the same names
         found = layers(den)
         pairs, lost = h3_from_diffusers(pairs, lambda base: _shape(found[base])[0] if base in found else None)
     pairs = {**pairs, **specs_of(lora)}
@@ -348,4 +390,4 @@ def match(lora: Dict[str, torch.Tensor], components: Dict[str, torch.nn.Module],
         if len(got) > len(best):
             best, how = got, f"{prefix} -> {repl or '(none)'}"
     good = [(c, n, p) for c, n, p in best if _fits(all_layers[c][n], p)]
-    return Match(good, how, len(best) - len(good), len(pairs) - len(best) + lost, other)
+    return Match(good, how, len(best) - len(good), len(pairs) - len(best) + lost, other, removed)

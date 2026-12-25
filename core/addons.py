@@ -1,7 +1,7 @@
 """Optional features that need packages the pack does not force on anyone.
 
-A person switches one on in Settings ▸ Modules; nothing is installed then. The wish is written to
-addons.json, and the next ComfyUI start installs what is missing (before any module imports it),
+A person switches one on in Settings ▸ Models & Pipeline; nothing is installed then. The wish is written to
+addons.json, and the next backend start installs what is missing (before any module imports it),
 through the same never-moves-anything-installed path an update uses (update.install_lines).
 
 State of an add-on: available (not wanted, not installed), pending (wanted, not installed yet),
@@ -43,20 +43,18 @@ def _nvidia_gpu() -> bool:
 
 
 ADDONS = (
-    {"id": "nvidia_vsr", "title": "NVIDIA RTX Super Resolution",
-     "hint": "Native upscaling for images and videos. Installs NVIDIA's own package, under its licence.",
-     "requires": ("nvidia-vfx>=0.2",), "modules": ("nvvfx",), "offered": _nvidia_gpu},
-    {"id": "nvidia_framegen", "title": "NVIDIA RTX Frame Generation",
-     "hint": "Adds in-between frames to finished videos (x2 to x4). Needs an RTX card and nvidia-vfx 0.2 or newer.",
+    {"id": "nvidia_rtx", "title": "NVIDIA RTX",
+     "hint": "AI upscaling and frame interpolation for finished images and videos. Installs NVIDIA's nvidia-vfx package under its licence.",
      "requires": ("nvidia-vfx>=0.2",), "modules": ("nvvfx",), "floors": {"nvidia-vfx": "0.2"}, "offered": _nvidia_gpu},
     {"id": "camera", "title": "Automatic camera and focus",
-     "hint": "Lets Shot camera aim camera moves, cuts, transitions and focus at the right things in your prompts, using spaCy.",
+     "hint": "Lets Movement infusion aim camera moves, cuts, transitions and focus at the right things in your prompts, using spaCy.",
      "requires": ("spacy>=3.8,<3.9", PRESHED_PIN, _SPACY_MODEL), "modules": ("spacy", "en_core_web_sm"), "offered": lambda: True},
     {"id": "lora_training", "title": "LoRA training",
      "hint": "Train your own LoRA from your media and rated results. Installs onnxruntime for automatic tagging.",
      "requires": ("onnxruntime>=1.17",), "modules": ("onnxruntime",), "offered": lambda: True},
 )
 _BY_ID = {a["id"]: a for a in ADDONS}
+_LEGACY_IDS = {"nvidia_vsr": "nvidia_rtx", "nvidia_framegen": "nvidia_rtx"}
 
 
 def _version_tuple(v) -> tuple:
@@ -76,42 +74,87 @@ def _old(addon) -> bool:
         have = update._installed_version(name)
         if have is not None and _version_tuple(have) < _version_tuple(floor):
             return True
+    from .update import above_cap, parse_requirement
+    for line in addon.get("requires") or ():
+        parsed = parse_requirement(line)
+        if parsed and above_cap(*parsed):           # a release its own "<" limit rules out, such as preshed 3.0.14 for spaCy
+            return True
     return False
 
 
+def _cut_off(addon) -> bool:
+    """True when a package's files are here but not its record, which pip writes last: its install was cut off, so it is installed again.
+    Another build of the package counts (onnxruntime-gpu for onnxruntime)."""
+    from importlib import metadata
+    from . import update
+    plain = lambda n: str(n or "").lower().replace("_", "-")
+    names = [plain((update.parse_requirement(line) or (line.split("@")[0].strip(),))[0]) for line in addon.get("requires") or ()]
+    missing = [name for name in names if update._installed_version(name) is None]
+    if not missing:
+        return False
+    here = {plain(d.name) for d in metadata.distributions()}
+    return any(not any(n == name or n.startswith(name + "-") for n in here) for name in missing)
+
+
 def _present(addon) -> bool:
-    return all(importlib.util.find_spec(m) is not None for m in addon["modules"]) and not _old(addon)
+    return all(importlib.util.find_spec(m) is not None for m in addon["modules"]) and not _old(addon) and not _cut_off(addon)
 
 
 def _read() -> dict | None:
     try:
         data = json.loads(config.ADDONS_FILE.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        if not isinstance(data, dict):
+            raise ValueError("it is not a list of add-ons")
+        if not isinstance(data.get("wanted", []), list) or not all(isinstance(i, str) for i in data.get("wanted", [])) \
+                or not isinstance(data.get("failed", {}), dict):
+            raise ValueError("an entry is in the wrong shape")
+    except FileNotFoundError:
         return None
-    return data if isinstance(data, dict) else None
+    except (OSError, ValueError) as exc:          # not silently: the choices in it would be gone, so it is set aside and said
+        bad = config.ADDONS_FILE.with_name(config.ADDONS_FILE.name + ".bad")
+        n = 1
+        while bad.exists():
+            n += 1
+            bad = config.ADDONS_FILE.with_name(f"{config.ADDONS_FILE.name}.bad{n}")
+        try:
+            os.replace(config.ADDONS_FILE, bad)
+            kept = f"it was kept as {bad.name}"
+        except OSError:
+            kept = "it could not be set aside"
+        log.alert("add-ons", f"the list of switched-on add-ons could not be read ({exc}); {kept}, and every installed add-on counts as on.")
+        return None
+    return data
 
 
-def _write(data: dict) -> None:
+def _write(data: dict) -> bool:
     tmp = config.ADDONS_FILE.with_suffix(".tmp")
     try:
         tmp.write_text(json.dumps(data, indent=1), encoding="utf-8")
         os.replace(tmp, config.ADDONS_FILE)
+        return True
     except OSError as exc:
-        log.warning("add-ons", f"could not write {config.ADDONS_FILE.name}: {exc}. The choice is lost on restart.")
+        log.warning("add-ons", f"could not write {config.ADDONS_FILE.name}: {exc}. The choice was not saved.")
+        return False
 
 
 def _wanted(data) -> set:
     """What was asked for. With no file yet, whatever is already installed counts as wanted: the packs
     people installed before add-ons existed must not go quiet."""
     if data is not None and isinstance(data.get("wanted"), list):
-        return {i for i in data["wanted"] if i in _BY_ID}
+        return {_LEGACY_IDS.get(i, i) for i in data["wanted"] if i in _BY_ID or i in _LEGACY_IDS}
     return {a["id"] for a in ADDONS if _present(a)}
 
 
 def enabled(addon_id: str) -> bool:
     """Wanted and installed: the only state in which code may use the add-on."""
+    addon_id = _LEGACY_IDS.get(addon_id, addon_id)
     a = _BY_ID.get(addon_id)
     return bool(a) and a["offered"]() and addon_id in _wanted(_read()) and _present(a)
+
+
+def packages(addon_id: str) -> tuple:
+    """What pip installs for the add-on."""
+    return _BY_ID[addon_id]["requires"]
 
 
 def listing() -> list[dict]:
@@ -141,8 +184,7 @@ def set_wanted(addon_id: str, on: bool) -> bool:
         failed = dict(data.get("failed") or {})
         if on:
             failed.pop(addon_id, None)
-        _write({"wanted": sorted(wanted), "failed": failed})
-    return True
+        return _write({"wanted": sorted(wanted), "failed": failed})
 
 
 def preshed_broken() -> bool:
@@ -153,49 +195,3 @@ def preshed_broken() -> bool:
     except Exception:  # noqa: BLE001
         return False
     return v >= (3, 0, 14)
-
-
-def repair_spacy() -> bool:
-    """Downgrade preshed when spaCy is here with the broken one. Only a restart makes the running
-    process see it (the compiled module is already loaded), so the log says so."""
-    if not (importlib.util.find_spec("spacy") and preshed_broken()):
-        return False
-    import subprocess
-    try:
-        proc = subprocess.run([sys.executable, "-m", "pip", "install", "--disable-pip-version-check", PRESHED_PIN],
-                              capture_output=True, text=True, timeout=300)
-    except (OSError, subprocess.SubprocessError) as exc:
-        log.alert("add-ons", f"spaCy needs `pip install \"{PRESHED_PIN}\"` and the automatic try failed: {exc}")
-        return False
-    if proc.returncode != 0:
-        log.alert("add-ons", f"spaCy needs `pip install \"{PRESHED_PIN}\"` and pip failed: {(proc.stderr or proc.stdout)[-300:]}")
-        return False
-    log.info("add-ons", "spaCy could not load its model with preshed 3.0.14; installed an older preshed. Restart the backend once.")
-    return True
-
-
-def install_wanted() -> None:
-    """At ComfyUI start: install what is wanted and missing. Never raises, and never retries a failure
-    on its own (a broken install would add minutes to every start); toggling the add-on retries."""
-    try:
-        if "camera" in _wanted(_read()):
-            repair_spacy()
-        with _lock:
-            data = _read() or {}
-            failed = dict(data.get("failed") or {})
-            wanted = _wanted(_read())
-            todo = [a for a in ADDONS if a["id"] in wanted and a["offered"]() and not _present(a) and a["id"] not in failed]
-            if not todo:
-                return
-            from . import update
-            for a in todo:
-                log.info("add-ons", f"installing {a['title']}…")
-                result = update.install_lines(a["requires"], upgrade=tuple(a.get("floors") or ()))
-                importlib.invalidate_caches()
-                if _present(a):
-                    continue
-                failed[a["id"]] = (result.get("detail") or "the install did not finish")[-400:]
-                log.alert("add-ons", f"{a['title']} could not be installed: {failed[a['id']]}")
-            _write({"wanted": sorted(wanted), "failed": failed})
-    except Exception as exc:  # noqa: BLE001
-        log.failed("core.addons", exc)

@@ -7,7 +7,9 @@ all cells are the same size whatever went in. An empty slot keeps its label and 
 import io
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFont, ImageOps
+from PIL import Image, ImageDraw, ImageOps
+
+from shared import fonts
 
 FORMATS = {"1:1": (1, 1), "4:3": (4, 3), "3:4": (3, 4), "3:2": (3, 2), "2:3": (2, 3), "16:9": (16, 9), "9:16": (9, 16)}
 MAX_SLOTS, MIN_SLOT, MAX_SLOT, MAX_SIDE = 36, 128, 1024, 8192
@@ -15,15 +17,11 @@ LABEL_CHARS = 80
 INK, PAPER, FRAME = (20, 20, 20), (255, 255, 255), (222, 222, 222)
 
 
-def _font(px):
-    # Pillow's built-in scalable font: no font file to ship. ponytail: one typeface, a font picker if anyone asks.
-    return ImageFont.load_default(size=px)
-
-
-def _fit(draw, text, font_px, width):
-    """The text cut with an ellipsis until it fits `width` on one line."""
-    font = _font(font_px)
+def _fit(draw, text, font_px, width, unread):
+    """The text cut with an ellipsis until it fits `width` on one line. Characters no font here has are added to `unread`."""
     text = " ".join(text.split())[:LABEL_CHARS]
+    font, lacking = fonts.plain(text, font_px)
+    unread.update(lacking)
     if draw.textlength(text, font=font) <= width:
         return text, font
     while text and draw.textlength(text + "…", font=font) > width:
@@ -61,9 +59,10 @@ def check(rows, cols, shape, width, slots):
     return rows, cols, (width, round(width * b / a))
 
 
-def make(rows, cols, shape, width, title, slots, open_picture):
+def make(rows, cols, shape, width, title, slots, open_picture, unread=None):
     """-> PNG bytes. `slots` is a list of {picture, label} in reading order (left to right, top to bottom); `picture` is whatever
-    `open_picture` turns into a PIL image (None or missing = an empty slot)."""
+    `open_picture` turns into a PIL image (None or missing = an empty slot). `unread`: a set that takes the characters no font here can draw."""
+    unread = set() if unread is None else unread
     rows, cols, (w, h) = check(rows, cols, shape, width, slots)
     gap, margin = round(w * 0.06), round(w * 0.08)
     label_px, title_px = max(12, round(w * 0.055)), max(16, round(w * 0.09))
@@ -75,7 +74,7 @@ def make(rows, cols, shape, width, title, slots, open_picture):
     sheet = Image.new("RGB", (W, H), PAPER)
     draw = ImageDraw.Draw(sheet)
     if title_h:
-        text, font = _fit(draw, str(title), title_px, W - 2 * margin)
+        text, font = _fit(draw, str(title), title_px, W - 2 * margin, unread)
         draw.text((margin, margin), text, fill=INK, font=font)
     for i in range(rows * cols):
         slot = slots[i] if i < len(slots) and isinstance(slots[i], dict) else {}
@@ -88,7 +87,7 @@ def make(rows, cols, shape, width, title, slots, open_picture):
             draw.rectangle([x, y, x + w - 1, y + h - 1], outline=FRAME, width=2)
         label = str(slot.get("label") or "").strip()
         if label:
-            text, font = _fit(draw, label, label_px, w)
+            text, font = _fit(draw, label, label_px, w, unread)
             draw.text((x, y + h + round(label_px * 0.45)), text, fill=INK, font=font)
     out = io.BytesIO()
     sheet.save(out, "PNG")

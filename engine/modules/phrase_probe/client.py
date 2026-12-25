@@ -19,7 +19,7 @@ def prepare(run):
     return {"record": True}, {}
 
 
-def received(job_id, arrays):
+def received(job_id, arrays, key=None):
     """The server's maps (phrase x [read, response] x block) as the latest result."""
     maps, blocks, tokens = arrays.get("map"), arrays.get("blocks"), arrays.get("tokens")
     if maps is None or blocks is None or tokens is None:

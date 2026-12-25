@@ -253,49 +253,14 @@ def test_an_ordinary_default_still_passes():
     assert spec.defaults() == {"strength": 0.5}
 
 
-def test_the_manifest_names_a_modules_nodes_by_id(comfyui):
-    from modules.conditioning import shot_camera
-    from core import routes
-    found = next(m for m in routes.manifest()["modules"] if m["id"] == shot_camera.ID)
-    assert found["nodes"] == ["FunUIShotCamera"]
-
-
-def test_a_node_whose_schema_fails_does_not_take_the_module_list_down():
-    class Bad:
-        @classmethod
-        def define_schema(cls):
-            raise RuntimeError("schema boom")
-
-        @classmethod
-        def execute(cls):
-            pass
-
-        @classmethod
-        def GET_SCHEMA(cls):
-            return cls.define_schema()
-    assert validate(announce(nodes=[Bad])).to_manifest()["nodes"] == ["Bad"]
-
-
 def test_uses_is_a_list_of_capability_names():
     assert validate(announce(uses=["taste_store"])).to_manifest()["uses"] == ["taste_store"]
     with pytest.raises(SchemaError, match="uses"):
         validate(announce(uses="taste_store"))
 
 
-def test_the_taste_key_serves_the_store_and_every_module_reading_it_says_so(comfyui):
-    import re
-    from pathlib import Path
-    from core import routes
-    found = {m["id"]: m for m in routes.manifest()["modules"]}
-    assert found["taste"]["serves"] == ["modifier", "taste_store"]
-    root = Path(__file__).resolve().parents[2] / "modules"
-    readers = {p.parent.name for p in root.rglob("*.py") if "/tests/" not in str(p)
-               and re.search(r'ask\("taste_store"', p.read_text())}
-    declared = {spec.source.split(".")[-1] for spec in routes.modules().specs.values() if "taste_store" in spec.uses}
-    assert readers and readers <= declared, readers - declared
 
-
-def test_a_module_that_skips_the_store_in_some_mode_says_when_it_asks(comfyui):
+def test_a_module_that_skips_the_store_in_some_mode_says_when_it_asks():
     """`ask("taste_store")` behind `None if manual else` means the Taste key is idle in that mode: declared, so it can hide."""
     import re
     from core import routes
@@ -314,10 +279,6 @@ def test_uses_when_must_name_a_declared_setting():
     assert validate(announce(uses=["taste_store"], uses_when={"enabled": True})).to_manifest()["uses_when"] == {"enabled": True}
 
 
-def test_the_manifest_names_where_settings_live(comfyui):
-    from core import routes
-    assert {"node": "FunUIModifierSettings", "input": "settings"} in routes.manifest()["sinks"]
-
 
 def test_a_condition_on_a_choice_must_name_one_of_its_options():
     mode = {"type": "enum", "default": "manual", "label": "Mode",
@@ -333,47 +294,11 @@ def test_roles_a_module_acts_through_reach_the_manifest():
         validate(announce(roles="assets.source_image"))
 
 
-def test_a_hidden_setting_with_a_bad_value_does_not_stop_the_run():
-    from types import SimpleNamespace
+def test_a_removed_enum_option_maps_only_to_an_option_that_exists():
     from core import schema
-    settings = {"method": {"type": "enum", "default": "plain", "options": [{"value": "plain"}, {"value": "file"}]},
-                "file": {"type": "enum", "default": "a.pth", "options": [{"value": "a.pth"}], "when": {"method": "file"}}}
-    spec = SimpleNamespace(id="m", settings=settings, defaults=lambda: {k: v["default"] for k, v in settings.items()})
-    clean, problems = schema.check_values(spec, {"method": "plain", "file": "other.safetensors"})
-    assert problems == [] and clean["file"] == "a.pth"
-    clean, problems = schema.check_values(spec, {"method": "file", "file": "other.safetensors"})
-    assert problems == [] and clean["file"] == "a.pth"            # a choice that is no longer an option: the default, said in the Log
-
-
-def test_a_removed_enum_option_is_mapped_forward_when_saved_settings_are_read():
-    from types import SimpleNamespace
-    from core import schema
-    s = {"m": {"type": "enum", "default": "a", "options": [{"value": "a", "label": "A"}, {"value": "b", "label": "B"}], "renamed_options": {"gone": "b"}}}
-    spec = SimpleNamespace(id="x", settings=s, defaults=lambda: {"m": "a"})
-    assert schema.check_values(spec, {"m": "gone"}) == ({"m": "b"}, [])
-    assert schema.check_values(spec, {"m": "other"}) == ({"m": "a"}, [])      # a value that is no longer an option never stops a run: the default
+    s = {"m": {"type": "enum", "default": "a", "options": [{"value": "a", "label": "A"}, {"value": "b", "label": "B"}]}}
+    schema.validate_setting("m", {**s["m"], "renamed_options": {"gone": "b"}}, s)
     with pytest.raises(schema.SchemaError):
         schema.validate_setting("m", {**s["m"], "renamed_options": {"a": "b"}}, s)     # a live option cannot be "removed"
     with pytest.raises(schema.SchemaError):
         schema.validate_setting("m", {**s["m"], "renamed_options": {"gone": "zzz"}}, s)
-
-
-def test_two_stages_saved_trilinear_loads_as_the_default_method():
-    from core import schema
-    from modules.sampling import two_stage
-    spec = two_stage.SETTINGS["resize"]
-    assert "trilinear" not in [o["value"] for o in spec["options"]]
-    fake = type("S", (), {"id": "two_stage", "settings": two_stage.SETTINGS, "defaults": lambda self: {k: v["default"] for k, v in two_stage.SETTINGS.items()}})()
-    clean, problems = schema.check_values(fake, {"enabled": True, "resize": "trilinear"})
-    assert problems == [] and clean["resize"] == "bicubic"
-
-
-def test_a_file_choice_that_is_gone_from_its_list_is_kept_and_said_not_refused():
-    from types import SimpleNamespace
-    from core import schema
-    s = {"f": {"type": "enum", "default": "", "keep_missing": True, "options": [{"value": "", "label": "None"}], "label": "File"},
-         "g": {"type": "enum", "default": "", "options": [{"value": "", "label": "None"}], "label": "Other"}}
-    spec = SimpleNamespace(id="x", settings=s, defaults=lambda: {"f": "", "g": ""})
-    clean, problems = schema.check_values(spec, {"f": "removed.png"})
-    assert problems == [] and clean["f"] == "removed.png"
-    assert schema.check_values(spec, {"g": "removed.png"}) == ({"f": "", "g": ""}, [])      # others fall back to their default

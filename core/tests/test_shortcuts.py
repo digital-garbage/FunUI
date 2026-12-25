@@ -368,3 +368,49 @@ def test_alternatives_are_plain_text_unless_the_caller_reads_the_glyphs():
     items = [shortcuts.Shortcut("dance", ["dance"], ["she dances"]), shortcuts.Shortcut("zoom", ["zoom"], ["the camera zooms in"])]
     assert shortcuts.expand("dance|zoom", shortcuts=items) == "she dances | the camera zooms in"           # a training caption, a pipeline without Prompt markup
     assert shortcuts.expand("dance|zoom", shortcuts=items, alternatives=True) == "⟦she dances¦the camera zooms in⟧"
+
+
+def test_a_damaged_shortcut_library_is_copied_aside_before_a_save_replaces_it(tmp_path, monkeypatch):
+    from core import config, shortcuts
+    path = tmp_path / "shortcuts.json"
+    monkeypatch.setattr(config, "SHORTCUTS_FILE", path)
+    monkeypatch.setattr(config, "ROOT", tmp_path)
+    path.write_text('{"not": "a list"}', encoding="utf-8")
+    assert shortcuts.listing() == []
+    assert (tmp_path / "shortcuts.json.bad").read_text(encoding="utf-8") == '{"not": "a list"}'
+
+
+def test_branching_variables_that_come_out_empty_end_quickly():
+    import time
+    from core import shortcuts
+    names = [{"name": f"v{i}", "value": f"$v{i + 1}$v{i + 2}"} for i in range(60)]
+    began = time.monotonic()
+    shortcuts.resolve_variables("$v0", names + [{"name": "v60", "value": ""}, {"name": "v61", "value": ""}])
+    assert time.monotonic() - began < 5
+
+
+def test_a_damaged_category_list_is_kept_as_a_copy(tmp_path, monkeypatch):
+    from core import config, shortcuts
+    path = tmp_path / "shortcut_categories.json"
+    monkeypatch.setattr(config, "SHORTCUT_CATEGORIES_FILE", path)
+    path.write_text('[{"name": "Light"')
+    assert shortcuts._saved_categories() == []
+    assert (tmp_path / "shortcut_categories.json.bad").read_text() == '[{"name": "Light"'
+
+
+def test_a_new_shortcut_does_not_replace_one_of_the_same_name(store):
+    shortcuts.save({"name": "Keep", "triggers": ["keep"], "replacements": ["a"]})
+    with pytest.raises(ValueError, match="already exists"):
+        shortcuts.save({"name": "keep", "triggers": ["other"], "replacements": ["b"]}, "")
+    assert [s.triggers for s in shortcuts.listing()] == [["keep"]]
+    shortcuts.save({"name": "Fresh", "triggers": ["f"], "replacements": ["b"]}, "")
+    shortcuts.save({"name": "keep", "triggers": ["k2"], "replacements": ["a"]})           # an import or the Helper: updated
+    assert [s.triggers for s in shortcuts.listing()] == [["k2"], ["f"]]
+
+
+@pytest.mark.parametrize("name", [".", "..", "..."])
+def test_a_name_of_dots_alone_is_refused(store, name):
+    """It travels in the address of a request, where dots mean another folder: it could not be deleted."""
+    with pytest.raises(ValueError, match="more than dots"):
+        shortcuts.save({"name": name, "triggers": ["x"], "replacements": ["y"]})
+    assert shortcuts.listing() == []

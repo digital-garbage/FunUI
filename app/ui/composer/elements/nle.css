@@ -1,13 +1,13 @@
 /* The cutting-room timeline. One sticky gutter, one time origin shared by the ruler and every lane. */
 .cx-nle { block-size: 100%; min-block-size: 0; overflow: auto; background: var(--elev-1); }
-.cx-nle-stage { display: flex; min-inline-size: 100%; position: relative; }
+.cx-nle-stage { display: flex; inline-size: max-content; min-inline-size: 100%; position: relative; }          /* as wide as the lanes, or the sticky gutter would leave with a far scroll */
 .cx-nle-gutter {
   position: sticky; inset-inline-start: 0; z-index: 3; flex: none; inline-size: var(--lane-gutter-w);
   background: var(--elev-1); border-inline-end: var(--bw) solid var(--line);
 }
 .cx-nle-gutter-ruler { block-size: var(--sp-9); border-block-end: var(--bw) solid var(--line); }
 .cx-nle-gutter-lane {
-  display: flex; align-items: center; justify-content: flex-end; padding-inline-end: var(--sp-3);
+  display: flex; align-items: center; justify-content: flex-end; padding-inline-end: var(--sp-3); white-space: nowrap;
   font-size: var(--fs-6); color: var(--faint); border-block-end: var(--bw) solid var(--line);
 }
 .cx-nle-lane-video { block-size: var(--lane-h-video); }
@@ -15,7 +15,7 @@
 .cx-nle-lane-overlay { block-size: var(--lane-h-overlay); }
 
 .cx-nle-content { position: relative; flex: none; min-inline-size: 0; }
-.cx-nle-ruler { position: relative; block-size: var(--sp-9); border-block-end: var(--bw) solid var(--line); }
+.cx-nle-ruler { cursor: ew-resize; touch-action: none; position: relative; block-size: var(--sp-9); border-block-end: var(--bw) solid var(--line); }
 .cx-nle-tick {
   position: absolute; inset-block-start: 0; padding-inline-start: var(--sp-2);
   border-inline-start: var(--bw) solid var(--line); font-size: var(--fs-7); line-height: var(--sp-9);
@@ -30,23 +30,51 @@
   background: linear-gradient(var(--elev-3), var(--elev-2)); color: var(--text);
   touch-action: none; user-select: none;
 }
+.cx-nle-clip.cx-narrow > :not(.cx-nle-trim) { display: none; }
 .cx-nle-clip:hover { border-color: var(--muted); }
+.cx-nle-clip.cx-held { z-index: 1; border-color: var(--accent); }        /* dragged: over the clips it passes */
 .cx-nle-clip.cx-on { border-color: var(--accent); background: linear-gradient(var(--accent-soft), var(--elev-2)); }
 .cx-nle-clip.cx-focus { box-shadow: inset 0 0 0 1px var(--accent); }
 .cx-nle-clip.cx-excluded { opacity: 0.45; }
 .cx-nle-clip.cx-ghost { border-style: dashed; opacity: 0.6; }
 .cx-nle-clip[data-rating="liked"] { border-color: var(--good); }
 .cx-nle-clip[data-rating="disliked"] { border-color: var(--danger); }
-.cx-nle-clip-audio, .cx-nle-clip-overlay { padding-block: 0; justify-content: center; border-color: color-mix(in srgb, var(--teal) 40%, var(--line)); }
-.cx-nle-clip-head { display: flex; align-items: center; gap: var(--sp-2); min-inline-size: 0; font-size: var(--fs-7); color: var(--muted); }
-.cx-nle-clip-tag { white-space: nowrap; font-variant-numeric: tabular-nums; }
-.cx-nle-clip-actions { margin-inline-start: auto; display: flex; gap: var(--sp-1); }
+.cx-nle-clip-audio, .cx-nle-clip-overlay { padding-block: 0; justify-content: center; }
+.cx-nle-clip-overlay { border-color: color-mix(in srgb, var(--teal) 40%, var(--line)); }
+.cx-nle-clip-audio { border-color: color-mix(in srgb, var(--accent) 35%, var(--line)); }
+/* a low lane: the name stands in one line with the marks and the buttons */
+.cx-nle-clip-overlay, .cx-nle-clip-audio { flex-direction: row; align-items: center; justify-content: flex-start; gap: var(--sp-2); }
+.cx-nle-clip-overlay .cx-nle-clip-head, .cx-nle-clip-audio .cx-nle-clip-head { display: contents; }
+.cx-nle-clip-overlay .cx-nle-clip-title, .cx-nle-clip-audio .cx-nle-clip-title { order: 1; min-inline-size: 0; flex: 1 1 auto; color: var(--text); }
+.cx-nle-clip-overlay .cx-nle-clip-actions, .cx-nle-clip-audio .cx-nle-clip-actions { order: 2; flex: none; margin-inline-start: 0; }
+.cx-nle-clip-audio .cx-nle-clip-title { flex: 0 1 auto; }        /* a sound is often longer than the cut: its button stands after the name, not at an end nobody sees */
+.cx-nle-clip-head { container: nle-head / inline-size; display: flex; align-items: center; gap: var(--sp-2); min-inline-size: 0; font-size: var(--fs-7); color: var(--muted); }
+/* A short clip has no room for all of it: the tags after the length give way first, then the button goes as a whole (the bin above the timeline removes too). */
+.cx-nle-clip-tag { flex: none; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.cx-nle-clip-tag:nth-child(n + 3) { flex: 0 1 auto; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; }
+.cx-nle-clip-actions { margin-inline-start: auto; display: flex; flex: none; gap: var(--sp-1); }
+@container nle-head (max-inline-size: 7rem) { .cx-nle-clip-actions { display: none; } }
 .cx-nle-clip-action { border: 0; background: transparent; color: var(--faint); font-size: var(--fs-7); cursor: pointer; padding: 0 var(--sp-1); border-radius: var(--r-2); }
-.cx-nle-clip-action:hover { color: var(--text); background: var(--hover); }
+
+.cx-nle-clip-action:disabled { opacity: var(--disabled-opacity); cursor: default; }
+.cx-nle-clip-action:not(:disabled):hover { color: var(--text); background: var(--hover); }
 .cx-nle-clip-title { font-size: var(--fs-6); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cx-nle-clip-body { font-size: var(--fs-6); color: var(--faint); font-style: italic; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cx-nle-strip { display: flex; flex: 1 1 auto; min-block-size: 0; overflow: hidden; }
 .cx-nle-thumb { block-size: 100%; inline-size: auto; flex: none; object-fit: cover; }
+
+/* The sound of a clip: a strip along its foot; on a sound track, behind the name. It runs the clip's whole width, so it lines up with the ruler. */
+.cx-nle-wave {
+  flex: none; display: block; box-sizing: border-box; inline-size: calc(100% + 2 * var(--sp-2)); margin-inline: calc(-1 * var(--sp-2)); block-size: calc(var(--sp-8) + var(--sp-3)); pointer-events: none;
+  background: linear-gradient(color-mix(in srgb, var(--accent) 7%, var(--bg)), color-mix(in srgb, var(--accent) 17%, var(--bg)));
+  border-block-start: var(--bw) solid color-mix(in srgb, var(--accent) 32%, var(--line));
+}
+.cx-nle-wave-edge { stop-color: var(--accent-lo); stop-opacity: 0.55; }
+.cx-nle-wave-core { stop-color: var(--accent-hi); }
+.cx-nle-clip-video:has(.cx-nle-wave) { padding-block-end: 0; }
+.cx-nle-clip-audio .cx-nle-wave { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; margin: 0; border: 0; }
+.cx-nle-clip-audio .cx-nle-wave path { opacity: 0.6; }       /* behind the name, which stays readable */
+.cx-nle-clip-audio > :not(.cx-nle-wave, .cx-nle-trim), .cx-nle-clip-audio .cx-nle-clip-head > * { position: relative; }
 
 .cx-nle-trim { position: absolute; inset-block: 0; inline-size: var(--sp-3); cursor: ew-resize; z-index: 1; }
 .cx-nle-trim-in { inset-inline-start: 0; }
@@ -54,6 +82,18 @@
 .cx-nle-trim:hover { background: var(--accent-soft); }
 
 .cx-nle-playhead {
-  position: absolute; inset-block: 0; inline-size: 0; z-index: 2; pointer-events: none;
+  position: absolute; inset-block: 0; inset-inline-start: 0; inline-size: 0; z-index: 4; pointer-events: none;
   border-inline-start: var(--bw-2) solid var(--accent-hi);
+  will-change: transform;          /* moved many times a second beside a playing video: no transition and no clip-path here, Firefox then drops frames of the video */
 }
+.cx-nle-playhead-grip {
+  position: absolute; pointer-events: auto; cursor: ew-resize; touch-action: none;
+  inset-block-start: 0; inset-inline-start: calc(-1 * var(--sp-3)); width: var(--sp-6); height: var(--sp-7);
+  background: var(--accent-hi); border-radius: var(--r-2) var(--r-2) var(--r-5) var(--r-5);
+}
+
+/* A clip with a picture: the picture first, then its words beside it (several lines, cut at the end). */
+.cx-nle-clip-row { display: flex; flex: 1 1 auto; min-block-size: 0; gap: var(--sp-2); overflow: hidden; }
+.cx-nle-clip-row .cx-nle-strip { flex: 0 1 auto; max-inline-size: 50%; }
+.cx-nle-clip-words { display: flex; flex-direction: column; flex: 1 1 0; min-inline-size: 0; overflow: hidden; }
+.cx-nle-clip-words .cx-nle-clip-title, .cx-nle-clip-words .cx-nle-clip-body { white-space: normal; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }

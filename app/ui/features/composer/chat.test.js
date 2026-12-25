@@ -7,10 +7,10 @@ import { addComment, applyNotes, chat, chatHook, learnClock, lengthText, unitLen
 const slots = [{ id: "e", node: "FunUIEnhancePrompt" }, { id: "x", node: "Other" }];
 const project = { editor_settings: { enhance_chat: [{ comment: "warmer", original: "a cat" }, { comment: "old", original: "a dog" }, { comment: "any" }] } };
 
-test("comments reach the enhancer only when they are about the prompt being run, and the rest are said", () => {
-  const r = chatHook({ project, scene: { text: " a cat " }, slots });
-  assert.deepEqual(JSON.parse(r.inputs.e.chat).map((x) => x.comment), ["warmer", "any"]);
-  assert.equal(r.notes.length, 1);
+test("comments reach the enhancer only with the conversation on; off, nothing that was said before goes along", () => {
+  const on = [{ ...slots[0], inputs: { to_chat: true } }], r = chatHook({ project, scene: { text: " a cat " }, slots: on });
+  assert.deepEqual(JSON.parse(r.inputs.e.chat).map((x) => x.comment), ["warmer", "old", "any"]);
+  for (const inputs of [undefined, { to_chat: false }]) assert.deepEqual(chatHook({ project, scene: { text: "a cat" }, slots: [{ ...slots[0], inputs }] }), { inputs: {}, notes: [] });
 });
 
 test("no enhancer in the pipeline, or no comments: nothing is sent", () => {
@@ -119,20 +119,20 @@ test("the Chat tab opens at the bottom of its scrolling window, and Top ^ goes b
   setupDom();
   try {
     const frame = document.createElement("div");
-    frame.style.overflowY = "auto";
     let top = 40;
-    Object.defineProperty(frame, "scrollHeight", { value: 900 });
-    Object.defineProperty(frame, "scrollTop", { get: () => top, set: (v) => { top = v; } });
     document.body.append(frame);
     const prefs = {};
     const app = { project: { project: { id: "p", scenes: [] }, pref: (k, d) => prefs[k] ?? d, setPref: (k, v) => { prefs[k] = v; } }, lastRun: { n: 0 }, selection: {}, dom: createDom(),
       pipeline: { slots: () => [{ node: "FunUIEnhancePrompt", inputs: {} }], subscribe: () => () => {} }, api: { enhancerRuns: async () => ({ runs: [] }) }, on: () => () => {} };
-    const page = chat(app, () => {});
+    const page = chat(app, () => {}), talk = page.node.querySelector(".cx-stack-scroll") || document.createElement("div");
+    Object.defineProperty(talk, "scrollHeight", { value: 900 });
+    Object.defineProperty(talk, "scrollTop", { get: () => top, set: (v) => { top = v; } });
     frame.append(page.node);
-    await new Promise((r) => setTimeout(r, 50));
+    for (let i = 0; i < 100 && top !== 900; i += 1) await new Promise((r) => setTimeout(r, 20));
     assert.equal(top, 900);                                                         // opened at the end
     [...page.node.querySelectorAll("button")].find((b) => b.textContent === "Top ^").click();
     assert.equal(top, 0);
+    assert.ok(!talk.contains(page.node.querySelector("textarea")), "the message box stays below the conversation that scrolls");
   } finally { teardownDom(); }
 });
 
@@ -173,7 +173,7 @@ test("a model picked from ComfyUI's list, or an older project's saved encoder, r
   assert.equal(engineOf({ encoder_file: "x.safetensors", self_edit: true }), "comfy:x.safetensors");
   assert.equal(engineOf({ encoder_file: "x.safetensors" }), "comfy:x.safetensors");
   assert.equal(engineOf({}), "");
-  assert.equal(engineOf({ engine_model: "a/b", encoder_file: "x.safetensors", use_comfy: true }), "");      // ComfyUI's own text generation: the engine stays out
+  assert.equal(engineOf({ engine_model: "a/b", encoder_file: "x.safetensors" }), "a/b");      // a v5 project's old switch means nothing here
 });
 
 
@@ -233,4 +233,74 @@ test("an answer that ends while the next message is being typed still lands in t
     assert.equal(last().value, "and then");
     assert.equal(document.activeElement, last());                                       // and the caret is back in the message being typed
   } finally { down(); }
+});
+
+test("a message that failed comes back above the one being written meanwhile", async () => {
+  setupDom();
+  const off = [];
+  try {
+    let fail;
+    const gate = new Promise((_, no) => { fail = no; });
+    const app = { project: { project: { id: "p", scenes: [] }, pref: (k, d) => d, setPref: () => {} }, lastRun: { n: 0 }, selection: {}, dom: createDom(),
+      pipeline: { slots: () => [{ node: "FunUIEnhancePrompt", inputs: { to_chat: true, engine_model: "a/b" } }], subscribe: () => () => {} },
+      api: { enhancerRuns: async () => ({ runs: [] }), enhancerLive: async () => ({}), enhancerChatStream: async () => gate }, on: () => () => {} };
+    const page = chat(app, (f) => off.push(f));
+    document.body.append(page.node);
+    await new Promise((r) => setTimeout(r, 0));
+    const box = () => page.node.querySelector("textarea[aria-label=Message]");
+    const type = (v) => { box().value = v; box().dispatchEvent(new window.Event("input")); };
+    type("first message");
+    [...page.node.querySelectorAll("button")].find((b) => b.textContent.includes("Send")).click();
+    await new Promise((r) => setTimeout(r, 30));
+    type("second, still being written");
+    fail(new Error("connection lost"));
+    await new Promise((r) => setTimeout(r, 50));
+    assert.equal(box().value, "first message\n\nsecond, still being written");
+    const again = chat(app, (f) => off.push(f)), written = () => again.node.querySelector("textarea[aria-label=Message]").value;          // the tab was left and opened again
+    assert.equal(written(), "first message\n\nsecond, still being written");
+    app.project.project = { id: "q", scenes: [] };
+    assert.equal(chat(app, (f) => off.push(f)).node.querySelector("textarea[aria-label=Message]").value, "", "another project has its own");
+  } finally { off.forEach((f) => f()); teardownDom(); }
+});
+
+test("a tab opened again shows the message still being answered, and gets it back when that fails", async () => {
+  setupDom();
+  const off = [];
+  try {
+    let fail;
+    const gate = new Promise((_, no) => { fail = no; });
+    const app = { project: { project: { id: "left", scenes: [] }, pref: (k, d) => d, setPref: () => {} }, lastRun: { n: 0 }, selection: {}, dom: createDom(),
+      pipeline: { slots: () => [{ node: "FunUIEnhancePrompt", inputs: { to_chat: true, engine_model: "a/b" } }], subscribe: () => () => {} },
+      api: { enhancerRuns: async () => { throw new Error("connection lost"); }, enhancerLive: async () => ({}), enhancerChatStream: async () => gate }, on: () => () => {} };
+    const first = [], page = chat(app, (f) => first.push(f));
+    const box = (at) => at.node.querySelector("textarea[aria-label=Message]"), send = (at) => [...at.node.querySelectorAll("button")].find((b) => b.textContent.includes("Send"));
+    box(page).value = "a long message"; box(page).dispatchEvent(new window.Event("input"));
+    send(page).click();
+    await new Promise((r) => setTimeout(r, 10));
+    first.forEach((f) => f());
+    const again = chat(app, (f) => off.push(f));
+    assert.deepEqual([send(again).disabled, box(again).value, /a long message/.test(again.node.textContent)], [true, "", true]);
+    fail(new Error("out of memory"));
+    await new Promise((r) => setTimeout(r, 30));
+    assert.deepEqual([send(again).disabled, box(again).value], [false, "a long message"]);
+  } finally { off.forEach((f) => f()); teardownDom(); }
+});
+
+test("one comment can be removed, and only that one", async () => {
+  setupDom();
+  const off = [];
+  try {
+    const kept = { enhance_chat: [{ id: "1", chat_id: 1, comment: "warmer" }, { id: "2", chat_id: 2, comment: "no rain" }] };
+    const app = { project: { project: { id: "p", scenes: [] }, pref: (k, d) => kept[k] ?? d, setPref: (k, v) => { kept[k] = v; } }, lastRun: { n: 0 }, selection: {}, dom: createDom(),
+      pipeline: { slots: () => [{ node: "FunUIEnhancePrompt", inputs: { to_chat: true } }], subscribe: () => () => {} }, api: { enhancerRuns: async () => ({ runs: [] }), enhancerLive: async () => ({}) }, on: () => () => {} };
+    const page = chat(app, (f) => off.push(f));
+    document.body.append(page.node);
+    await new Promise((r) => setTimeout(r, 0));
+    const removes = () => [...page.node.querySelectorAll("button[aria-label^='Remove this comment']")];
+    assert.equal(removes().length, 2);
+    removes()[0].click();
+    assert.deepEqual(kept.enhance_chat.map((x) => x.comment), ["no rain"]);
+    assert.equal(removes().length, 1);
+    assert.doesNotMatch(page.node.textContent, /warmer/);
+  } finally { off.forEach((f) => f()); teardownDom(); }
 });

@@ -1,17 +1,20 @@
 """Automatic tagging with ONNX taggers (the WD family: a model.onnx and a selected_tags.csv).
 
-Downloaded on request from huggingface.co into the pack's training folder, run with onnxruntime
-(the add-on's package), and never loaded until a set is tagged. A tagger answers with tags only;
+Downloaded on request from huggingface.co into the training folder, and never loaded until a set is tagged.
+They run on this computer with onnxruntime, which comes with the first download when it is not here yet: the
+add-on's install puts it on the backend's computer, which can be another one. A tagger answers with tags only;
 what to do with them (append, replace, fill empty captions) is the editor's choice.
 """
 
 from __future__ import annotations
 
 import csv
+import importlib
+import importlib.util
 import re
 import threading
 
-from core import config, fetch, log
+from core import addons, config, fetch, log, update
 
 SOURCE = "FunUI LoRA training"
 FILES = ("model.onnx", "selected_tags.csv")
@@ -39,7 +42,7 @@ def spec_of(tagger_id: str):
         if t["id"] == tagger_id:
             return dict(t)
     if _REPO.match(str(tagger_id)):
-        return {"id": tagger_id, "title": tagger_id, "repo": tagger_id, "hint": "A repo you named."}
+        return {"id": tagger_id, "title": tagger_id, "repo": tagger_id, "hint": "A repo you named.", "custom": True}
     return None
 
 
@@ -47,7 +50,22 @@ def folder(tagger_id: str):
     return config.TRAINING_DIR / "taggers" / tagger_id.replace("/", "__")
 
 
+def _runs_here() -> bool:
+    return importlib.util.find_spec("onnxruntime") is not None
+
+
+def _install_runtime() -> None:
+    got = update.install_lines(addons.packages("lora_training"))
+    importlib.invalidate_caches()
+    if not _runs_here():
+        raise RuntimeError(f"onnxruntime, which runs the tagger, could not be installed: {got.get('detail') or 'pip gave no reason'}")
+
+
 def ready(tagger_id: str) -> bool:
+    return _runs_here() and _here(tagger_id)
+
+
+def _here(tagger_id: str) -> bool:
     return all((folder(tagger_id) / f).is_file() and (folder(tagger_id) / f).stat().st_size > 0 for f in FILES)
 
 
@@ -78,6 +96,11 @@ def download(tagger_id: str, fetch=None) -> bool:
 
     def work():
         try:
+            if not _runs_here():
+                _install_runtime()
+            if _here(tagger_id):                               # only the package was missing
+                _state[tagger_id] = {"state": "ready", "done": 0, "total": 0, "error": ""}
+                return
             target = folder(tagger_id)
             target.mkdir(parents=True, exist_ok=True)
             base = 0
@@ -125,7 +148,7 @@ def session(tagger_id: str):
     try:
         import onnxruntime as ort
     except ImportError as exc:
-        raise ValueError("onnxruntime is not installed: switch on LoRA training in Settings > Modules and restart ComfyUI") from exc
+        raise ValueError("onnxruntime, which runs the tagger, does not load on this computer. The Log has the reason.") from exc
     wanted = [p for p in ("CUDAExecutionProvider", "CPUExecutionProvider") if p in ort.get_available_providers()]
     sess = ort.InferenceSession(str(folder(tagger_id) / "model.onnx"), providers=wanted)
     shape = sess.get_inputs()[0].shape
@@ -171,31 +194,46 @@ def run(tagger_id: str, img, **options) -> list[str]:
 
 # One tagging job at a time, polled by the editor. Results are handed over, never written into a set:
 # the editor owns the captions on screen, so a tagger cannot overwrite a caption being typed.
-job: dict = {"state": "idle", "done": 0, "total": 0, "error": "", "results": {}, "problems": []}
+_turn = 0                       # which job runs: the thread of a stopped one never writes into the next
+job: dict = {"state": "idle", "done": 0, "total": 0, "error": "", "results": {}, "problems": [], "set": "", "mode": "add", "taken": False}
 
 
-def autotag(tagger_id: str, targets, options: dict, load) -> bool:
-    """Tag `targets` [(item id, path)] in a thread. `load(path)` gives a PIL image. False when one is running."""
+def autotag(tagger_id: str, targets, options: dict, load, set_name: str = "", mode: str = "add") -> bool:
+    """Tag `targets` [(item id, path, and the name the person knows it by)] in a thread. `load(path)` gives a PIL image. False when one is running. The job keeps the set and what
+    happens to captions that are there, as chosen now, for the editor that takes the results."""
+    global _turn
     with _lock:
         if job["state"] == "running":
             return False
-        job.update(state="running", done=0, total=len(targets), error="", results={}, problems=[])
+        _turn += 1
+        mine = _turn
+        job.update(state="running", done=0, total=len(targets), error="", results={}, problems=[], set=set_name, mode=mode, taken=False)
 
     def work():
         try:
             session(tagger_id)
-            for iid, path in targets:
-                if job["state"] != "running":
+            for iid, path, *called in targets:
+                if job["state"] != "running" or _turn != mine:
                     break
                 try:
-                    job["results"][iid] = run(tagger_id, load(path), **options)
+                    got, problem = run(tagger_id, load(path), **options), ""
                 except Exception as exc:  # noqa: BLE001 -- one unreadable file does not stop the rest
-                    job["problems"].append(f"{path.name}: {exc}")
-                job["done"] += 1
-            if job["state"] == "running":
-                job["state"] = "done"
+                    got, problem = None, f"{called[0] if called and called[0] else path.name}: {str(exc).replace(str(path), path.name)}"
+                with _lock:
+                    if job["state"] != "running" or _turn != mine:             # stopped meanwhile: what the editor took is what counts
+                        break
+                    if problem:
+                        job["problems"].append(problem)
+                    else:
+                        job["results"][iid] = got
+                    job["done"] += 1
+            with _lock:
+                if job["state"] == "running" and _turn == mine:
+                    job["state"] = "done"
         except Exception as exc:  # noqa: BLE001
-            job.update(state="error", error=str(exc))
+            with _lock:
+                if _turn == mine:
+                    job.update(state="error", error=str(exc))
             log.warning(SOURCE, f"tagging stopped: {exc}")
 
     threading.Thread(target=work, name="funui-autotag", daemon=True).start()
@@ -203,5 +241,7 @@ def autotag(tagger_id: str, targets, options: dict, load) -> bool:
 
 
 def cancel() -> None:
-    if job["state"] == "running":
-        job["state"] = "cancelled"
+    """Ends the job. The tags made until now stay in it, for the editor."""
+    with _lock:
+        if job["state"] == "running":
+            job["state"] = "cancelled"

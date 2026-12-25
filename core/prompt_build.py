@@ -36,13 +36,38 @@ def _protect(m):
 
 def build(scene_text: str, *, anchor: str = "", postfix: str = "",
           postfix_enabled: bool = True, variables=None, shortcuts=None, seed: int = 0,
-          commit: bool = False) -> str:
-    anchor = (anchor or "").strip()
-    postfix = (postfix or "").strip() if postfix_enabled else ""
+          commit: bool = False, shot_numbers: bool = False) -> str:
+    anchor = str(anchor or "").strip()
+    postfix = str(postfix or "").strip() if postfix_enabled else ""
     combined = " ".join(p for p in (anchor, str(scene_text or "").strip(), postfix) if p)
     combined = _TYPED_ALTERNATIVES.sub(_protect, combined)
     expanded = shortcuts_mod.expand(combined, shortcuts=shortcuts, seed=seed, commit=commit, alternatives=True)
-    return shortcuts_mod.resolve_variables(expanded, variables)
+    done = shortcuts_mod.resolve_variables(expanded, variables)
+    return number_shots(done) if shot_numbers else done
+
+
+_SH = r"(?<!\S)sh(?![\w'’-])"                      # on its own: "sh," counts, "she", "shh" and "run.sh" do not
+#: A tag written by hand, however it is spelled: "[Shot 1]", "[shot 1]", "[ Shot 1 ]", "[Shot 1: wide]", "(Shot 1)", "Shot 1:".
+_WRITTEN = r"(?:[\[(]\s*[Ss][Hh][Oo][Tt]\s*#?\s*(\d{1,4})\b[^\[\]()]*[\])]|\bS(?:hot|HOT)\s+(\d{1,4})\s*:)"
+_SHOT_WORD = re.compile(rf"(?P<tag>{_WRITTEN})(?P<bare>\s*[:.,]?\s+{_SH}(?=\s))?|{_SH}")
+
+
+def number_shots(text: str) -> str:
+    """Each word "sh" (lower case, on its own) becomes the next "[Shot N]", so "MPOV sh WALKIN sh GREET" reads
+    "MPOV [Shot 1] WALKIN [Shot 2] GREET". A tag already written (in the prefix, a variable, the prompt) is kept and the count goes on
+    from its number; an "sh" straight after one is that same shot, not an empty one before the next."""
+    n = 0
+
+    def one(m):
+        nonlocal n
+        if m.group("tag"):
+            n = int(m.group(2) or m.group(3))
+            return m.group("tag")
+        n += 1
+        return f"[Shot {n}]"
+    if not re.search(_SH, text):
+        return text
+    return _SHOT_WORD.sub(one, text)
 
 
 _HEAD_MARK, _TAIL_MARK = "", ""

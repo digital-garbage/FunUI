@@ -18,8 +18,10 @@ export default {
     const pictures = async () => { const list = (await app.api.media()).media || []; learn(list); return list.filter((m) => m.kind === "image"); };
 
     async function open(kind, existing) {
+      const pid = p.project && p.project.id;
       let bin = [];
       if (kind === "image") { try { bin = await pictures(); } catch (err) { return c.toast.warn({ text: `Could not read the media bin: ${err.message}` }); } }
+      if (!p.project || p.project.id !== pid) return;           // another project was opened while the bin was read
       openDialog({ kind, existing, bin, projectWidth: p.project ? p.project.width : undefined, onSave: (s) => edit((pr) => {
         if (existing) return ov.update(pr, existing.id, s);
         const at = app.playhead.at, made = kind === "text" ? ov.addText(pr, at, s) : ov.addImage(pr, s.media_ref, s.label, at);
@@ -35,13 +37,14 @@ export default {
         const lanes = [...(ov.overlaysOf(pr).some((o) => !known.has(o.lane_id)) ? [{ id: "", label: "Unplaced" }] : []), ...ov.lanesOf(pr)];       // a v4 project's overlays without a lane still show, at the bottom as they render
         return [...lanes].reverse().map((lane) => ({ id: `ov:${lane.id}`, label: lane.label, kind: "overlay", move: true,
           clips: ov.overlaysOf(pr).filter((o) => (lane.id ? o.lane_id === lane.id : !known.has(o.lane_id))).map((o) => ({ id: ID + o.id, start: o.start_sec || 0, dur: o.duration_sec || 0.1, trim: true, title: short(o),
-            head: [o.kind === "text" ? "T" : "▣"],
-            actions: [{ label: "✎", title: "Edit", onClick: () => open(o.kind, o) }, { label: "▲", title: "Draw above the others (higher lane)", onClick: () => edit((x) => ov.restack(x, o.id, 1)) },
-              { label: "▼", title: "Draw below the others (lower lane)", onClick: () => edit((x) => ov.restack(x, o.id, -1)) }, { label: "✕", title: "Remove", onClick: () => confirmRemove(o) }] })) }));
+            head: [o.kind === "text" ? "T" : "▣"], selected: app.timelineSelection.overlay === ID + o.id,
+            actions: [{ label: "✎", title: "Edit", onClick: () => open(o.kind, o) }, { label: "▲", disabled: !ov.canRestack(pr, o, 1), title: ov.canRestack(pr, o, 1) ? "Draw above the others (higher lane)" : "It is on the top lane already.", onClick: () => edit((x) => ov.restack(x, o.id, 1)) },
+              { label: "▼", disabled: !ov.canRestack(pr, o, -1), title: ov.canRestack(pr, o, -1) ? "Draw below the others (lower lane)" : "It is on the bottom lane already.", onClick: () => edit((x) => ov.restack(x, o.id, -1)) }, { label: "✕", title: "Remove", onClick: () => confirmRemove(o) }] })) }));
       },
       move: (id, d) => edit((pr) => ov.move(pr, id.slice(ID.length), d)),
       trim: (id, edge, d) => edit((pr) => ov.trim(pr, id.slice(ID.length), edge, d)),
-      select: (id) => { const o = ov.find(p.project, id.slice(ID.length)); if (o) open(o.kind, o); },
+      select: (id) => { app.timelineSelection.overlay = id; app.say("timeline.overlay.select"); },
+      activate: (id) => { const o = ov.find(p.project, id.slice(ID.length)); if (o) open(o.kind, o); },
     };
     app.timelineLanes.push(entry);
     app.say("timeline.lanes");          // the stage draws what it has; tell it there is more
@@ -56,14 +59,14 @@ export default {
       { id: "ov-text", label: "Text overlay…", disabled: !p.project, run: () => open("text") },
       { id: "ov-image", label: "Picture overlay…", disabled: !p.project, run: () => open("image") },
       { id: "ov-lane", label: "New overlay lane on top", disabled: !p.project, run: () => edit((pr) => ov.addLane(pr)) },
-      { id: "ov-unlane", label: "Remove top overlay lane", danger: true, disabled: !p.project || !ov.lanesOf(p.project).length, run: removeTop }] };
+      { id: "ov-unlane", label: "Remove top overlay lane", danger: true, disabled: !p.project || !ov.lanesOf(p.project).length, title: p.project && ov.lanesOf(p.project).length ? undefined : "There is no overlay lane.", run: removeTop }] };
     app.addMenu.push(addEntry);        // listed under the timeline's "＋ Add"
     const offDrop = onMediaDrop("lane:overlay", async (item, lane, e, where) => {       // a picture dropped on an overlay lane becomes an overlay there
       if (item.kind !== "image" || !p.project) return c.toast.warn({ text: "Only a picture can be laid over the cut." });
+      const pid = p.project.id, sec = app.timelineView && app.timelineView.timeAt ? app.timelineView.timeAt(e.clientX) : app.playhead.at;       // where it was let go, whatever scrolls meanwhile
+      const lanes = ov.lanesOf(p.project), laneId = (lanes[lanes.length - 1 - where.row] || {}).id;       // lanes draw top-first
       let name = "Image"; try { name = ((await app.api.media()).media || []).find((m) => m.id === item.id).name; } catch { /* keep the generic label */ }
-      const row = where.row, lanes = ov.lanesOf(p.project), laneId = (lanes[lanes.length - 1 - row] || {}).id;       // lanes draw top-first
-      const sec = app.timelineView && app.timelineView.timeAt ? app.timelineView.timeAt(e.clientX) : app.playhead.at;
-      edit((pr) => ov.addImage(pr, item.id, name, sec, laneId));
+      if (p.project && p.project.id === pid) edit((pr) => ov.addImage(pr, item.id, name, sec, laneId));
     });
     return () => { const k = app.addMenu.indexOf(addEntry); if (k >= 0) app.addMenu.splice(k, 1); offDrop(); const at = app.timelineLanes.indexOf(entry); if (at >= 0) app.timelineLanes.splice(at, 1); app.say("timeline.lanes"); };
   },

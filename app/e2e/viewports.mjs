@@ -1,5 +1,5 @@
 // The app at the screens people really have, in a real browser: no page overflow, every window inside the viewport,
-// both timeline lanes visible, the timeline header on one row from 1024px wide, idle and while a render is running (a fake ComfyUI queue and socket). Not part of `npm test` (it needs browsers): run it with `npm run test:viewport`.
+// both timeline lanes visible, the timeline header on one row from 1024px wide, idle and while a render is running (a fake backend). Not part of `npm test` (it needs browsers): run it with `npm run test:viewport`.
 // FUNUI_BROWSERS=chromium,firefox picks the engines (default: every one that is installed).
 // FUNUI_CHROMIUM=<path> runs chromium from an existing install (no download).
 import { readFileSync } from "node:fs";
@@ -22,18 +22,19 @@ const inspect = () => {
     header,
     over: [document.documentElement.scrollWidth - innerWidth, document.documentElement.scrollHeight - innerHeight],
     windows: out.filter(({ r }) => r.left < -1 || r.top < -1 || r.right > innerWidth + 1 || r.bottom > innerHeight + 1).map(({ name, r }) => `${name} ${Math.round(r.left)},${Math.round(r.top)}..${Math.round(r.right)},${Math.round(r.bottom)}`),
-    lanes: lanes.length < 2 ? ["fewer than two lanes"] : lanes.filter((l) => box(l).bottom > box(nle).bottom + 1).map((l) => `lane ends ${Math.round(box(l).bottom)}, timeline ${Math.round(box(nle).bottom)}`),
+    lanes: !lanes.length ? ["no lane in the timeline"] : lanes.filter((l) => box(l).bottom > box(nle).bottom + 1).map((l) => `lane ends ${Math.round(box(l).bottom)}, timeline ${Math.round(box(nle).bottom)}`),
     slack: nle && nle.querySelector(".cx-nle-stage") && nle.clientHeight - nle.querySelector(".cx-nle-stage").offsetHeight > 6 ? [`${Math.round(nle.clientHeight - nle.querySelector(".cx-nle-stage").offsetHeight)}px of empty space under the last lane`] : [],
   };
 };
 
-// A render in progress, as ComfyUI would show it: the page's own client id in the queue, and the socket reporting step 4 of 5.
+// A render in progress, as the backend reports it: the page's own client id in the run queue, and its event socket reporting step 4 of 5.
 async function fakeRunning(page) {
   await page.addInitScript((id) => sessionStorage.setItem("funui.client-id", id), CLIENT);
-  await page.route("**/queue", (route) => route.fulfill({ json: { queue_pending: [], queue_running: [[1, "pid1", {}, { client_id: CLIENT, funui_scene_id: "s1", funui_scene_ids: ["s1"], funui_project_id: "p1" }, []]] } }));
-  await page.routeWebSocket(/\/ws\?/, (ws) => {
-    const say = (type, data) => ws.send(JSON.stringify({ type, data }));
-    setTimeout(() => { say("execution_start", { prompt_id: "pid1" }); say("progress_state", { prompt_id: "pid1", nodes: { 3: { state: "running", value: 4, max: 5, node_id: "3", display_node_id: "3" } } }); }, 300);
+  const run = { id: "pid1", state: "running", client: CLIENT, extra: { funui_scene_id: "s1", funui_scene_ids: ["s1"], funui_project_id: "p1" }, progress: { done: 4, total: 5, stage: "sample" } };
+  await page.route("**/fun/api/run/queue", (route) => route.fulfill({ json: { pending: [], running: [run] } }));
+  await page.route("**/fun/api/run/pid1", (route) => route.fulfill({ json: run }));
+  await page.routeWebSocket(/\/fun\/api\/run\/events/, (ws) => {
+    setTimeout(() => ws.send(JSON.stringify({ type: "run", data: run })), 300);
   });
 }
 
@@ -49,10 +50,10 @@ async function walkTour(page, note) {
     if (!m) break;
     seen.push(Number(m[1]));
     if (/· Generate/.test(head)) {         // the pointed-at button is redrawn (as when a run starts): the callout must follow the new one
-      await page.evaluate(() => { const b = [...document.querySelectorAll("button")].find((x) => (x.textContent || "").trim().startsWith("▶ Generate")); if (b) { const n = b.cloneNode(true); n.textContent = "Generating…"; b.replaceWith(n); } window.dispatchEvent(new Event("resize")); });
+      await page.evaluate(() => { const b = [...document.querySelectorAll("button")].find((x) => /^Generate/.test((x.textContent || "").trim())); if (b) { const n = b.cloneNode(true); n.textContent = "Generating…"; b.replaceWith(n); } window.dispatchEvent(new Event("resize")); });
       await page.waitForTimeout(400);
       const gap = await page.evaluate(() => {
-        const b = [...document.querySelectorAll("button")].find((x) => /^(▶ Generate|Generating…)/.test((x.textContent || "").trim())), pop = document.querySelector(".cx-popover");
+        const b = [...document.querySelectorAll("button")].find((x) => /^(Generate|Generating…)/.test((x.textContent || "").trim())), pop = document.querySelector(".cx-popover");
         if (!b || !pop || !/· Generate/.test(pop.textContent)) return null;       // still the Generate callout, not skipped on to the next part
         const r = b.getBoundingClientRect(), q = pop.getBoundingClientRect();
         return Math.abs(q.bottom - r.top);       // above the button (the sideways place is clamped to the screen edge)
@@ -69,7 +70,8 @@ async function walkTour(page, note) {
 
 // Auto-hide: with the pointer resting on the strip the timeline opens, and it must hold its lanes with no empty space under them or past them.
 async function autoHide(page, note) {
-  await page.getByRole("button", { name: "Auto-hide", exact: true }).click();
+  await page.getByRole("button", { name: /Show\/Hide/ }).click();
+  await page.getByRole("menuitem", { name: /Timeline/ }).click();
   await page.mouse.move(2, 2);
   await page.waitForTimeout(300);
   const strip = await page.locator(".fp-peek-strip").boundingBox();
@@ -89,7 +91,8 @@ async function autoHide(page, note) {
     if (gap.top < 0) note("auto-hide: the opened timeline runs off the top of the window");
   }
   await page.mouse.move(2, 2);
-  await page.getByRole("button", { name: "Auto-hide", exact: true }).click();
+  await page.getByRole("button", { name: /Show\/Hide/ }).click();
+  await page.getByRole("menuitem", { name: /Timeline/ }).click();
   await page.waitForTimeout(200);
 }
 

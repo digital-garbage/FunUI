@@ -62,7 +62,7 @@ def test_an_oversized_upload_is_refused(store, monkeypatch):
 def test_concurrent_uploads_all_survive_in_the_index(store):
     """The index is one shared index.json, read-modified-and-written by every
     upload. Without a lock around that, two threads racing it lose entries or
-    crash on the shared tmp file -- found by the adversarial review, which
+    crash on the shared tmp file -- which
     reproduced both with real threads against the bare store."""
     errors = []
 
@@ -390,6 +390,8 @@ def test_a_working_video_and_sound_are_kept_like_a_working_picture(store, tmp_pa
     clip = media.save_scratch("tail.mp4", b"not a video", temp)
     assert (sound["kind"], clip["kind"], clip["sound"]) == ("audio", "video", False)
     assert media.path_for(sound["id"]) and media.listing() == []
+    from core import temp_files
+    assert all(p.name.startswith(temp_files.WORKING) for p in temp.iterdir()), "not among the results"
     with pytest.raises(ValueError):
         media.save_scratch("x.exe", b"MZ", temp)
 
@@ -481,3 +483,163 @@ def test_a_listing_that_fills_in_sizes_keeps_an_upload_that_landed_meanwhile(sto
     media.listing()
     ids = {i["id"] for i in media.listing()}
     assert ids == {first["id"], late["e"]["id"]}
+
+
+def test_separated_sound_survives_deleting_the_generated_source(tmp_path, monkeypatch):
+    import shutil
+    import subprocess
+    from core import config
+
+    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+        pytest.skip("ffmpeg and ffprobe needed")
+    generated = tmp_path / "generated"
+    generated.mkdir()
+    source = generated / "clip.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=size=64x64:duration=1",
+                    "-f", "lavfi", "-i", "sine=duration=1", "-shortest", "-c:v", "libx264", "-c:a", "aac", str(source)],
+                   capture_output=True, check=True)
+    monkeypatch.setattr(config, "LOCAL_DIRS", {"temp": generated})
+    monkeypatch.setattr(config, "MEDIA_DIR", tmp_path / "bin")
+    spec = {"type": "temp", "filename": source.name}
+    item = media.extract_audio(spec)
+    assert item["kind"] == "audio"
+    assert media.extract_audio(spec)["id"] == item["id"]
+    source.unlink()
+    assert media.path_for(item["id"]).is_file()
+    assert media.listing() == [], "it belongs to the timeline, not to the media bin"
+    media.to_bin(item["id"], "Trip S1 audio.m4a")
+    assert [(m["id"], m["name"]) for m in media.listing()] == [(item["id"], "Trip S1 audio.m4a")]
+    assert media.to_bin(item["id"], "again")["name"] == "Trip S1 audio.m4a", "a file already in the bin keeps its name"
+
+
+def test_a_separated_sound_goes_once_no_project_names_it(store, tmp_path, monkeypatch):
+    import os
+    from core import config
+
+    folder = tmp_path / "saved"
+    folder.mkdir()
+    monkeypatch.setattr(config, "PROJECTS_DIR", folder)
+    ids = {name: media.save_upload(f"{name}.m4a", b"sound", apart=name != "mine")["id"] for name in ("used", "damaged", "unused", "fresh", "mine")}
+    for name, mid in ids.items():
+        if name != "fresh":
+            os.utime(media.path_for(mid), (1, 1))
+    (folder / "a.json").write_text(f'{{"audio_tracks": [{{"pinned_bin_ref": "{ids["used"]}"}}]}}')
+    (folder / "b.json.bad").write_text(f'{{"audio_tracks": [{{"pinned_bin_ref": "{ids["damaged"]}"')
+    left = lambda: [name for name, mid in ids.items() if media.path_for(mid)]          # noqa: E731
+    now = media.time.time()
+    assert media.forget_unused_sounds() == 0 and "unused" in left(), "its day starts when no project names it, however old the file is"
+    monkeypatch.setattr(media.time, "time", lambda: now + media.SOUND_REST / 2)
+    assert media.forget_unused_sounds() == 0
+    (folder / "c.json").write_text(f'{{"audio_tracks": [{{"pinned_bin_ref": "{ids["unused"]}"}}]}}')          # Undo
+    assert media.forget_unused_sounds() == 0
+    (folder / "c.json").unlink()
+    os.utime(media.path_for(ids["fresh"]), (now + media.SOUND_REST, now + media.SOUND_REST))
+    monkeypatch.setattr(media.time, "time", lambda: now + media.SOUND_REST * 1.4)
+    assert media.forget_unused_sounds() == 0 and "unused" in left(), "named again meanwhile: another day"
+    monkeypatch.setattr(media.time, "time", lambda: now + media.SOUND_REST * 2.5)
+    assert media.forget_unused_sounds() == 1 and left() == ["used", "damaged", "fresh", "mine"]
+
+
+def test_a_turned_photo_is_listed_with_the_size_it_is_shown_with(store):
+    """Also one whose size was kept before its orientation was read."""
+    import io
+    from PIL import Image
+    im = Image.new("RGB", (40, 30))
+    exif = im.getexif()
+    exif[0x0112] = 6
+    out = io.BytesIO()
+    im.save(out, "JPEG", exif=exif)
+    entry = media.save_upload("photo.jpg", out.getvalue())
+    items = media._load_index()
+    items[0].pop("upright", None)
+    items[0].update(width=40, height=30)
+    media._save_index(items)
+    assert [(m["width"], m["height"]) for m in media.listing() if m["id"] == entry["id"]] == [(30, 40)]
+    assert not list(config.MEDIA_DIR.rglob("*.tmp"))
+
+
+def test_a_turned_phone_clip_is_listed_standing(store, monkeypatch):
+    """The picture is stored lying down; the note to turn it counts."""
+    import sys
+    import types
+    frame = types.SimpleNamespace(rotation=-90)
+    stream = types.SimpleNamespace(codec_context=types.SimpleNamespace(width=320, height=180))
+
+    class Box:
+        streams = types.SimpleNamespace(video=[stream])
+        __enter__ = lambda self: self
+        __exit__ = lambda self, *a: None
+        decode = lambda self, s: iter([frame])
+    monkeypatch.setitem(sys.modules, "av", types.SimpleNamespace(open=lambda p: Box()))
+    assert media._dims(store / "x.mp4", "video") == (180, 320)
+    frame.rotation = 0
+    assert media._dims(store / "x.mp4", "video") == (320, 180)
+
+
+def test_two_programs_on_one_media_folder_lose_no_entry(store):
+    import subprocess
+    import sys
+    code = ("import sys, pathlib; from core import config, media; config.MEDIA_DIR = pathlib.Path(sys.argv[1]); "
+            "[media.save_upload(f'{sys.argv[2]}{n}.wav', b'x') for n in range(40)]")
+    runs = [subprocess.Popen([sys.executable, "-c", code, str(config.MEDIA_DIR), who]) for who in "ab"]
+    assert [r.wait(60) for r in runs] == [0, 0]
+    assert len(media.listing()) == 80
+
+
+def test_an_upload_the_list_could_not_take_leaves_no_file(store, monkeypatch):
+    media.save_upload("first.wav", b"x")
+
+    def full(_items):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(media, "_save_index", full)
+    with pytest.raises(OSError):
+        media.save_upload("second.wav", b"y")
+    assert len(list(config.MEDIA_DIR.glob("*.wav"))) == 1
+
+
+def test_finished_work_is_listed_apart_and_earlier_exports_are_known_by_their_code(store):
+    mine = media.save_upload("holiday.mp4", b"x")["id"]
+    media.save_upload("render.mp4", b"x", export=True)
+    old = {name: media.save_upload(name, b"x")["id"] for name in ("0123456789ab.mp4", "ba9876543210.m4a", "0123456789ab.png", "0123456789.mp4")}
+    lost = media.save_upload("lost.mp4", b"x")["id"]
+    index = store / "index.json"
+    rows = json.loads(index.read_text())
+    for row in rows:
+        if row["name"] != "render.mp4":
+            row.pop("export")                           # as an earlier version kept them
+        if row["id"] == lost:
+            row["name"] = f"{lost}.mp4"                 # a list made again from the files: the name is the file's own
+    index.write_text(json.dumps(rows))
+    known = {m["name"]: m["export"] for m in media.listing()}
+    assert known == {"holiday.mp4": False, "render.mp4": True, "0123456789ab.mp4": True, "ba9876543210.m4a": True, "0123456789ab.png": False,
+                     "0123456789.mp4": False, f"{lost}.mp4": False}
+    assert media.get(mine)["export"] is False and media.get(old["0123456789ab.mp4"])["export"] is True, "decided once and kept"
+    assert media.exports() == {media.get(m["id"])["filename"] for m in media.listing() if m["export"]}
+    media.rename(old["0123456789ab.mp4"], "best one")
+    assert media.get(old["0123456789ab.mp4"])["export"] is True, "a new name does not move it"
+
+
+def test_a_separated_sound_put_in_the_bin_is_finished_work(store):
+    mid = media.save_upload("a.m4a", b"x", apart=True)["id"]
+    assert media.to_bin(mid, "Trip")["export"] is True
+
+
+def test_tags_are_kept_clean_and_over_http(server):
+    mid = _upload(server, "p.png", b"x")[1]["media"][0]["id"]
+    status, body = _request(server, "PATCH", f"/fun/api/media/{mid}", {"tags": ["  city   night ", "City Night", "", 5, "dusk", "x" * 90]})
+    assert status == 200 and body["media"]["tags"] == ["city night", "dusk", "x" * media.MAX_TAG]
+    assert body["media"]["name"] == "p.png"
+    assert len(media.set_tags(mid, [str(n) for n in range(99)])["tags"]) == media.MAX_TAGS
+    assert media.set_tags(mid, "no list")["tags"] == [] and media.set_tags("aaaaaaaaaaaa", ["a"]) is None
+
+
+def test_the_length_of_a_file_is_known_where_the_browser_cannot_read_it(store):
+    import shutil
+    import subprocess
+    if not shutil.which("ffmpeg"):
+        pytest.skip("no ffmpeg")
+    store.mkdir(parents=True, exist_ok=True)
+    out = store.parent / "cam.avi"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=duration=2:size=64x48:rate=25", "-c:v", "mpeg4", str(out)], check=True)
+    assert abs(media.seconds(media.save_upload("cam.avi", out.read_bytes())["id"]) - 2) < 0.1
+    assert media.seconds(media.save_upload("broken.avi", b"nothing")["id"]) is None and media.seconds("0123456789ab") is None

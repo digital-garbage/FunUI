@@ -50,14 +50,18 @@ def shapes_for(width: int, height: int, frames: int):
     return torch.Size([1, 24, lt, height // 16, width // 16]), torch.Size([1, 32, 2, at])
 
 
-def sound_of(path, kind: str, frames: int, media):
-    """[1, 2, samples] at 32 kHz, exactly the length `frames` of picture need: the clip's own sound, else silence."""
+def sound_of(path, kind: str, frames: int, media, start_seconds: float = 0.0, fps: float = FPS):
+    """[1, 2, samples] at 32 kHz, exactly the length `frames` of picture need: the clip's own sound from `start_seconds` on, else silence.
+    Pictures taken at another rate than the model's run faster or slower than life: the sound of the same stretch of the clip runs as fast."""
     samples = round(frames / FPS * AUDIO_LATENT_FPS) * SOUND_PER_LATENT
-    wave = media.read_audio(path, samples / SOUND_RATE) if kind == "video" else None
+    tempo = FPS / (fps or FPS)
+    wave = media.read_audio(path, samples / SOUND_RATE * tempo, start_seconds) if kind == "video" else None
     if wave is None:
         return torch.zeros(1, 2, samples)
     data, rate = wave
     data = data.float()
+    if tempo != 1:
+        data = media.at_tempo(data, rate, tempo)
     if data.shape[1] == 1:
         data = data.repeat(1, 2, 1)
     data = data[:, :2]
@@ -95,19 +99,13 @@ class Training:
         self.model, self.names = model, names
 
     # --- what a run is made of
-    def frames(self, n: int) -> int:
+    @staticmethod
+    def frames(n: int) -> int:
         return frames_for(n)
 
-    def fit(self, available: int) -> int:
+    @staticmethod
+    def fit(available: int) -> int:
         return fit_frames(available)
-
-    def problems(self, cfg: dict) -> list:
-        out = []
-        if cfg.get("algorithm", "LoRA") not in ALGORITHMS:
-            out.append(f"{NAME} trains {', '.join(ALGORITHMS)}; {cfg['algorithm']} is not available for it")
-        if cfg.get("resolution", 512) % STEP:
-            out.append(f"the size must be a multiple of {STEP}")
-        return out
 
     # --- the parts of the data
     def encode_text(self, text: str, precision: str = "fp32"):
@@ -122,15 +120,15 @@ class Training:
         """(video latent [1,24,t,h,w], sound latent [1,32,2,a]) of one picture or clip, on the processor."""
         width, height = size
         if kind == "video":
-            pixels, rate = media.clip_frames(path, frames, fps or FPS, start, width, height)
+            pixels, begins = media.clip_frames(path, frames, fps or FPS, start, width, height)
         else:
             still = media.cover(media.picture(path), width, height)
-            pixels, rate = media.to_tensor([still] * frames), float(FPS)
+            pixels, begins = media.to_tensor([still] * frames), 0.0
         x = (pixels.permute(3, 0, 1, 2).unsqueeze(0) * 2 - 1).float()
         with torch.no_grad():
             with self.ctx.memory.use(self.names["h3.vae"]):
                 video = self.model.video_vae.encode(x.to(self.ctx.device), self.ctx.device).float().cpu()
-            sound = sound_of(path, kind, frames, media)
+            sound = sound_of(path, kind, frames, media, begins, fps)
             with self.ctx.memory.use(self.names["h3.audio"]):
                 audio = self.model.audio_vae.encode(sound.to(self.ctx.device)).float().cpu()
         want_v, want_a = shapes_for(width, height, frames)
@@ -141,10 +139,15 @@ class Training:
 
     # --- the learning
     @contextlib.contextmanager
-    def denoiser(self, working_shapes=None):
-        """The denoiser on the card, ready to be trained through."""
+    def denoiser(self, working_shapes=None, waiting: int = 0):
+        """The denoiser on the card, ready to be trained through. The first `waiting` blocks stay in system memory from the start: a card that
+        holds the model only without them never has to hold it whole."""
+        blocks = self.blocks(self.model.denoiser)[:max(0, waiting)]
         working = denoise_working(working_shapes) * 3 if working_shapes else None       # a backward pass keeps about three times a sampling step's room
-        with self.ctx.memory.use(self.names["h3.dit"], working_bytes=working) as module:
+        if blocks:
+            from backend.memory import size_of
+            working = (working or 0) + max(size_of(b) for b in blocks)                 # one of them visits at a time
+        with self.ctx.memory.use(self.names["h3.dit"], working_bytes=working, stay=blocks) as module:
             module.requires_grad_(False)
             yield module
 

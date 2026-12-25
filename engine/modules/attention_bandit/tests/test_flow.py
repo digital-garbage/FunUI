@@ -51,12 +51,11 @@ def run_server(sent, prompt=None):
     return stations, hooks
 
 
-def test_without_a_taste_key_the_explorer_is_taken_out_and_says_why():
+def test_without_a_typed_key_the_explorer_learns_under_the_default_one():
     m = manifest()
     m.pop("taste")
-    sent, pending, notes = learning.prepare(m, {"attention_bandit": "Attention explorer"})
-    assert sent["plan"] == [] and "attention_bandit" not in sent["settings"]
-    assert any("Taste key" in n for n in notes) and not pending["kinds"]
+    sent, pending, _ = learning.prepare(m, {"attention_bandit": "Attention explorer"})
+    assert [s["module"] for s in sent["plan"]] == ["attention_bandit"] and pending["key"] == "default" and pending["kinds"]
 
 
 def test_the_draw_travels_in_the_request_and_the_server_applies_exactly_it(monkeypatch):

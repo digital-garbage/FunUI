@@ -1,7 +1,7 @@
 // Step 2, Tags: every item with its caption beside its picture, bulk edits, a tag cloud, and automatic tagging.
 import { composer as c } from "../../composer/composer.js";
-import { LABEL_TONES, LABEL_WORDS, clipWords, srcKey, stillOf } from "./state.js";
-import { addTags, bulk, frequency, joinTags, splitTags } from "./captions.js";
+import { LABEL_TONES, LABEL_WORDS, clipWords, nameOfItem, srcKey, stillOf } from "./state.js";
+import { MAX, addTags, bulk, frequency, joinTags, splitTags } from "./captions.js";
 
 const PAGE = 48;
 const FILTERS = [
@@ -23,11 +23,15 @@ export function tagsStep({ app, session, go, ui, peek }) {
     && (!ui.tag || splitTags(i.caption).some((t) => t.toLowerCase() === ui.tag.toLowerCase())));
   const list = shown();
   const count = c.text.sm({ text: "" });
-  const sync = () => count.setText(`${sel.size} selected of ${all.length}${ui.tag ? ` · showing "${ui.tag}"` : ""}`);
+  const reach = c.hint.default({ text: "" });
+  const sync = () => {
+    count.setText(`${sel.size} selected of ${all.length}${ui.tag ? ` · showing "${ui.tag}"` : ""}`);
+    reach.setText(sel.size ? `The buttons change the ${sel.size} ticked item${sel.size > 1 ? "s" : ""}.` : `Nothing is ticked, so the buttons change all ${all.length} items.`);
+  };
   sync();
 
   const cards = list.slice(0, ui.limit).map((item) => {
-    const card = c.captioned.cell({ title: item.name || item.src.filename || item.src.id, src: stillOf(item), kind: item.media_kind, caption: item.caption,
+    const card = c.captioned.cell({ title: nameOfItem(item), src: stillOf(item), kind: item.media_kind, caption: item.caption,
       badge: [LABEL_WORDS[item.label], clipWords(ui.clips[srcKey(item.src)])].filter(Boolean).join(" · "), tone: LABEL_TONES[item.label], selected: sel.has(item.id),
       onChange: (text) => session.edit(() => { item.caption = text; }),
       onSelect: (on) => { if (on) sel.add(item.id); else sel.delete(item.id); sync(); },
@@ -52,23 +56,30 @@ export function tagsStep({ app, session, go, ui, peek }) {
   } });
 
   // --- bulk edits on the selected (or all, when nothing is selected)
-  const tagBox = c.input.md({ label: "Tag", placeholder: "tag" });
-  const toBox = c.input.md({ label: "Replace with", placeholder: "replace with" });
+  const typed = (ui.typed ||= { tag: "", to: "" });          // kept across a redraw: one comes every second while a tagger works
+  const tagBox = c.input.md({ label: "Tag", placeholder: "the tag to add, remove or replace", value: typed.tag, onInput: (v) => { typed.tag = v; } });
+  const toBox = c.input.md({ label: "Replace with", placeholder: "the new tag", value: typed.to, onInput: (v) => { typed.to = v; } });
   const target = () => (sel.size ? sel : null);
-  const apply = (op) => {
+  const apply = async (op) => {
     const word = tagBox.value;
+    if (!word.trim()) { c.toast.info({ text: "Type a tag first." }); return; }
+    if (op === "replace" && !toBox.value.trim()) { c.toast.info({ text: "Type what to replace the tag with. To take the tag off, press Remove." }); return; }
+    if (!sel.size && (op === "remove" || op === "replace")
+      && !(await c.modal.dialogue({ title: op === "remove" ? "Remove from all items?" : "Replace in all items?", message: `Nothing is ticked, so "${word.trim()}" is ${op === "remove" ? "removed from" : "replaced in"} every caption of this set.`, tone: "danger", confirmLabel: op === "remove" ? "Remove" : "Replace" }).result)) return;
     let n = 0;
     session.edit((d) => { n = bulk(d.items, op, word, toBox.value, target()); });
     c.toast.info({ text: n ? `Changed ${n} caption${n > 1 ? "s" : ""}${sel.size ? " (selected)" : " (all)"}.` : "Nothing changed." });
+    ui.typed = null;
     ui.redraw();
   };
-  const bar = c.toolbar.default({ label: "Bulk tag edits", items: [tagBox, toBox, c.button.sm({ label: "Add", tone: "neutral", title: "Add the tag at the end", onClick: () => apply("add") }),
+  const bar = c.region.stack({ gap: "sm", children: [c.field.row({ fields: [c.field.default({ label: "Tag", control: tagBox }), c.field.default({ label: "Replace with", hint: "Only for the Replace button.", control: toBox })] }), reach,
+    c.toolbar.default({ label: "Bulk tag edits", items: [c.button.sm({ label: "Add", tone: "neutral", title: "Add the tag at the end", onClick: () => apply("add") }),
     c.button.sm({ label: "Add first", tone: "neutral", title: "Put the tag at the start", onClick: () => apply("prepend") }),
-    c.button.sm({ label: "Remove", tone: "neutral", onClick: () => apply("remove") }),
-    c.button.sm({ label: "Replace", tone: "neutral", onClick: () => apply("replace") })] });
+    c.button.sm({ label: "Remove", tone: "neutral", title: "Take the tag out of the captions", onClick: () => apply("remove") }),
+    c.button.sm({ label: "Replace", tone: "neutral", title: "Put the new tag where the old one stands", onClick: () => apply("replace") })] })] });
 
   // --- tag cloud: click to show only those, x to take the tag off everything
-  const cloudEl = c.tags.cloud({ label: "Tags in this set", items: cloud, selected: ui.tag ? [ui.tag] : [], empty: "No tags yet. Type some, or use automatic tagging below.",
+  const cloudEl = c.tags.cloud({ label: "Tags in this set", items: cloud, selected: ui.tag ? [ui.tag] : [], empty: "No tags yet. Type some, or use Automatic tagging above.",
     onPick: (t) => { ui.tag = ui.tag && ui.tag.toLowerCase() === t.toLowerCase() ? "" : t; ui.limit = PAGE; ui.redraw(); },
     onRemove: async (t) => {
       if (!(await c.modal.dialogue({ title: "Remove tag", message: `Remove "${t}" from every caption in this set?`, tone: "danger", confirmLabel: "Remove" }).result)) return;
@@ -78,7 +89,7 @@ export function tagsStep({ app, session, go, ui, peek }) {
 
   // --- text put before and after every caption when training (the set's own; the project's prefix and postfix are not used)
   const phrase = (key, label, hint) => c.field.default({ label, hint, control: c.input.md({ label, placeholder: "none", value: doc[key] || "",
-    onCommit: (v) => session.edit((d) => { d[key] = v.split(/\s+/).filter(Boolean).join(" ").slice(0, 4000); }) }) });
+    onCommit: (v) => session.edit((d) => { d[key] = v.split(/\s+/).filter(Boolean).join(" ").slice(0, MAX); }) }) });
 
   return c.region.stack({ gap: "md", children: [
     c.field.row({ fields: [
@@ -105,10 +116,13 @@ function autoTag({ app, session, ui }) {
   const pct = row && row.total ? Math.round((100 * row.done) / row.total) : 0;
   const download = c.button.sm({ label: state === "ready" ? "Downloaded" : fetching ? "Downloading" : state === "error" ? "Try the download again" : "Download", tone: "primary",
     disabled: !row || state === "ready" || fetching, onClick: async () => { try { await app.api.trainDownloadTagger(row.id); } catch (err) { c.toast.warn({ text: err.message }); } ui.pollTaggers(); } });
-  const remove = c.button.sm({ label: "Delete download", tone: "ghost", onClick: async () => { await app.api.trainRemoveTagger(row.id); ui.pollTaggers(); } });
-  remove.node.hidden = state !== "ready";
+  const remove = c.button.sm({ label: state !== "ready" ? "Remove from the list" : "Delete download", tone: "ghost", onClick: async () => {
+    if (state === "ready" && !(await c.modal.dialogue({ title: "Delete download", message: `Delete the files of ${row.title}? To use it again it has to be downloaded again.`, tone: "danger", confirmLabel: "Delete" }).result)) return;
+    try { await app.api.trainRemoveTagger(row.id); } catch (err) { c.toast.warn({ text: err.message }); } ui.pollTaggers(); } });
+  remove.node.hidden = !(state === "ready" || (state !== "downloading" && row && row.custom));
   const custom = c.button.sm({ label: "Use another model", tone: "ghost", title: "Any Hugging Face repo with model.onnx and selected_tags.csv, like owner/name", onClick: async () => {
-    const answer = await c.modal.prompt({ title: "Another tagger", label: "Hugging Face repo (owner/name)", placeholder: "SmilingWolf/wd-eva02-large-tagger-v3", confirmLabel: "Add" }).result;
+    const answer = await c.modal.prompt({ title: "Another tagger", label: "Hugging Face repo (owner/name)", placeholder: "SmilingWolf/wd-eva02-large-tagger-v3", confirmLabel: "Add",
+      validate: (text) => (/^[\w.-]+\/[\w.-]+$/.test(text.trim()) ? null : "Write it as owner/name, like the example.") }).result;
     if (!answer) return;
     t.id = String(answer).trim();
     try { await app.api.trainDownloadTagger(t.id); } catch (err) { c.toast.warn({ text: err.message }); }
@@ -117,7 +131,7 @@ function autoTag({ app, session, ui }) {
   const info = c.hint.default({ text: row ? (fetching ? `Downloading ${pct}%` : state === "error" ? row.error : row.hint || "") : "" });
 
   const general = c.number.md({ label: "Confidence", value: t.general, min: 0.05, max: 0.95, step: 0.05, precision: 2, onChange: (v) => { t.general = v; } });
-  const limit = c.number.md({ label: "Most tags per item", value: t.limit, min: 0, max: 200, step: 1, onChange: (v) => { t.limit = v; } });
+  const limit = c.number.md({ label: "Most tags per item", value: t.limit, min: 0, max: 200, step: 1, precision: 0, onChange: (v) => { t.limit = v; } });
   const characters = c.toggle.default({ label: "Include character names", checked: t.characters, onChange: (v) => { t.characters = v; } });
   const mode = c.segmented.sm({ label: "With existing tags", options: [{ value: "add", label: "Keep and add" }, { value: "replace", label: "Replace" }], value: t.mode, onChange: (v) => { t.mode = v; } });
   const scope = c.segmented.sm({ label: "Which items", options: [{ value: "untagged", label: "No tags yet" }, { value: "selected", label: "Selected" }, { value: "all", label: "All" }], value: t.scope, onChange: (v) => { t.scope = v; } });
@@ -125,34 +139,36 @@ function autoTag({ app, session, ui }) {
   const job = t.job || { state: "idle" };
   const running = job.state === "running";
   const bar = running ? c.progress.bar({ value: job.done || 0, max: job.total || 1, label: "Tagging" }) : null;
-  const run = c.button.md({ label: running ? "Stop tagging" : "Tag now", tone: running ? "danger" : "primary", disabled: !running && state !== "ready", onClick: async () => {
-    if (running) { await app.api.trainAutotagCancel(); return; }
-    await session.flush();
+  const run = c.button.md({ label: running ? "Stop tagging" : "Tag now", tone: running ? "danger" : "primary", disabled: !running && state !== "ready", title: running || state === "ready" ? "" : fetching ? "The tagger is still being downloaded" : "Download the tagger first", onClick: async () => {
+    if (running) { try { await app.api.trainAutotagCancel(); } catch (err) { c.toast.warn({ text: `Could not stop tagging: ${err.message}` }); } return; }
+    try { await session.stored(); } catch (err) { c.toast.warn({ text: err.message }); return; }
     const items = session.doc.items;
     const ids = items.filter((i) => (t.scope === "all" ? true : t.scope === "selected" ? ui.selected.has(i.id) : !i.caption.trim())).map((i) => i.id);
     if (!ids.length) { c.toast.info({ text: "No items match that choice." }); return; }
+    const lost = t.mode === "replace" ? items.filter((i) => ids.includes(i.id) && i.caption.trim()).length : 0;
+    if (lost && !(await c.modal.dialogue({ title: "Replace the captions?", message: `${lost} item${lost > 1 ? "s have a caption" : " has a caption"} already. Tagging throws ${lost > 1 ? "them" : "it"} away and writes new tags.`, tone: "danger", confirmLabel: "Replace" }).result)) return;
     try {
-      await app.api.trainAutotag({ set: session.name, tagger: t.id || (row && row.id), ids, general: t.general, characters: t.characters, limit: t.limit });
+      await app.api.trainAutotag({ set: session.name, tagger: t.id || (row && row.id), ids, general: t.general, characters: t.characters, limit: t.limit, mode: t.mode });
       ui.pollTaggers(true);
     } catch (err) { c.toast.warn({ text: err.message }); }
   } });
   const why = job.state === "error" ? c.inlineError.default({ text: job.error }) : null;
   const problems = (job.problems || []).length ? c.hint.default({ text: `Skipped: ${job.problems.slice(0, 3).join("; ")}${job.problems.length > 3 ? "…" : ""}` }) : null;
   return c.region.stack({ gap: "sm", children: [
-    c.toolbar.default({ items: [pick], trailing: [download, remove, custom] }), info,
+    c.field.default({ label: "Tagger", hint: "The model that looks at each item and writes its tags.", control: pick }), info, c.toolbar.default({ items: [], trailing: [download, remove, custom] }),
     c.field.row({ fields: [c.field.default({ label: "Confidence", hint: "Higher keeps only sure tags.", control: general }), c.field.default({ label: "Most tags per item", hint: "0 means no limit.", control: limit })] }),
-    characters, mode, scope, bar, why, problems, c.toolbar.default({ items: [], trailing: [run] }),
+    characters, c.field.default({ label: "Which items", control: scope }), c.field.default({ label: "With existing tags", hint: "Replace throws away the caption an item has now.", control: mode }), bar, why, problems, c.toolbar.default({ items: [], trailing: [run] }),
   ].filter(Boolean) });
 }
 
-/** Merge a finished tagging job into the open set. */
-export function applyTagging(session, job, mode) {
+/** Merge a finished tagging job into the set it was started for, as it was asked for then. */
+export async function applyTagging(session, job) {
   let n = 0;
-  session.edit((d) => {
+  await session.editSet(job.set || session.name, (d) => {
     for (const item of d.items) {
       const found = (job.results || {})[item.id];
       if (!found) continue;
-      const text = mode === "replace" ? joinTags(found) : addTags(item.caption, found);
+      const text = job.mode === "replace" ? joinTags(found) : addTags(item.caption, found);
       if (text !== item.caption) { item.caption = text; n += 1; }
     }
   });

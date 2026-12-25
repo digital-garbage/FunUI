@@ -1,4 +1,4 @@
-"""Early taste guidance on the model's answer: each quarter of the steps is nudged by its own judge."""
+"""Taste guidance on the model's answer: each quarter of the steps is nudged by its own judge."""
 
 from backend.sampling import judge as J
 
@@ -12,7 +12,7 @@ def quarter(step: int, steps: int) -> int:
 def sample(run) -> None:
     got = run.learned
     if not got or "judge" not in got:
-        raise ValueError("Early taste guidance: the request carries no rated clips (they are picked on your computer when "
+        raise ValueError("Taste guidance: the request carries no rated clips (they are picked on your computer when "
                          "the run is sent; this request came from elsewhere).")
     strength = float(run.settings.get("strength", 0.02))
     judges = {}

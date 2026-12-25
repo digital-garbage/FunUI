@@ -15,7 +15,7 @@ CONTRACT_VERSION = 1
 # Closed set. A type outside it has no renderer and no validation, so accepting
 # one would mean rendering something approximate.
 # A setting is a PREFERENCE. Anything that is data -- an image, a drawn mask,
-# a video -- travels as a ComfyUI socket instead, because it is a tensor the app
+# a video -- travels as a the backend socket instead, because it is a tensor the app
 # uploads and the graph wires, not a value that belongs in a JSON payload. That
 # is why there is no "image" or "mask" here despite both being planned features.
 TYPES = frozenset({"bool", "int", "float", "enum", "text", "multiline", "path", "color"})
@@ -66,10 +66,6 @@ class ModuleSpec:
     before: List[str] = field(default_factory=list)
     stage: str = "sampling"
     category: str = ""                                   # "" means uncategorised
-    # ComfyUI node classes this module contributes. Kept out of `settings` on
-    # purpose: a setting is a preference, a node is graph structure, and letting
-    # a new setting change a node's socket list would rot every saved workflow.
-    nodes: List[type] = field(default_factory=list)
     # A callable(model) -> iterable[str], contributing traits core cannot read on
     # its own. This is how a model's own module teaches the system to recognise
     # it, so supporting a new model is a new folder and never an edit to core.
@@ -109,14 +105,4 @@ class ModuleSpec:
             "stage": self.stage,
             "category": self.category,
             "status": self.status,
-            "nodes": [_node_id(n) for n in self.nodes],
         }
-
-
-def _node_id(node) -> str:
-    """A node's id for the browser. A node whose schema fails is not registered (core/nodes.py says why);
-    here it must not take the whole module list down with it."""
-    try:
-        return getattr(node.GET_SCHEMA(), "node_id", None) or node.__name__
-    except Exception:                                    # noqa: BLE001
-        return getattr(node, "__name__", "?")

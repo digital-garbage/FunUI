@@ -1,18 +1,8 @@
-"""How a module reaches core, in both contexts, decided once.
-
-A module cannot simply `import core`. Inside ComfyUI the pack is imported by file
-location, so `core` is only reachable beneath the pack's own package; under the
-tests and the dev server the repo root IS on sys.path, so it is top-level. A
-static relative import gets one of those right and breaks the other.
-
-Every module therefore imports core THROUGH here -- `from ..._core import traits`
--- and this file holds the only place that has to know about the difference. The
-leading underscore keeps it out of the module scan.
-"""
-
+"""How a module reaches core: every module imports core THROUGH here (`from ..._core import media`), so a failing core module is named.
+The leading underscore keeps it out of the module scan."""
 import importlib
 
-NAMES = ("addons", "chain", "config", "contract", "control", "dit_hooks", "envelope_http", "fetch", "graph", "input_steer", "jobs", "latent_stats", "log", "media", "patching", "projects", "rated_dial", "registry", "relations", "run", "schema", "shortcuts", "streams", "sysinfo", "temp_files", "traits", "vae_tiles", "video_pipe", "nvidia")
+NAMES = ("jobs", "log", "log_policy", "media", "projects", "video_pipe")
 
 
 def __getattr__(name):
@@ -20,14 +10,9 @@ def __getattr__(name):
     modules that need only a few of them, and a failure names the core module that really failed."""
     if name not in NAMES:
         raise AttributeError(name)
-    try:                                         # root on sys.path: tests, dev server
-        module = importlib.import_module(f"core.{name}")
-    except ModuleNotFoundError as exc:
-        if exc.name not in ("core", f"core.{name}"):
-            raise                                # a dependency of that core module is missing: say which
-        module = importlib.import_module(f"..core.{name}", __package__)          # inside ComfyUI: a subpackage of the pack
+    module = importlib.import_module(f"core.{name}")
     globals()[name] = module
     return module
 
 
-__all__ = ["addons", "chain", "config", "contract", "control", "dit_hooks", "envelope_http", "fetch", "graph", "input_steer", "jobs", "latent_stats", "log", "media", "patching", "projects", "rated_dial", "registry", "relations", "run", "schema", "shortcuts", "streams", "sysinfo", "temp_files", "traits", "vae_tiles", "video_pipe", "nvidia"]
+__all__ = list(NAMES)

@@ -11,7 +11,6 @@
   --ctl-r: var(--r-4);
   --ctl-h-sm: 24px; --ctl-h-md: 28px; --ctl-h-lg: 32px;
   --ctl-pad-x-sm: 10px; --ctl-pad-x-md: 12px;
-  --grain-opacity: .018;
   --card-r: 14px;
 }
 body { -webkit-font-smoothing: antialiased; letter-spacing: -.003em; }
@@ -27,8 +26,10 @@ body { -webkit-font-smoothing: antialiased; letter-spacing: -.003em; }
 .cx-btn:hover:not(:disabled) { background: var(--hover); border-color: transparent; }
 .cx-btn-primary { background: var(--accent); border-color: transparent; color: var(--on-accent); font-weight: var(--fw-semibold); box-shadow: none; }
 .cx-btn-primary:hover:not(:disabled) { background: var(--accent-solid-hover); border-color: transparent; }
-.cx-btn-ghost { background: transparent; }
-.cx-btn-ghost:hover:not(:disabled) { background: var(--hover); }
+.cx-btn-good, .cx-settings-row .cx-btn-good { color: var(--good); background: color-mix(in srgb, var(--good) 16%, var(--elev-2)); border-color: transparent; }
+.cx-btn-good:hover:not(:disabled), .cx-settings-row .cx-btn-good:hover:not(:disabled) { background: color-mix(in srgb, var(--good) 26%, var(--elev-2)); }
+.cx-btn-ghost { background: var(--press-rest); border-color: var(--press-edge); }
+.cx-btn-ghost:hover:not(:disabled) { background: var(--hover); border-color: var(--press-edge); }
 .cx-btn.cx-on { background: var(--accent-soft); border-color: transparent; color: var(--accent-text); }
 .cx-btn-danger { border-color: transparent; background: color-mix(in srgb, var(--danger) 12%, var(--elev-2)); }
 .cx-btn-render { background: linear-gradient(var(--teal), color-mix(in srgb, var(--teal) 88%, black)); color: var(--on-teal); border-color: transparent; font-weight: var(--fw-semibold); }
@@ -39,8 +40,11 @@ body { -webkit-font-smoothing: antialiased; letter-spacing: -.003em; }
 /* fields: filled, borderless until focused */
 .cx-input, .cx-textarea, .cx-select { border-color: transparent; background: var(--elev-2); }
 .cx-input:hover:not(:disabled), .cx-textarea:hover:not(:disabled), .cx-select:hover:not(:disabled) { border-color: var(--line-2); }
-/* a settings row is itself --elev-2: a field on it would vanish, so it sits sunken with an edge */
-.cx-settings-row :is(.cx-input, .cx-textarea, .cx-select) { background: var(--elev-1); border-color: var(--line); }
+/* one field colour in every card: a touch brighter than the card (--elev-2), no edge until hover or focus */
+.cx-inset :is(.cx-input, .cx-textarea, .cx-select),
+.cx-settings-row :is(.cx-input, .cx-textarea, .cx-select) { background: var(--elev-3); border-color: transparent; }
+.cx-inset :is(.cx-input, .cx-textarea, .cx-select):hover:not(:disabled),
+.cx-settings-row :is(.cx-input, .cx-textarea, .cx-select):hover:not(:disabled) { border-color: var(--line-2); }
 .cx-step-btn { border-color: transparent; }
 .cx-filter-list { border-color: var(--line); border-radius: var(--r-4); }
 
@@ -61,9 +65,9 @@ body { -webkit-font-smoothing: antialiased; letter-spacing: -.003em; }
 .cx-zone .cx-toolbar .cx-hint, .cx-zone .cx-toolbar .cx-t { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .cx-zone .cx-toolbar .cx-hint { padding-inline: var(--sp-3); }
 
-/* form fields: the label is the quiet half */
+/* one look for the name of a setting, whatever kind of row it is and with or without a "?" beside it */
 .cx-field { gap: var(--sp-3); }
-.cx-field > .cx-label, .cx-field > label { color: var(--muted); font-size: var(--fs-5); font-weight: var(--fw-regular); }
+:is(.cx-field > .cx-label, .cx-field > label, .cx-field > .cx-hintline > .cx-label, .cx-settings-label, .cx-toggle-row .cx-check-label) { color: var(--text); font-size: var(--fs-4); line-height: var(--lh-4); font-weight: var(--fw-medium); }
 .cx-eyebrow { color: var(--muted); font-weight: var(--fw-semibold); }
 .cx-banner { border-radius: var(--r-4); }
 .cx-chip { border-color: transparent; }
@@ -87,7 +91,7 @@ body { -webkit-font-smoothing: antialiased; letter-spacing: -.003em; }
 .cx-popover { border-radius: var(--r-5); padding: var(--sp-3); background: var(--elev-3); }
 .cx-menu-item { padding: var(--sp-4) var(--sp-6); border-radius: var(--r-3); font-size: var(--fs-4); }
 .cx-menu-item:hover:not(:disabled), .cx-menu-item.cx-on { background: var(--accent); color: var(--on-accent); }
-.cx-menu-item:hover:not(:disabled) .cx-menu-icon, .cx-menu-item:hover:not(:disabled) .cx-menu-hint { color: inherit; }
+.cx-menu-item:hover:not(:disabled) :is(.cx-menu-icon, .cx-menu-hint, .cx-menu-check, .cx-menu-more) { color: inherit; }
 .cx-menu-sep { margin: var(--sp-3) var(--sp-3); }
 .cx-menu-heading { padding: var(--sp-3) var(--sp-5) var(--sp-2); font-size: var(--fs-7); }
 
@@ -102,6 +106,7 @@ body { -webkit-font-smoothing: antialiased; letter-spacing: -.003em; }
 .cx-fieldcard { background: var(--elev-2); border-radius: var(--r-5); padding: var(--sp-7); gap: var(--sp-6); }
 .cx-fieldcard .cx-input, .cx-fieldcard .cx-textarea, .cx-fieldcard .cx-select { background: var(--elev-3); }
 .cx-fieldcard .cx-segmented { background: var(--elev-3); }
+.cx-stack > .cx-stack:empty { display: none; }              /* a part with nothing to say yet leaves no double gap */
 .cx-panel-body > .cx-eyebrow, .cx-stack > .cx-eyebrow { margin-block-start: var(--sp-4); }
 
 /* list views read as a grouped card, like a settings list */
@@ -111,3 +116,6 @@ body { -webkit-font-smoothing: antialiased; letter-spacing: -.003em; }
 
 /* Settings rows in a popover already carry their own padding and a seam; the stack's 20px gap on top of that left 44px between two controls. */
 .cx-popover .cx-stack:has(> .cx-settings-row) { gap: 0; --cx-gap: 0px; }
+
+/* A setting that search just opened the page for: a frame with room around it, so it does not hug the label. */
+.cx-found { outline: calc(var(--bw) * 2) solid var(--accent); outline-offset: var(--sp-2); border-radius: var(--r-3); box-shadow: 0 0 0 var(--sp-2) var(--accent-soft); }

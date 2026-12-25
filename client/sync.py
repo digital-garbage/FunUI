@@ -1,10 +1,10 @@
 """The Media bin's two homes: what is on this computer, what is on the server, and the line between them.
 
 Each file's strip says where it is: solid yellow = only here, yellow to blue =
-on both, solid blue = only on the server. Sync never blocks Generate: files go
-up in the background, and a job waits only for the files its own manifest
-names, which jump to the front of the line. The check is by hash, so a renamed
-file is not sent twice and a changed file is sent again.
+on both, solid blue = only on the server. Files go up in the background, one after
+another. Generate never waits for this line: a run sends the files it uses
+itself (client.runs). The check is by hash, so a renamed file is not sent twice
+and a changed file is sent again.
 """
 
 import json
@@ -12,7 +12,7 @@ import os
 import threading
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Dict, Iterable, List, Optional
+from typing import Callable, Dict, List, Optional
 
 from .connection import Connection, ServerError, file_sha256
 
@@ -27,17 +27,21 @@ class Entry:
     where: str = LOCAL
     sent: int = 0
     error: str = ""
+    quiet: bool = False
+    asked: bool = False                         # whether the server has said if it holds this file: until then nobody knows
 
     def to_public(self) -> dict:
         return {"name": self.path.name if self.path else "", "sha256": self.sha256, "size": self.size,
-                "where": self.where, "sent": self.sent, "error": self.error}
+                "where": self.where, "sent": self.sent, "error": self.error, "quiet": self.quiet, "asked": self.asked}
 
 
 class MediaSync:
     def __init__(self, folder: Path, state: Path, conn: Connection,
-                 on_change: Optional[Callable[[Entry], None]] = None, keep: Optional[Callable[[Path], bool]] = None):
+                 on_change: Optional[Callable[[Entry], None]] = None, keep: Optional[Callable[[Path], bool]] = None,
+                 quiet: Optional[Callable[[], set]] = None):
         self.folder = Path(folder)
         self.keep = keep or (lambda path: True)           # which files of the folder are the bin's (not its index or thumbnails)
+        self.quiet = quiet or set                         # -> names of files that do not go up by themselves (a run that uses one sends it)
         self.cache_file = Path(state) / "media-hashes.json"
         self.cache_file.parent.mkdir(parents=True, exist_ok=True)
         self.conn = conn
@@ -77,7 +81,7 @@ class MediaSync:
 
     def scan(self) -> List[Entry]:
         """Look at the folder again. Known files keep their state; new ones join the upload line."""
-        cache, fresh = self._hashes(), {}
+        cache, fresh, quiet = self._hashes(), {}, self.quiet()
         found: Dict[str, Entry] = {}
         for path in self._files():
             try:
@@ -89,6 +93,7 @@ class MediaSync:
                 continue                                   # vanished or unreadable: left out this time
             fresh[str(path)] = {"stamp": stamp, "sha256": sha}
             if sha in found:
+                found[sha].quiet = found[sha].quiet and path.name in quiet          # the same file twice: it goes up when either would
                 continue
             with self._lock:
                 old = self.entries.get(sha)
@@ -99,6 +104,7 @@ class MediaSync:
                 found[sha] = old
             else:
                 found[sha] = Entry(path, sha, st.st_size, LOCAL)
+            found[sha].quiet = path.name in quiet
         try:
             tmp = self.cache_file.with_name(self.cache_file.name + ".tmp")
             tmp.write_text(json.dumps(fresh))
@@ -112,9 +118,9 @@ class MediaSync:
                     found[sha] = e
             self.entries = found
             for e in found.values():
-                if e.where == LOCAL and e.path is not None and e.sha256 not in self.line and not e.error:
+                if e.where == LOCAL and e.path is not None and e.sha256 not in self.line and not e.error and not e.quiet:
                     self.line.append(e.sha256)
-            self.line = [x for x in self.line if x in found and found[x].path is not None]
+            self.line = [x for x in self.line if x in found and found[x].path is not None and not found[x].quiet]
             self._lock.notify_all()
         return list(found.values())
 
@@ -127,35 +133,23 @@ class MediaSync:
         for e in entries:
             if e.path is None:
                 continue
+            before = e.where
             try:
                 has, sent = self.conn.has(e.sha256)
             except Exception:
                 continue
+            e.asked = True
+            if not has and before == LOCAL and e.where == BOTH:
+                continue                                   # it went up while the answer was on its way
             e.where, e.sent = (BOTH, e.size) if has else (LOCAL, sent)
             e.error = ""
             self.on_change(e)
         with self._lock:
             self.line = [s for s in self.line if self.entries.get(s) and self.entries[s].where == LOCAL]
             for e in self.entries.values():
-                if e.where == LOCAL and e.path is not None and e.sha256 not in self.line:
+                if e.where == LOCAL and e.path is not None and e.sha256 not in self.line and not e.quiet:
                     self.line.append(e.sha256)
             self._lock.notify_all()
-
-    def first(self, shas: Iterable[str]) -> List[str]:
-        """Put a job's own files at the front of the line. Returns those still missing on the server.
-
-        A file only on the server is fine (the job can use it); only a file that is in neither place refuses."""
-        shas = list(dict.fromkeys(shas))
-        with self._lock:
-            missing = [s for s in shas if not (self.entries.get(s) and self.entries[s].where in (BOTH, SERVER))]
-            unknown = [s for s in missing if s not in self.entries or self.entries[s].path is None]
-            if unknown:
-                raise KeyError(f"{len(unknown)} file(s) the job needs are not in the Media bin on this computer.")
-            for s in missing:
-                self.entries[s].error = ""                 # a job asking for it gives it a fresh try
-            self.line = missing + [s for s in self.line if s not in missing]
-            self._lock.notify_all()
-        return missing
 
     def start(self) -> None:
         self._thread = threading.Thread(target=self._work, name="funui-sync", daemon=True)
@@ -188,14 +182,11 @@ class MediaSync:
                     e.sent = done
                     self.on_change(e)
 
-                def overtaken(s=sha):
-                    # a job's file jumped the line: pause this one between chunks, it resumes later
-                    return self._stop.is_set() or (bool(self.line) and self.line[0] != s)
-                self.conn.upload(entry.path, sha, progress, should_stop=overtaken)
+                self.conn.upload(entry.path, sha, progress, should_stop=self._stop.is_set)
                 ok, _ = self.conn.has(sha)
                 if not ok:
                     continue
-                entry.where, entry.error = BOTH, ""
+                entry.where, entry.error, entry.asked = BOTH, "", True
                 failures = 0
             except Exception as exc:                     # never let one file or one bad answer stop the line
                 entry.error = str(exc) or type(exc).__name__
@@ -215,17 +206,22 @@ class MediaSync:
                 if sha in self.line:
                     self.line.remove(sha)
 
-    def wait_for(self, shas: Iterable[str], timeout: Optional[float] = None) -> bool:
-        """For a caller that wants to wait (tests, scripts). Generate itself never waits here."""
-        import time
-        end = None if timeout is None else time.monotonic() + timeout
-        shas = list(shas)
-        while True:
-            if all(self.entries.get(s) and self.entries[s].where == BOTH for s in shas):
-                return True
-            if end is not None and time.monotonic() > end:
-                return False
-            time.sleep(0.05)
+    def progress(self) -> dict:
+        """The line as a whole: {files, bytes, total, name} for what is still going up (nothing when it is empty). `total` is the size of the
+        batch since the line was last empty, so a bar can show a share. A file the server was not asked about yet is counted in `checking`,
+        not as one that has to go up: after connecting, most of them are there already."""
+        with self._lock:
+            local = [e for e in self.entries.values() if e.where == LOCAL and not e.quiet and e.path is not None]
+            mine, checking = [e for e in local if e.asked or e.error], sum(1 for e in local if not e.asked and not e.error)
+            todo = [e for e in mine if e.path is not None and not e.error]
+            failed = sum(1 for e in mine if e.error)
+            left = sum(max(0, e.size - e.sent) for e in todo)
+            if not todo:
+                self._batch = 0
+            self._batch = max(getattr(self, "_batch", 0), left)
+            first = self.entries.get(self.line[0]) if self.line else None
+            return {"files": len(todo), "bytes": left, "total": self._batch, "failed": failed, "checking": checking,
+                    "name": first.path.name if first is not None and first in todo else ""}
 
     def listing(self) -> List[dict]:
         with self._lock:

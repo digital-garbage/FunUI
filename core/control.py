@@ -1,105 +1,65 @@
-"""Which modules run: the project's own switch, and a module's persistent quarantine.
+"""Which feature modules are switched off because they failed a run.
 
-A module that raises mid-run is dropped for that run (core/patching.py). That alone leaves a
-faulty module to fail again on every generation, so a fault is also written down here and the
-module stays OFF until it is repaired -- its code changed -- or the person turns it back on.
-The project's switch is the person's own: a module they turned off vanishes for that project.
-
-Only modules that MODIFY a run can be switched (they provide `modifier` or `sampler_modifier`).
-Loaders, the sampler and the like are structure: a pipeline without them is not a pipeline.
+A module that raised during a run is written down here and stays off for later runs until the person turns it back on
+(Settings > Models & Pipeline). Loaders and the model's own stations are structure and are never held.
 """
 
 from __future__ import annotations
 
 import json
 import os
-import sys
+import shutil
 import threading
 import time
 from pathlib import Path
-from typing import Dict, Iterable, List, Tuple
+from typing import Dict
 
-from . import config, log, patching
+from . import config, log
 
-#: Keys of the settings payload that are not module ids.
-RESERVED = frozenset({"_off"})
-
-_TRANSIENT = ("Interrupt", "OutOfMemory", "OOM")        # not the module's fault: say nothing, remember nothing
 _lock = threading.Lock()
-
-
-class Unavailable(RuntimeError):
-    """A module cannot run HERE (an older ComfyUI, a missing package): the person's world, not a
-    fault in the module, so it is said but never quarantined."""
-
-
-def controllable(spec) -> bool:
-    return bool(spec.provides.get("modifier") or spec.provides.get("sampler_modifier"))
-
-
-def all_off(settings) -> bool:
-    """The project's "disable all enhancements" switch: every module that modifies a run sits out, so a
-    run shows what the plain pipeline does (an A/B test of whether an enhancement does anything)."""
-    raw = settings.get("_off") if isinstance(settings, dict) else None
-    return isinstance(raw, dict) and raw.get("all") is True
-
-
-def camera_off(settings) -> bool:
-    """The project's "disable automatic camera prompt enhancement" switch: Shot camera stops writing cuts, views,
-    reframes and camera moves into the prompt. Nothing else is touched."""
-    raw = settings.get("_off") if isinstance(settings, dict) else None
-    return isinstance(raw, dict) and raw.get("camera") is True
-
-
-def guidance_off(settings) -> bool:
-    """The project's "disable all guidance enhancements" switch: every modifier in the Guidance category sits out.
-    Per-module choices and values stay as they were, so switching it back restores them."""
-    raw = settings.get("_off") if isinstance(settings, dict) else None
-    return isinstance(raw, dict) and raw.get("guidance") is True
-
-
-def off_by_project(settings) -> set:
-    """Module ids the project turned off, read from the settings payload."""
-    raw = settings.get("_off") if isinstance(settings, dict) else None
-    ids = raw.get("modules") if isinstance(raw, dict) else None
-    off = {i for i in ids if isinstance(i, str)} if isinstance(ids, list) else set()
-    if all_off(settings):
-        from . import registry
-        off |= {i for i, spec in registry.current().specs.items() if controllable(spec)}
-    elif guidance_off(settings):
-        from . import registry
-        off |= {i for i, spec in registry.current().specs.items() if controllable(spec) and getattr(spec, "category", "") == "guidance"}
-    return off
-
-
-def bad_off(raw) -> str | None:
-    """Why a payload's `_off` entry is malformed, or None."""
-    if raw is None:
-        return None
-    ids = raw.get("modules", []) if isinstance(raw, dict) else None          # either half may stand alone
-    if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids) or not all(isinstance(raw.get(k, False), bool) for k in ("all", "camera", "guidance")):
-        return '"_off" must be {"modules": ["module_id", ...], "all": true|false, "camera": true|false, "guidance": true|false}'
-    return None
-
-
-# --- the quarantine file ---------------------------------------------------
+_noted: set = set()          # files already copied aside in this state, so a read does not copy again
+_mem: Dict[str, dict] = {}       # what could not be written to disk: still off, for this session
 
 
 def _file() -> Path:
     return Path(config.QUARANTINE_FILE)
 
 
-_mem: Dict[str, dict] = {}       # what could not be written to disk: still off, for this session
-_loaded: Dict[str, str] = {}     # module id -> signature of the code this process imported
-
-
 def _read() -> Dict[str, dict]:
     try:
         raw = json.loads(_file().read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        if not isinstance(raw, dict):
+            raise ValueError("it is not a list of modules")
+    except FileNotFoundError:
         raw = {}
-    found = {k: v for k, v in raw.items() if isinstance(k, str) and isinstance(v, dict)} if isinstance(raw, dict) else {}
-    return {**found, **_mem}
+    except (OSError, ValueError) as exc:          # a file that exists but cannot be read: set aside and said, so earlier holds are not silently lost
+        _set_aside(f"could not be read ({exc})")
+        raw = {}
+    good = {k: v for k, v in raw.items() if isinstance(k, str) and isinstance(v, dict)}
+    if len(good) != len(raw):                      # one broken entry must not bring the others back on: they stay, a copy is kept aside to look at (once per state of the file)
+        try:
+            stamp = (str(_file()), _file().stat().st_mtime_ns)
+        except OSError:
+            stamp = None
+        if stamp is None or stamp not in _noted:
+            _noted.add(stamp)
+            _set_aside("had an entry in the wrong shape", keep=True)
+    return {**good, **_mem}
+
+
+def _set_aside(why: str, keep: bool = False) -> None:
+    path = _file()
+    bad = path.with_name(f"{path.name}.bad")
+    n = 1
+    while bad.exists():
+        n += 1
+        bad = path.with_name(f"{path.name}.bad{n}")
+    try:
+        (shutil.copy2 if keep else os.replace)(path, bad)
+        kept = f"a copy was kept as {bad.name}" + ("; the well-formed entries stay switched off." if keep else " and the list starts empty.")
+    except OSError:
+        kept = "it could not be set aside" + ("; the well-formed entries stay switched off." if keep else ", so the list starts empty.")
+    log.alert("module control", f"the list of switched-off modules {why}; {kept}")
 
 
 def _write(entries: Dict[str, dict]) -> None:
@@ -114,153 +74,32 @@ def _write(entries: Dict[str, dict]) -> None:
         os.replace(tmp, path)
     except OSError as exc:
         _mem.update(entries)
-        log.warning("module control", f"could not write {path.name}: {exc}. The module is off for this "
-                                      f"session only.")
+        log.warning("module control", f"could not write {path.name}: {exc}. The switched-off list is kept for this session only.")
 
 
-def signature(spec) -> str:
-    """Changes when the module's code does: that is what "repaired" means."""
-    mod = sys.modules.get(spec.source)
-    where = getattr(mod, "__file__", "") or ""
-    base = Path(where).parent
-    parts = []
-    if where and base.is_dir():
-        for p in sorted(base.rglob("*.py")):
-            if "tests" in p.parts or "__pycache__" in p.parts:
-                continue
-            try:
-                st = p.stat()
-            except OSError:
-                continue
-            parts.append(f"{p.name}:{st.st_mtime_ns}:{st.st_size}")
-    return "|".join(parts)
-
-
-def remember_loaded(spec) -> None:
-    """Called when a module is imported: the code this process is actually running."""
-    _loaded.setdefault(spec.id, signature(spec))
-
-
-def quarantined(specs: Iterable = ()) -> Dict[str, dict]:
-    """{module id: {reason, when}} for modules still quarantined. One whose code has changed since
-    it failed is released here, and said."""
-    by_id = {s.id: s for s in specs}
+def hold(module_id: str, reason: str) -> bool:
+    """Switch a module off after it failed a run, until the person turns it back on. -> whether it was newly held."""
     with _lock:
         entries = _read()
-        kept = {}
-        for mid, entry in entries.items():
-            spec = by_id.get(mid)
-            if spec is not None and entry.get("sig"):
-                now = signature(spec)
-                # Repaired = the code on disk changed AND this process has loaded it. Edited but not
-                # restarted still runs the old code, which would only fail again.
-                if entry["sig"] != now and _loaded.get(mid, now) == now:
-                    log.info("module control", f"{mid} was changed since it failed: trying it again.")
-                    continue
-                if entry["sig"] != now:
-                    entry = {**entry, "restart": True}
-            kept[mid] = entry
-        if kept != entries:
-            _write(kept)
-    return kept
-
-
-def quarantine(spec, reason: str) -> None:
-    with _lock:
-        entries = _read()
-        if spec.id in entries:
-            return
-        entries[spec.id] = {"reason": str(reason)[:400], "when": time.strftime("%Y-%m-%d %H:%M"),
-                            "sig": _loaded.get(spec.id) or signature(spec)}
+        if module_id in entries:
+            return False
+        entries[module_id] = {"reason": str(reason)[:400], "when": time.strftime("%Y-%m-%d %H:%M")}
         _write(entries)
-    log.alert("module control", f"{spec.id} failed and is now OFF until it is repaired or you turn it "
-                                f"back on (Settings ▸ Modules): {reason}")
+    log.alert("module control", f"{module_id} failed and is now OFF until you turn it back on (Settings > Models & Pipeline): {reason}")
+    return True
+
+
+def held() -> Dict[str, dict]:
+    """{module id: {reason, when}} of every module switched off by a failure."""
+    with _lock:
+        return dict(_read())
 
 
 def release(module_id: str) -> bool:
     with _lock:
         entries = _read()
         if module_id not in entries:
-            return False
+            return True                          # not held: already on
         del entries[module_id]
         _write(entries)
-    return True
-
-
-def _transient(exc: BaseException) -> bool:
-    return any(t in type(exc).__name__ for t in _TRANSIENT) or "out of memory" in str(exc).lower()
-
-
-def fault(key: str, exc: BaseException) -> None:
-    """Called by core/patching.Dropped when a module's hook raised. Faults that are not the module's
-    (an interrupt, running out of memory) are left alone."""
-    if _transient(exc):
-        return
-    mid = key[len("funui."):].split(".")[0] if key.startswith("funui.") else None
-    if not mid:
-        return
-    from . import registry
-    spec = registry.current().specs.get(mid)
-    if spec is not None and controllable(spec):
-        quarantine(spec, f"{type(exc).__name__}: {exc}")
-
-
-patching.on_fault = fault
-
-
-def start_failed(spec, exc: BaseException) -> None:
-    """A module that raised while installing or starting up for a run."""
-    if controllable(spec) and not _transient(exc) and not isinstance(exc, Unavailable):
-        quarantine(spec, f"{type(exc).__name__}: {exc}")
-
-
-# --- what a run uses -------------------------------------------------------
-
-
-def partition(specs: Iterable, settings) -> Tuple[List, List[str]]:
-    """(kept, notes): `specs` without the ones the project turned off or that are quarantined."""
-    specs = list(specs)
-    off, everything = off_by_project(settings), all_off(settings)
-    from . import registry
-    known = {s.id for s in specs} | set(registry.current().specs)        # the list passed in is filtered (traits, capability); "loaded" is the registry
-    for gone in sorted(off - known):                  # a saved "turn this module off" for a module that is no longer loaded
-        log.once(f"stale_off:{gone}", log.WARNING, "FunUI modules",
-                 f"{gone!r} is turned off in this project's settings, but no module with that id is loaded: ignored")
-    held = quarantined(specs)
-    kept, notes = [], []
-    for spec in specs:
-        if controllable(spec):
-            if spec.id in off or everything:
-                notes.append(f"{spec.id}: " + ("off -- all enhancements are disabled" if all_off(settings) else "turned off for this project"))
-                continue
-            if spec.id in held:
-                notes.append(f"{spec.id}: OFF -- it failed on {held[spec.id].get('when', '?')} "
-                             f"({held[spec.id].get('reason', '')}). "
-                             + ("It has been edited since: restart the backend to try it again, or turn it back on "
-                                "in Settings ▸ Modules." if held[spec.id].get("restart")
-                                else "Turn it back on in Settings ▸ Modules."))
-                continue
-        kept.append(spec)
-    return kept, notes
-
-
-def skipped(settings) -> set:
-    """Module ids whose own values are not checked or used: off for the project, or quarantined."""
-    from . import registry
-    specs = registry.current().specs
-    held = quarantined(specs.values())
-    return {i for i in off_by_project(settings) | set(held) if i in specs and controllable(specs[i])}
-
-
-def fingerprint() -> str:
-    """Part of a node's cache key: a module going into or out of quarantine changes what a run does."""
-    from . import registry
-    return ",".join(sorted(quarantined(registry.current().specs.values())))
-
-
-def state(specs: Iterable) -> Dict[str, dict]:
-    """What the Modules panel shows: {id: {controllable, quarantine?}} for every module."""
-    specs = list(specs)
-    held = quarantined(specs)
-    return {s.id: {"controllable": controllable(s), **({"quarantine": held[s.id]} if s.id in held else {})}
-            for s in specs}
+        return module_id not in _read()          # false when the file could not be changed: the module is still off

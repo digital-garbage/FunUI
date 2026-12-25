@@ -107,8 +107,9 @@ test("ratedIn lists the run ids of a project's renders and takes, and counts its
 });
 
 test("Clear saved ratings asks first, forgets each clip of this project, and removes the labels", async () => {
-  const sent = [], project = rated();
-  const app = { project: { project, edit: (fn) => fn(project) }, api: { tasteKeys: async () => ({ keys: [] }),
+  const sent = [], shot = [], project = rated();
+  const app = { project: { project, edit: (fn) => fn(project), editFor: async (id, fn) => fn(project) }, api: { tasteKeys: async () => ({ keys: [] }),
+    rateShotCamera: async (id) => { shot.push(id); return {}; },
     rateTaste: async (id, rating, axis) => { sent.push([id, rating, axis]); return {}; } } };
   const page = taste(app)();
   document.body.append(page.node);
@@ -120,6 +121,7 @@ test("Clear saved ratings asks first, forgets each clip of this project, and rem
   const confirm = document.querySelectorAll(".cx-modal-foot button")[1];
   confirm.click(); await tick(); await tick(); await tick();
   assert.deepEqual(sent.map((x) => x.join(",")).sort(), ["p0,,", "p1,,"]);
+  assert.deepEqual(shot.sort(), ["p0", "p1"], "the shot camera forgets what it learned from each clip too");
   assert.equal(project.scenes[0].rating, "");
   assert.deepEqual(project.scenes[0].rated, {});
   assert.equal(project.scene_variants.a[0].rating, "");

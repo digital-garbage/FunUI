@@ -1,16 +1,12 @@
-// This tab's identity to ComfyUI, and its socket.
+// This tab's identity to the backend, and its socket.
 //
-// The id is REMEMBERED, because ComfyUI addresses progress and results to the
+// The id is REMEMBERED, because the backend addresses progress and results to the
 // client that queued the run: a reload with a new id hears nothing about the
 // generation already in flight -- the run continues, the GPU time is spent, and
 // the app sits there saying Ready.
 //
-// Remembered per TAB, not per browser. ComfyUI keys its socket table by this
-// id and evicts the old entry when a new socket arrives with the same one
-// (`self.sockets.pop(sid, None)` on connect), so two tabs sharing an id means
-// the second tab silently takes the first tab's updates -- the first freezes
-// mid-progress while the GPU carries on. Worse, the socket's `finally` pops
-// that id again on close, so closing the dead tab disconnects the live one.
+// Remembered per TAB, not per browser: a run belongs to the tab that queued it,
+// and two tabs with one id would both take it for theirs.
 // sessionStorage is exactly the right lifetime: it survives a reload of this
 // tab, which is what reattach needs, and does not reach another tab.
 //
@@ -22,16 +18,18 @@ import { openSocket } from "./envelope.js";
 
 const KEY = "funui.client-id";
 
+let lone = null;
 export function clientId() {
   try {
     const kept = window.sessionStorage.getItem(KEY);
     if (kept) return kept;
   } catch { /* private mode: a fresh id per load, which still works */ }
 
+  if (lone) return lone;
   const fresh = (globalThis.crypto && globalThis.crypto.randomUUID)
     ? globalThis.crypto.randomUUID()
     : `funui-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-  try { window.sessionStorage.setItem(KEY, fresh); } catch { /* not fatal */ }
+  try { window.sessionStorage.setItem(KEY, fresh); } catch { lone = fresh; }          // nowhere to keep it: the same one for as long as this page lives
   return fresh;
 }
 
@@ -39,6 +37,23 @@ export function clientId() {
 export function connect(id) {
   const scheme = window.location.protocol === "https:" ? "wss:" : "ws:";
   return openSocket(`${scheme}//${window.location.host}/fun/api/run/events?clientId=${encodeURIComponent(id)}`);
+}
+
+/** A run entry of the server, in the words the page reattaches with. */
+const found = (item, running) => {
+  const extra = item.extra || {};
+  return { promptId: item.id, running, sceneId: extra.funui_scene_id || null,
+           sceneIds: Array.isArray(extra.funui_scene_ids) ? extra.funui_scene_ids : [],
+           projectId: extra.funui_project_id || null, ...(extra.funui_made ? { made: extra.funui_made } : {}) };
+};
+
+/** A run whose page was closed, going on or finished meanwhile: it is this page's from here on, so its result still reaches its clip. Or null. */
+export async function leftFor(id, { fetch: doFetch = globalThis.fetch, base = "" } = {}) {
+  try {
+    const response = await doFetch(`${base}/fun/api/run/left`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ client: id }) });
+    const item = response.ok ? await response.json() : null;
+    return item && item.id ? found(item, item.state !== "queued") : null;
+  } catch { return null; }
 }
 
 /**
@@ -64,10 +79,7 @@ export async function queuedFor(id, { fetch: doFetch = globalThis.fetch, base = 
   for (const [half, running] of [[body.running, true], [body.pending, false]]) {
     for (const item of half || []) {
       if (!item || item.client !== id || !item.id) continue;
-      const extra = item.extra || {};
-      return { promptId: item.id, running, sceneId: extra.funui_scene_id || null,
-               sceneIds: Array.isArray(extra.funui_scene_ids) ? extra.funui_scene_ids : [],
-               projectId: extra.funui_project_id || null };
+      return found(item, running);
     }
   }
   return null;

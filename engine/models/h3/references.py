@@ -6,6 +6,7 @@ to 17k + 5 frames and the text encoder sees a clip at 2 frames a second.
 """
 
 import math
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -13,22 +14,18 @@ from typing import List, Optional
 
 import torch
 
+from shared.kinds import kind_of
+from shared.pictures import square
+
+from . import BASELINE
+
 CANVAS_MULTIPLE = 32
 BASE_SHORT_EDGE = 768
 MAX_PIXELS = 768 * 1344
 REF_IMAGE_SHORT_EDGE = 2048
 FPS = 24
 AUDIO_RATE = 32000
-MAX_IMAGES, MAX_VIDEOS, MAX_AUDIOS = 9, 3, 3
-IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".tif", ".tiff"}
-VIDEO_SUFFIXES = {".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v"}
-AUDIO_SUFFIXES = {".wav", ".mp3", ".flac", ".ogg", ".m4a", ".aac", ".opus"}
-
-
-def kind_of(path, default="image"):
-    """image, video or audio, by the file's name (`default` when the name says nothing)."""
-    suffix = Path(str(path)).suffix.lower()
-    return "video" if suffix in VIDEO_SUFFIXES else "audio" if suffix in AUDIO_SUFFIXES else "image" if suffix in IMAGE_SUFFIXES else default
+MAX_IMAGES, MAX_VIDEOS, MAX_AUDIOS = (BASELINE["defaults"]["references"][kind] for kind in ("image", "video", "audio"))
 
 
 def sniff(path) -> str:
@@ -86,7 +83,7 @@ def _ffmpeg() -> str:
 
 def load_audio(path) -> Optional[torch.Tensor]:
     """The file's sound as [1, 2, L] stereo at 32 kHz in -1..1, or None when it has none."""
-    run = subprocess.run([_ffmpeg(), "-loglevel", "error", "-i", str(path), "-vn", "-ac", "2", "-ar", str(AUDIO_RATE), "-f", "f32le", "-"],
+    run = subprocess.run([_ffmpeg(), "-loglevel", "error", "-i", str(path), "-vn", "-af", "aresample=first_pts=0", "-ac", "2", "-ar", str(AUDIO_RATE), "-f", "f32le", "-"],
                          capture_output=True)
     if run.returncode != 0 or not run.stdout:
         return None
@@ -94,25 +91,63 @@ def load_audio(path) -> Optional[torch.Tensor]:
     return wave.T.unsqueeze(0).contiguous()
 
 
-def load_video(path, max_frames: int) -> torch.Tensor:
-    """The clip at 24 frames a second as [N, H, W, 3] in 0..1, at most `max_frames` frames."""
+def clip_size(w: int, h: int):
+    """The size a reference clip is used at: the model's canvas for its shape, never larger than the clip itself."""
+    cw, ch = adapt_canvas(w, h)
+    if w * h < cw * ch:
+        cw, ch = max(CANVAS_MULTIPLE, round(w / CANVAS_MULTIPLE) * CANVAS_MULTIPLE), max(CANVAS_MULTIPLE, round(h / CANVAS_MULTIPLE) * CANVAS_MULTIPLE)
+    return cw, ch
+
+
+def load_video(path, max_frames: int, fit=None) -> torch.Tensor:
+    """The clip at 24 frames a second as [N, H, W, 3] in 0..1, at most `max_frames` frames. `fit(width, height)` gives the size to bring each
+    frame to while the clip is read, so a large clip never lies in memory at its full size."""
     probe = subprocess.run([shutil.which("ffprobe") or "ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
-                            "stream=width,height:stream_side_data=rotation", "-of", "json", str(path)], capture_output=True, text=True)
+                            "stream=width,height,sample_aspect_ratio:stream_side_data=rotation", "-of", "json", str(path)], capture_output=True, text=True)
     try:
         import json
         stream = json.loads(probe.stdout)["streams"][0]
-        w, h = int(stream["width"]), int(stream["height"])
+        w, h = square(int(stream["width"]), int(stream["height"]), stream.get("sample_aspect_ratio"))
         turned = any(abs(int(float(d.get("rotation", 0)))) % 180 == 90 for d in stream.get("side_data_list") or [])
         if turned:
             w, h = h, w                                    # ffmpeg turns a rotated clip upright; the frames come out at the turned size
     except (ValueError, KeyError, IndexError, TypeError):
         raise ValueError(f"{Path(str(path)).name} has no picture that can be read.")
-    run = subprocess.run([_ffmpeg(), "-loglevel", "error", "-i", str(path), "-an", "-vf", f"fps={FPS}", "-frames:v", str(int(max_frames)),
-                          "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True)
-    if run.returncode != 0 or not run.stdout:
+    import tempfile
+    from collections import deque
+    from concurrent.futures import ThreadPoolExecutor
+
+    import numpy as np
+    from PIL import Image
+    size = fit(w, h) if fit else (w, h)
+
+    def frame(raw):
+        im = np.frombuffer(raw, dtype=np.uint8).reshape(h, w, 3)
+        return im if size == (w, h) else np.asarray(Image.fromarray(im).resize(size, Image.LANCZOS))
+    workers = max(1, min(8, os.cpu_count() or 1))
+    out, waiting = [], deque()
+    with tempfile.TemporaryFile() as said, ThreadPoolExecutor(workers, thread_name_prefix="funui-clip") as pool:
+        run = subprocess.Popen([_ffmpeg(), "-loglevel", "error", "-i", str(path), "-an", "-vf", f"fps={FPS},scale={w}:{h}", "-frames:v", str(int(max_frames)),
+                                "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=said)
+        try:
+            while len(raw := run.stdout.read(w * h * 3)) == w * h * 3:
+                waiting.append(pool.submit(frame, raw))
+                if len(waiting) > 2 * workers:                       # a few frames at full size at a time, not the whole clip
+                    out.append(waiting.popleft().result())
+            out += [f.result() for f in waiting]
+            run.stdout.close()
+            code = run.wait()
+        finally:
+            if run.poll() is None:
+                run.kill()
+                run.wait()
+    if code != 0 or not out:
         raise ValueError(f"{Path(str(path)).name} could not be read as a video.")
-    data = torch.frombuffer(bytearray(run.stdout), dtype=torch.uint8)
-    return data.reshape(-1, h, w, 3).float() / 255.0
+    frames = torch.empty(len(out), size[1], size[0], 3)
+    for i, im in enumerate(out):
+        frames[i] = torch.from_numpy(im.copy())
+        out[i] = None
+    return frames.div_(255.0)
 
 
 def plan(items, frame_count: int, width: int, height: int, mode: str = "match", load=None) -> dict:
@@ -135,11 +170,8 @@ def plan(items, frame_count: int, width: int, height: int, mode: str = "match", 
         presented.append({"type": "image", "data": resized})
         blocks.append({"kind": "image", "frames": resized, "latent_h": th // 16, "latent_w": tw // 16})
     for it in videos:
-        frames = (load or load_video)(it["path"], frame_count)
-        vh, vw = frames.shape[1], frames.shape[2]
-        cw, ch = adapt_canvas(vw, vh)
-        if vw * vh < cw * ch:
-            cw, ch = max(CANVAS_MULTIPLE, round(vw / CANVAS_MULTIPLE) * CANVAS_MULTIPLE), max(CANVAS_MULTIPLE, round(vh / CANVAS_MULTIPLE) * CANVAS_MULTIPLE)
+        frames = load(it["path"], frame_count) if load else load_video(it["path"], frame_count, clip_size)
+        cw, ch = clip_size(frames.shape[2], frames.shape[1]) if load else (frames.shape[2], frames.shape[1])
         frames = resize(frames, cw, ch)[:frame_count]
         n = frames.shape[0]
         if n < 5:
@@ -164,13 +196,47 @@ def plan(items, frame_count: int, width: int, height: int, mode: str = "match", 
     return {"items": presented, "blocks": blocks}
 
 
+def shrink_blocks(blocks, ratio: float):
+    """The picture blocks of a plan at `ratio` of their size per side (to the canvas multiple), for a first stage on a smaller picture; clips and sounds
+    are left out. -> [block] in the same order as the pictures."""
+    out = []
+    for b in blocks:
+        if b["kind"] != "image":
+            continue
+        h, w = b["frames"].shape[1], b["frames"].shape[2]
+        nw, nh = (max(CANVAS_MULTIPLE, round(w * ratio / CANVAS_MULTIPLE) * CANVAS_MULTIPLE),
+                  max(CANVAS_MULTIPLE, round(h * ratio / CANVAS_MULTIPLE) * CANVAS_MULTIPLE))
+        out.append({"kind": "image", "frames": resize(b["frames"], nw, nh), "latent_h": nh // 16, "latent_w": nw // 16})
+    return out
+
+
+def _mask(block, z):
+    """The block's codec-pruning mask (a finished mask or a future of one) as bool [token frames, rows, columns], checked against the latent `z`; None when it has none."""
+    keep = block.get("keep")
+    if keep is None:
+        return None
+    if hasattr(keep, "result"):
+        keep = keep.result()
+    if keep is None:
+        return None
+    want = (z.shape[2], z.shape[3] // 2, z.shape[4] // 2)
+    if tuple(keep.shape) != want:
+        raise ValueError(f"the codec pruning mask of a reference is {tuple(keep.shape)} tokens, its latent is {want}")
+    return keep
+
+
 def encode_blocks(blocks, encode_video, encode_audio) -> List[dict]:
-    """The DiT's reference blocks. encode_video([N,H,W,3]) -> latent [1,24,T,h,w]; encode_audio([1,2,L]) -> latent [1,32,2,T]; either may be None."""
+    """The DiT's reference blocks. encode_video([N,H,W,3]) -> latent [1,24,T,h,w]; encode_audio([1,2,L]) -> latent [1,32,2,T]; either may be None.
+    A block with a "keep" (a codec pruning mask, or a future of one) gives its block the same "keep"."""
     out = []
     for b in blocks:
         if b["kind"] == "image":
             if encode_video is not None:
-                out.append({"kind": "image", "latent_h": b["latent_h"], "latent_w": b["latent_w"], "latent": encode_video(b["frames"])})
+                z = encode_video(b["frames"])
+                made = {"kind": "image", "latent_h": b["latent_h"], "latent_w": b["latent_w"], "latent": z}
+                if _mask(b, z) is not None:
+                    made["keep"] = _mask(b, z)
+                out.append(made)
         elif b["kind"] == "video":
             if encode_video is None:
                 continue
@@ -179,8 +245,11 @@ def encode_blocks(blocks, encode_video, encode_audio) -> List[dict]:
             if b.get("sound") is not None and encode_audio is not None:
                 audio = encode_audio(b["sound"])
                 rt = audio.shape[-1]
-            out.append({"kind": "video_audio" if rt else "video", "latent_t": z.shape[2], "latent_h": b["latent_h"], "latent_w": b["latent_w"],
-                        "ref_audio_t": rt, "latent": z, "audio_latent": audio})
+            made = {"kind": "video_audio" if rt else "video", "latent_t": z.shape[2], "latent_h": b["latent_h"], "latent_w": b["latent_w"],
+                    "ref_audio_t": rt, "latent": z, "audio_latent": audio}
+            if _mask(b, z) is not None:
+                made["keep"] = _mask(b, z)
+            out.append(made)
         elif encode_audio is not None:
             audio = encode_audio(b["sound"])
             out.append({"kind": "audio", "ref_audio_t": audio.shape[-1], "audio_latent": audio})

@@ -13,7 +13,7 @@ def test_geometry_runs_flips_then_crop_then_fit():
 
 def test_fill_crops_to_the_canvas_instead_of_letterboxing():
     assert effects.geometry({"fit": "fill"}, 320, 180)[-2:] == [
-        "scale=320:180:force_original_aspect_ratio=increase", "crop=320:180"]
+        "scale=320:180:force_original_aspect_ratio=increase:out_color_matrix=smpte170m:out_range=tv", "crop=320:180"]
 
 
 def test_crop_is_clamped_and_even():
@@ -32,11 +32,11 @@ def test_a_junk_effect_value_is_not_set_not_a_crash(junk):
     assert any(x.startswith("zoompan") for x in vf)       # the zoom itself still runs on defaults
 
 
-def test_filters_order_reverse_geometry_fps_zoom_blur_fade():
+def test_filters_order_geometry_fps_reverse_zoom_blur_fade():
     vf = effects.clip_filters({"reverse": True, "zoom": "out", "blur": 0.1, "fade_in": 0.5, "fade_out": 0.5},
                               160, 120, 25.0, 2.0)
     names = [x.split("=")[0] for x in vf]
-    assert names.index("reverse") < names.index("scale") < names.index("fps") < names.index("zoompan") \
+    assert names.index("scale") < names.index("fps") < names.index("reverse") < names.index("zoompan") \
         < names.index("gblur") < names.index("fade")
     assert vf[-2:] == ["format=yuv420p", "setsar=1"]
     assert "fade=t=out:st=1.500:d=0.500" in vf
@@ -46,6 +46,7 @@ def test_reverse_too_long_is_refused_in_words_not_rendered_forwards():
     with pytest.raises(ValueError, match="every frame in memory"):
         effects.clip_filters({"reverse": True}, 160, 120, 25.0, 60.0)
     assert effects.reverse_refusal(10, 25) is None
+    assert effects.reverse_refusal(30, 25, (1920, 1080)) is None and "3840x2160" in effects.reverse_refusal(30, 25, (3840, 2160))
 
 
 def test_the_zoom_ramp_clamps_to_the_clip_and_matches_its_expression():
@@ -56,3 +57,9 @@ def test_the_zoom_ramp_clamps_to_the_clip_and_matches_its_expression():
     assert effects.zoom_scale_at("out", {}, 0, 40) == pytest.approx(1.15)
     assert effects.zoom_scale_at("none", {}, 5, 40) == 1.0
     assert "if(lt(on," in effects.zoompan_z("in", {}, 40)
+
+
+def test_zoom_out_ramps_down_in_a_straight_line_like_the_preview():
+    from modules.output.render import effects
+    expr = effects.zoompan_z("out", {"zoom_ratio": 0.15, "zoom_frames": 10}, 40)
+    assert "1.150000-0.150000*(on-0)/10" in expr

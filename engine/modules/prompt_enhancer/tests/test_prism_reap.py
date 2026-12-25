@@ -37,3 +37,33 @@ def test_stop_all_ends_what_this_process_started(tmp_path, monkeypatch):
     prism._remember(proc.pid)
     prism.stop_all()
     assert proc.poll() is not None and prism._RUNNING == [] and prism._owners() == []
+
+
+def test_the_engine_gives_the_card_back_only_when_nothing_is_writing():
+    from engine.modules.prompt_enhancer import engine as eng
+    e = eng.Engine()
+    assert e.yield_card() is False                           # nothing loaded: nothing freed
+    e.model = object()
+    place = e.turns.take()[0]                                # a request is being served
+    e.turns.wait(place)
+    assert e.yield_card() is False and e.model is not None
+    e.turns.release(place)
+    assert e.yield_card() is True and e.model is None
+
+
+def test_a_server_that_is_garbage_collected_while_the_list_is_written_does_not_hang_the_process(tmp_path, monkeypatch):
+    """Python may collect a dropped server at any line, also inside the writing of the list, and closing it writes the list too."""
+    import threading
+    monkeypatch.setattr(prism, "PIDFILE", str(tmp_path / "servers.json"))
+    dumps, inside = prism.json.dumps, []
+
+    def collected_meanwhile(rows):
+        if not inside:
+            inside.append(1)
+            prism._forget(222)
+        return dumps(rows)
+    monkeypatch.setattr(prism.json, "dumps", collected_meanwhile)
+    done = threading.Thread(target=prism._remember, args=(111,), daemon=True)
+    done.start()
+    done.join(10)
+    assert not done.is_alive() and inside and [r["pid"] for r in prism._owners()] == [111]

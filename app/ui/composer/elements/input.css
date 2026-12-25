@@ -7,11 +7,14 @@
 }
 .cx-input-md { height: var(--ctl-h-lg); padding: 0 var(--ctl-pad-x-md); font-size: var(--fs-4); }
 .cx-input-sm { height: var(--ctl-h-md); padding: 0 var(--ctl-pad-x-sm); font-size: var(--fs-5); }
+.cx-input { text-overflow: ellipsis; }          /* long text is cut at the end until the field is clicked; then it moves with the caret */
 .cx-input:hover:not(:disabled), .cx-textarea:hover:not(:disabled) { border-color: var(--line-hover); }
 .cx-input:disabled, .cx-textarea:disabled, .cx-select:disabled { opacity: var(--disabled-opacity); }
 .cx-input::placeholder, .cx-textarea::placeholder { color: var(--faint); }
 
 .cx-number { font-variant-numeric: tabular-nums; }
+.cx-number-long { appearance: textfield; -moz-appearance: textfield; padding-inline-end: var(--sp-3); }          /* no arrows: one up or down means nothing in a seed, and their room is needed */
+.cx-number-long::-webkit-inner-spin-button, .cx-number-long::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 .cx-number-wrap { display: inline-flex; align-items: center; gap: var(--sp-2); width: 100%; }
 .cx-unit { font-size: var(--fs-6); color: var(--muted); }
 
@@ -41,8 +44,18 @@
 
 .cx-search { appearance: none; }
 .cx-search::-webkit-search-cancel-button { filter: grayscale(1) opacity(.6); }
+.cx-filter-search { position: relative; }
+.cx-filter-search .cx-search { padding-inline-end: var(--ctl-h-md); }
+.cx-filter-search .cx-search::-webkit-search-cancel-button { display: none; }
+.cx-filter-clear {
+  position: absolute; inset-block: 0; inset-inline-end: 0; width: var(--ctl-h-md);
+  display: grid; place-items: center; border: 0; background: transparent;
+  color: var(--muted); cursor: pointer;
+}
+.cx-filter-clear[hidden] { display: none; }
+.cx-filter-clear:hover { color: var(--text); }
 
-.cx-filter { display: flex; flex-direction: column; gap: var(--sp-3); min-width: var(--field-min-w); }
+.cx-filter { display: flex; flex-direction: column; gap: var(--sp-3); min-width: var(--field-min-w); overflow-wrap: anywhere; }
 /* filterList always builds its own search box, which is right everywhere it
    is the ONLY way to narrow the list -- and wrong stacked under a search box
    that already re-queries the server on every keystroke: two boxes doing the

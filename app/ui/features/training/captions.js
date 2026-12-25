@@ -1,5 +1,6 @@
 // Captions as tags, the same rules as the server's modules/training/lora/captions.py.
 
+export const MAX = 20000;        // characters a caption keeps, as on the server
 export const splitTags = (text) => {
   const seen = new Set(), out = [];
   for (const part of String(text ?? "").replace(/\n/g, ",").split(",")) {
@@ -8,7 +9,7 @@ export const splitTags = (text) => {
   }
   return out;
 };
-export const joinTags = (tags) => splitTags((tags || []).join(", ")).join(", ").slice(0, 4000);
+export const joinTags = (tags) => splitTags((tags || []).join(", ")).join(", ").slice(0, MAX);
 
 const same = (a, b) => String(a).split(/\s+/).filter(Boolean).join(" ").toLowerCase() === String(b).split(/\s+/).filter(Boolean).join(" ").toLowerCase();
 /** The comma separated pieces of a caption as typed: trimmed, no empties, nothing dropped or reworded. */
@@ -19,7 +20,7 @@ export function addTags(caption, tags) {
   const have = parts(caption);
   const fresh = splitTags((tags || []).join(", ")).filter((t) => !have.some((h) => same(t, h)));
   const text = String(caption ?? "").trimEnd().replace(/,+$/, "").trimEnd();
-  return (text ? [text, ...fresh] : fresh).join(", ").slice(0, 4000);
+  return (text ? [text, ...fresh] : fresh).join(", ").slice(0, MAX);
 }
 
 /** Every tag with how many captions hold it, most common first. */
@@ -48,7 +49,7 @@ export function bulk(items, op, tag, to, ids) {
     else if (op === "remove" && has) tags = tags.filter((t) => !same(t, tag));
     else if (op === "replace" && has) tags = tags.map((t) => (same(t, tag) ? to : t));
     else continue;
-    const text = tags.join(", ").slice(0, 4000);
+    const text = tags.join(", ").slice(0, MAX);
     if (text !== item.caption) { item.caption = text; changed += 1; }
   }
   return changed;

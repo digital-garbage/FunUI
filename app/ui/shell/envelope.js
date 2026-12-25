@@ -14,6 +14,7 @@ const Q = utf8("q"), R = utf8("r"), W = utf8("w");
 const STATIC = ["/fun/app/", ENDPOINT];                 // the page's own files are plain: nothing in them is said by the person
 const NO_BODY = new Set([101, 204, 205, 304]);
 const EMPTY = new Uint8Array(0);
+class BrokenOff extends EnvelopeError {}                  // the connection ended in the middle of an answer
 
 /** The decrypted messages of an answer, as they arrive. */
 async function* messages(reader, cipher) {
@@ -27,7 +28,7 @@ async function* messages(reader, cipher) {
       buf = buf.subarray(4 + size);
     }
     const { value, done } = await reader.read();
-    if (done) { if (buf.length) throw new EnvelopeError("a message is cut short"); return; }
+    if (done) { if (buf.length) throw new BrokenOff("a message is cut short"); return; }
     buf = buf.length ? concat(buf, value) : value;
   }
 }
@@ -36,7 +37,7 @@ async function* messages(reader, cipher) {
 async function unwrap(outer, cipher) {
   const reader = outer.body ? outer.body.getReader() : new Response(await outer.arrayBuffer()).body.getReader();
   const it = messages(reader, cipher), head = await it.next();
-  if (head.done) throw new EnvelopeError("the answer was empty");
+  if (head.done) throw new BrokenOff("the answer was empty");
   const meta = JSON.parse(fromUtf8(head.value));
   const body = NO_BODY.has(meta.s) ? null : new ReadableStream({
     async pull(controller) {
@@ -65,10 +66,19 @@ export function createEnvelope({ cipher = new Cipher(), plainFetch, origin = glo
     if (!wrapped(url)) return plainFetch(input, init);
     const wire = await pack(request.clone());
     const outer = await plainFetch(ENDPOINT, { method: "POST", body: wire, headers: { "Content-Type": "application/octet-stream" }, signal: request.signal, keepalive: request.keepalive && wire.length < 60000, cache: "no-store", credentials: "same-origin" });
-    // Only an envelope answer is wrapped (200, octet-stream). Anything else came from something that does not take the
-    // address (an older server, a proxy that refuses or rewrites the body): plain requests from here on, this one again.
+    // Only an envelope answer is wrapped (200, octet-stream). A gateway's own error (5xx) says nothing about the address: it is
+    // handed on as the answer, and the next request is wrapped as before. Sending this one again could do it twice.
+    if (outer.status >= 500) return outer;
+    // Anything else came from something that does not take the address (an older server, a proxy that refuses or rewrites the
+    // body): plain requests from here on, this one again.
     if (outer.status !== 200 || !/octet-stream/.test(outer.headers.get("content-type") || "")) { off = true; return plainFetch(input, init); }
-    try { return await unwrap(outer, cipher); } catch (err) { if (err instanceof EnvelopeError) { off = true; return plainFetch(input, init); } throw err; }
+    try { return await unwrap(outer, cipher); } catch (err) {
+      if (!(err instanceof EnvelopeError)) throw err;
+      if (!(err instanceof BrokenOff)) off = true;          // changed on the way: plain requests from here on
+      // The server took this one already. Only a request that changes nothing is asked again.
+      if (request.method !== "GET" && request.method !== "HEAD") throw new TypeError("the answer of the server could not be read");
+      return plainFetch(input, init);
+    }
   }
 
   /** A form upload with progress (fetch cannot report bytes sent) -> {ok, status, json()} */

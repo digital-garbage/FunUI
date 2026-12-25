@@ -107,17 +107,23 @@ test("settings that hang on another switch follow it and are greyed out while it
     return find;
   };
   const off = await grey({ enabled: false });
-  assert.equal(off("From the backend's list"), true); assert.equal(off("Send everything into chat"), true);
-  const noChat = await grey({ enabled: true });
+  assert.equal(off("From the backend's list"), false, "the model can be picked, downloaded and loaded with the enhancer off");
+  assert.equal(off("Send everything into chat"), false, "the Chat tab works with the enhancer off");
+  assert.equal(off("Rewrites"), true); assert.equal(off("Pass the rating"), true); assert.equal(off("Use the picture"), true);
+  const ready = await grey({ enabled: false, encoder_file: "g.safetensors" });
+  for (const name of ["Max tokens in Helper", "Helper temperature", "Enable thinking in Helper", "Temperature", "Thinking budget", "Context window (tokens)", "Reuse the unchanged start"]) assert.equal(ready(name), false, `${name} serves the Helper too`);
+  assert.equal(ready("Enable thinking on chat messages"), true, "no conversation, so no chat to think in");
+  const noChat = await grey({ enabled: true, encoder_file: "g.safetensors" });
   assert.equal(noChat("Send everything into chat"), false);
-  assert.equal(noChat("Summarise long conversations"), true); assert.equal(noChat("Pass the rating"), true); assert.equal(noChat("Context window (tokens)"), true);
-  assert.equal(noChat("Conversation, Gemma 4"), true); assert.equal(noChat("Comments"), false); assert.equal(noChat("Rewrite instructions"), false);
-  const chat = await grey({ enabled: true, to_chat: true, compact: false, greedy: true });
+  assert.equal(noChat("Summarise long conversations"), false, "the Helper's own conversation is shortened too"); assert.equal(noChat("Pass the rating"), true);
+  assert.equal(noChat("Conversation, Gemma 4"), true); assert.equal(noChat("Comment button"), true); assert.equal(noChat("Enable thinking on comments"), true); assert.equal(noChat("Rewrite instructions"), false);
+  const chat = await grey({ enabled: true, to_chat: true, compact: false, greedy: true, encoder_file: "g.safetensors" });
   assert.equal(chat("Summarise long conversations"), false); assert.equal(chat("Pass the rating"), false);
   assert.equal(chat("Context window (tokens)"), true);       // summarising is off
-  assert.equal(chat("Conversation, Gemma 4"), false); assert.equal(chat("Comments"), true); assert.equal(chat("Rating line opening"), true);
-  assert.equal(chat("Chat answers"), true);                  // no model picked
-  assert.equal(chat("temperature"), true);                   // greedy: the dials are not used
+  assert.equal(chat("Conversation, Gemma 4"), false); assert.equal(chat("Comment button"), false); assert.equal(chat("Rating line opening"), true);
+  assert.equal((await grey({ enabled: true, to_chat: true }))("Chat answers"), true, "no model picked");
+  assert.equal(chat("Temperature"), true);                   // greedy: the first four dials are not used
+  assert.equal(chat("Repetition penalty"), false); assert.equal(chat("Seed"), true);       // the penalties still apply; the seed does not
 });
 
 test("downloaded models are listed in Load; checking one and pressing Load model picks and loads it, Delete asks first and removes only that model", async () => {
@@ -129,7 +135,7 @@ test("downloaded models are listed in Load; checking one and pressing Load model
   document.body.append(page.node);
   await new Promise((r) => setTimeout(r, 0));
   assert.match(page.node.textContent, /a\/big: 3\.0 GB \(loaded\)/);
-  const ld = () => [...page.node.querySelectorAll("details.cx-collapsible")].find((d) => d.querySelector("summary").textContent === "Load");
+  const ld = () => [...page.node.querySelectorAll("details.cx-inset-fold")].find((d) => d.querySelector(".cx-inset-name").textContent === "Engine model");
   ld().querySelectorAll('input[type="checkbox"]')[1].click();
   await new Promise((r) => setTimeout(r, 0));
   [...ld().querySelectorAll("button")].find((b) => b.textContent === "Load model").click();
@@ -223,7 +229,7 @@ test("files of a repo are checkboxes, and every checked one goes into the model 
   assert.deepEqual(saved.slice(-1), [{ inputs: { e: { engine_model: "o/m::a-2.gguf" } } }]);
 });
 
-test("Download and Load are collapsible lists of checkboxes with their own buttons; Load lists only what is downloaded", async () => {
+test("Download and Load are lists of checkboxes with their own buttons; Load lists only what is downloaded", async () => {
   const ps = { slots: () => [{ id: "e", node: "FunUIEnhancePrompt", inputs: { enabled: true, engine_model: "a/b::q8.gguf" } }], currentValues: () => ({ engine_model: "a/b::q8.gguf" }), ensureLoaded: async () => {}, save: async () => {}, subscribe: () => () => {} };
   const api = { enhancerEngine: async () => ({ phase: "idle" }), enhancerEncoders: async () => ({ files: [], families: [] }), enhancerRuns: async () => ({ runs: [] }), enhancerDefaults: async () => ({}),
     enhancerEngineFiles: async () => ({ files: [{ name: "q4.gguf", size: 2 ** 30 }, { name: "q8.gguf", size: 2 ** 31 }] }),
@@ -231,11 +237,10 @@ test("Download and Load are collapsible lists of checkboxes with their own butto
   const page = enhance({ dom: createDom(), pipeline: ps, api }, () => {});
   document.body.append(page.node);
   await new Promise((r) => setTimeout(r, 10));
-  const [dl, ld] = [...page.node.querySelectorAll("details.cx-collapsible")].filter((d) => /^(Download|Load)$/.test(d.querySelector("summary").textContent));
-  assert.equal(dl.querySelectorAll('input[type="checkbox"]').length, 2);
-  assert.equal(ld.querySelectorAll('input[type="checkbox"]').length, 1);
-  assert.ok([...dl.querySelectorAll("button")].some((b) => b.textContent === "Download"));
-  assert.ok([...ld.querySelectorAll("button")].some((b) => b.textContent === "Load model"));
+  const model = [...page.node.querySelectorAll("details.cx-inset-fold")].find((d) => d.querySelector(".cx-inset-name").textContent === "Engine model");
+  assert.equal(model.querySelector(".cx-inset-sum").textContent, "b · not loaded");
+  const order = [...model.querySelectorAll('input[type="checkbox"], button:not(.cx-hintmark)')].map((n) => (n.type === "checkbox" ? n.closest("label, .cx-check-row, .cx-checkrow").textContent.trim() : n.textContent));
+  assert.match(order.join(" | "), /^q4\.gguf \(1\.0 GB\) \| q8\.gguf \(2\.0 GB\), downloaded \| Download \| a\/b__q8: 2\.0 GB \| Load model/);
 });
 
 test("a busy counter ticking on the engine line updates that line only, so a field being edited is never rebuilt", async () => {
@@ -262,7 +267,7 @@ test("the Load list shows every downloaded model, whatever repo is typed, and Lo
   const page = enhance({ dom: createDom(), pipeline: ps, api }, () => {});
   document.body.append(page.node);
   await new Promise((r) => setTimeout(r, 20));
-  const ld = [...page.node.querySelectorAll("details.cx-collapsible")].find((d) => d.querySelector("summary").textContent === "Load");
+  const ld = [...page.node.querySelectorAll("details.cx-inset-fold")].find((d) => d.querySelector(".cx-inset-name").textContent === "Engine model");
   assert.equal(ld.querySelectorAll('input[type="checkbox"]').length, 2);
   const dl = [...page.node.querySelectorAll("button")].find((b) => b.textContent === "Download");
   assert.equal(dl.disabled, false);                                                // a load is running, a download may still start
@@ -279,4 +284,68 @@ test("a repo with a single file still lists it in Download", async () => {
   document.body.append(page.node);
   await new Promise((r) => setTimeout(r, 20));
   assert.match(page.node.textContent, /only\.gguf \(1\.0 GB\)/);
+});
+
+test("a load that wants something installed asks first, and only a yes lets the backend install it", async () => {
+  const ps = { slots: () => [{ id: "e", node: "FunUIEnhancePrompt", inputs: {} }], ensureLoaded: async () => {}, save: async () => {}, subscribe: () => () => {} };
+  const allowed = [];
+  const api = { enhancerEngine: async () => ({ phase: "error", message: "needs permission", install_needed: { what: "llama-cpp-python", source: "a/b" } }),
+    enhancerEngineAllowInstall: async () => { allowed.push(1); return {}; }, enhancerEncoders: async () => ({ files: [], families: [] }), enhancerDefaults: async () => ({}), enhancerRuns: async () => ({ runs: [] }) };
+  const page = enhance({ dom: createDom(), pipeline: ps, api }, () => {});
+  document.body.append(page.node);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.match(document.body.textContent, /Install on the backend\?/);
+  assert.match(document.body.textContent, /llama-cpp-python/);
+  assert.equal(allowed.length, 0, "nothing is allowed before the person answers");
+  const yes = [...document.body.querySelectorAll("button")].find((b) => /^Install/.test(b.textContent.trim()));
+  assert.ok(yes, "an Install choice is offered");
+  yes.click();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(allowed.length, 1);
+});
+
+test("every group says its main choice while it is closed, and stays as the person left it when the page redraws", async () => {
+  let inputs = { enabled: true, engine_model: "o/m::a.gguf", scope: "own", to_chat: true, precision: "fp8", shortcuts: "Fox\nHarbour", notes_prompt: "Mine", thinking_comments: false, thinking_helper: false }, heard;
+  const ps = { slots: () => [{ id: "e", node: "FunUIEnhancePrompt", inputs }], currentValues: () => ({}), ensureLoaded: async () => {}, save: async () => {}, subscribe: (fn) => { heard = fn; return () => {}; } };
+  const api = { enhancerEngine: async () => ({ phase: "ready", message: "x" }), enhancerEncoders: async () => ({ files: [], families: [] }), enhancerRuns: async () => ({ runs: [] }), enhancerDefaults: async () => ({}) };
+  const page = enhance({ dom: createDom(), pipeline: ps, api }, () => {});
+  document.body.append(page.node);
+  await new Promise((r) => setTimeout(r, 20));
+  const folds = () => [...page.node.querySelectorAll("details.cx-inset-fold")], says = () => Object.fromEntries(folds().map((d) => [d.querySelector(".cx-inset-name").textContent, d.querySelector(".cx-inset-sum").textContent]));
+  assert.deepEqual(says(), { "Engine model": "m · ready", Speed: "fp8", "Main settings": "Only my own text", Thinking: "Chat", Picture: "The scene's references, else its frames", Reference: "2 shortcuts", "System prompts": "1 of 17 changed",
+    Conversation: "On", Helper: "Temperature 0.3", "Last rewrite": "Nothing yet" });
+  const speed = folds().find((d) => d.textContent.startsWith("Speed"));
+  speed.open = true; speed.dispatchEvent(new window.Event("toggle"));
+  inputs = { ...inputs, precision: "auto" }; heard();
+  assert.equal(says().Speed, "Automatic");
+  assert.equal(folds().find((d) => d.textContent.startsWith("Speed")).open, true);
+});
+
+// A declined install is not asked again by the status poll: only pressing Load model asks again.
+// (Covered by the askedFor rule in followInstall: Cancel keeps it until install_needed goes away.)
+
+test("every system prompt the model may change has a field, and what needs the chat stands under its switch", async () => {
+  const { RULE_LABELS } = await import("../../shell/editrequest.js");
+  const ps = { slots: () => [{ id: "e", node: "FunUIEnhancePrompt", inputs: { enabled: true } }], ensureLoaded: async () => {}, save: async () => {}, subscribe: () => () => {} };
+  const api = { enhancerEngine: async () => ({ phase: "idle" }), enhancerEncoders: async () => ({ files: [], families: [] }), enhancerDefaults: async () => ({}), enhancerRuns: async () => ({ runs: [] }) };
+  const page = enhance({ dom: createDom(), pipeline: ps, api }, () => {});
+  const fields = [...page.node.querySelectorAll("textarea")].map((t) => t.getAttribute("aria-label"));
+  for (const label of Object.values(RULE_LABELS)) assert.ok(fields.includes(label), label);
+  const text = page.node.textContent, order = ["Pass the rating", "Comment button", "Ask why when I dislike a render", "Summarise long conversations"].map((w) => text.indexOf(w));
+  assert.ok(order.every((at, i) => at >= 0 && (!i || at > order[i - 1])), JSON.stringify(order));
+});
+
+test("the closed Engine model group names the model that serves when another one is typed", async () => {
+  const inputs = { enabled: true, engine_model: "o/model-B" };
+  const ps = { slots: () => [{ id: "e", node: "FunUIEnhancePrompt", inputs }], currentValues: () => ({}), ensureLoaded: async () => {}, save: async () => {}, subscribe: () => () => {} };
+  const says = async (engine) => {
+    const api = { enhancerEngine: async () => engine, enhancerEncoders: async () => ({ files: [], families: [] }), enhancerRuns: async () => ({ runs: [] }), enhancerDefaults: async () => ({}) };
+    const page = enhance({ dom: createDom(), pipeline: ps, api }, () => {});
+    document.body.append(page.node);
+    await new Promise((r) => setTimeout(r, 10));
+    return [...page.node.querySelectorAll("details.cx-inset-fold")].find((d) => d.querySelector(".cx-inset-name").textContent === "Engine model").querySelector(".cx-inset-sum").textContent;
+  };
+  assert.equal(await says({ phase: "ready", source: "o/model-A::q8.gguf", message: "x" }), "model-A · ready, model-B · not loaded");
+  assert.equal(await says({ phase: "ready", source: "o/model-B", message: "x" }), "model-B · ready");
+  assert.equal(await says({ phase: "idle", source: "" }), "model-B · not loaded");
 });

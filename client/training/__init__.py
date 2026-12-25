@@ -45,6 +45,9 @@ def find(src: dict):
     kept = None if src.get("subfolder") else _result_file(str(src.get("filename") or ""))
     if kept is not None:
         return Path(kept)
+    own = store.kept(src)
+    if own is not None:
+        return own
     from core.video_pipe import comfy_path
     path = comfy_path(src.get("filename"), src.get("subfolder") or "", src.get("type") or "output")
     return Path(path) if path and Path(path).is_file() else None
@@ -72,11 +75,13 @@ def _bad(why, status=400):
     return web.json_response({"why": why}, status=status)
 
 
-def register(table, base: str, result_file=None) -> None:
+def register(table, base: str, result_file=None, on_backend=lambda: None) -> None:
+    """`on_backend()`: whether the connected backend has the add-on; None when that is not known."""
     global _result_file
     if result_file is not None:
         _result_file = result_file
     base = base + "/api/m/training_lora"
+    store.forget_unused()
     from core import projects, shortcuts
 
     def expand(t):
@@ -88,7 +93,8 @@ def register(table, base: str, result_file=None) -> None:
     @table.get(base + "/state")
     async def _state(_req):
         from core import addons
-        return web.json_response({"enabled": addons.enabled("lora_training"), "uses": USES, "algorithms": list(ALGORITHMS),
+        there = await off(on_backend)                          # the training runs there, so that is where the add-on has to be
+        return web.json_response({"enabled": addons.enabled("lora_training") if there is None else there, "uses": USES, "algorithms": list(ALGORITHMS),
                                   "labels": list(store.LABELS), "rated_labels": rated.LABEL_TITLES})
 
     @table.get(base + "/sets")
@@ -101,7 +107,7 @@ def register(table, base: str, result_file=None) -> None:
             body = await req.json()
             name = str(body.get("name") or "")
             if not store.valid_name(name):
-                return _bad("A set's name is letters, numbers, spaces, - and _ (up to 60).")
+                return _bad("A set's name is Latin letters (a to z), digits, spaces, dots, - and _, up to 60, and begins with a letter or digit.")
             return web.json_response(store.create(name))
         except (ValueError, TypeError, AttributeError) as exc:
             return _bad(str(exc))
@@ -117,7 +123,9 @@ def register(table, base: str, result_file=None) -> None:
         if not store.valid_name(name):
             return _bad("That is not a set name.")
         try:
-            return web.json_response(store.save(name, await req.json()))
+            doc = store.save(name, await req.json())
+            await off(store.keep, doc["items"], find)
+            return web.json_response(doc)
         except (ValueError, TypeError) as exc:
             return _bad(str(exc))
 
@@ -134,12 +142,8 @@ def register(table, base: str, result_file=None) -> None:
         try:
             body = await req.json()
             entries = body.get("entries")
-            for entry in entries if isinstance(entries, list) else []:           # a file added without words is captioned with the prompt it was made from
-                src = store.clean_src(entry.get("src")) if isinstance(entry, dict) else None
-                if src and not str(entry.get("caption") or "").strip():
-                    path = find(src)
-                    entry["caption"] = rated.embedded_prompt(path) if path else ""
             doc, added = store.add(name, entries)
+            await off(store.keep, doc["items"], find)
         except (ValueError, TypeError, AttributeError) as exc:
             return _bad(str(exc))
         return web.json_response({"set": doc, "added": added})
@@ -168,11 +172,12 @@ def register(table, base: str, result_file=None) -> None:
         parts = [p for p in (include or "main").split(",") if p in rated.INCLUDE]
         found = rated.scan(docs, expand, shortcuts.resolve_variables, parts)
         here = [(r, find({"kind": "output", **r["media"]})) for r in found]
+        paths = {id(r): p for r, p in here if p}                                 # a rating is not a video: only results still on this computer
         out = []
-        for r, path in [(r, p) for r, p in here if p]:                           # a rating is not a video: only results still on this computer
+        for r in rated.once([r for r, p in here if p]):
+            path = paths[id(r)]
             doubtful = not rated.is_this_video(r, path)
-            made_from = rated.embedded_prompt(path)
-            r = {**r, "prompt_text": made_from, "caption": rated.prompt_caption(made_from, doc_of.get(r["project"]), parts, expand, shortcuts.resolve_variables)}
+            r = {**r, "caption": rated.prompt_caption(r["prompt_text"], doc_of.get(r["project"]), parts, expand, shortcuts.resolve_variables)}
             out.append({**r, "doubtful": doubtful})
         if want:
             out = [r for r in out if r["label"] == want]
@@ -228,14 +233,22 @@ def register(table, base: str, result_file=None) -> None:
         for item in [i for i in doc["items"] if not isinstance(ids, list) or i["id"] in ids]:
             path = find(item["src"])
             if path is not None:
-                targets.append((item["id"], path))
+                targets.append((item["id"], path, item.get("name")))
         options = {k: body[k] for k in ("general", "character", "characters", "blocked", "limit") if k in body}
-        started = taggers.autotag(tagger, targets, options, lambda p: frames.picture(p))
+        if isinstance(options.get("limit"), float) and options["limit"] == options["limit"]:
+            options["limit"] = int(options["limit"])
+        started = taggers.autotag(tagger, targets, options, lambda p: frames.picture(p), name, "replace" if body.get("mode") == "replace" else "add")
         return web.json_response({"started": started, "total": len(targets)})
 
     @table.get(base + "/autotag")
     async def _autotag_state(_req):
         return web.json_response(dict(taggers.job))
+
+    @table.post(base + "/autotag/taken")
+    async def _autotag_taken(_req):
+        """The editor has put the results into the set: a page opened later does not do it again."""
+        taggers.job["taken"] = True
+        return web.json_response({"ok": True})
 
     @table.post(base + "/autotag/cancel")
     async def _autotag_cancel(_req):

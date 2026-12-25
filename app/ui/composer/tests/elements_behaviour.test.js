@@ -203,7 +203,7 @@ test("filterList filters on label and hint, and reports a pick", () => {
     onChange: (id) => { picked = id; },
     items: [
       { id: "a", label: "bong_tangent", hint: "validated" },
-      { id: "b", label: "karras", hint: "2.3 era" },
+      { id: "b", label: "karras", hint: "more steps at the end" },
     ],
   }));
   const search = f.node.querySelector("input");
@@ -213,6 +213,24 @@ test("filterList filters on label and hint, and reports a pick", () => {
 
   f.node.querySelector(".cx-filter-row").click();
   assert.equal(picked, "a");
+});
+
+test("filterList: a search without a match says so, an empty list says its own words", () => {
+  const list = (items) => mount(composer.filterList.md({ items, query: "zzz", empty: "No shortcuts yet." })).node.querySelector(".cx-filter-empty").textContent;
+  assert.equal(list([{ id: "a", label: "Anna" }]), "Nothing matches");
+  assert.equal(list([]), "No shortcuts yet.");
+});
+
+test("autocomplete opens nothing for a box that is not on the page any more", () => {
+  const box = document.createElement("textarea");
+  composer.autocomplete.default({ input: box, source: () => [{ label: "one" }], onPick() {} });
+  const lists = () => document.querySelectorAll(".cx-autocomplete").length;
+  box.value = "o"; box.dispatchEvent(new window.Event("input"));
+  assert.equal(lists(), 0);
+  document.body.append(box); box.dispatchEvent(new window.Event("input"));
+  assert.equal(lists(), 1);
+  box.remove(); box.dispatchEvent(new window.Event("input"));
+  assert.equal(lists(), 0);
 });
 
 test("filterList filters on keywords too, though it never draws them", () => {
@@ -314,7 +332,7 @@ test("range thumbs cannot pass each other", () => {
   assert.ok(from <= to, `from ${from} must not exceed to ${to}`);
 });
 
-// --- regressions found by the adversarial pass ------------------------------
+// --- regressions ------------------------------
 
 test("finishing a busy spell does not re-enable a button that was disabled", () => {
   // busy and disabled are independent reasons a button cannot be clicked.
@@ -784,4 +802,34 @@ test("a held spinner interrupted by a redraw (with Chromium's blur on removal) s
   assert.equal(state, 16);
   assert.equal(box().value, "16");
   region.node.remove();
+});
+
+test("an icon button keeps its glyph when told the same icon again, so a click in progress is not lost", () => {
+  const b = mount(composer.iconButton.sm({ icon: "play", label: "Play" }));
+  const first = b.node.firstChild;
+  b.setIcon("play");
+  assert.equal(b.node.firstChild, first);
+  b.setIcon("pause");
+  assert.notEqual(b.node.firstChild, first);
+});
+
+test("a busy button keeps its parts in place: the ring stands where the icon was, or after the words", () => {
+  const icon = composer.button.sm({ icon: "clapper", label: "Render" }), words = composer.button.sm({ label: "Check" });
+  icon.setBusy(true); words.setBusy(true);
+  assert.deepEqual([...icon.node.children].map((n) => n.classList[0]), ["cx-btn-spin", "cx-btn-label"]);
+  assert.deepEqual([...words.node.children].map((n) => n.classList[0]), ["cx-btn-label", "cx-btn-spin"]);
+  icon.setBusy(false); words.setBusy(false);
+  assert.deepEqual([...icon.node.children].map((n) => n.classList[0]), ["cx-btn-icon", "cx-btn-label"]);
+  assert.equal(words.node.querySelector(".cx-btn-spin"), null);
+});
+
+test("a number shown with fewer decimals keeps its own digits until it is changed", () => {
+  const said = [], n = composer.number.md({ label: "Starts at", value: 31 / 6, precision: 2, onChange: (v) => said.push(v) });
+  document.body.append(n.node);
+  assert.equal(n.node.value, "5.17");
+  n.node.focus(); n.node.blur();
+  assert.deepEqual([said, n.value], [[], 31 / 6]);
+  n.node.value = "5.2"; n.node.dispatchEvent(new window.Event("change"));
+  assert.deepEqual([said, n.node.value], [[5.2], "5.2"]);
+  n.node.remove();
 });

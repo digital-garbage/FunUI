@@ -1,22 +1,26 @@
 // Generate / Selected / Stop: queue generated units one after another and put each result on its clips.
 import { composer as c } from "../../composer/composer.js";
-import { isGenerative, isVideoClip, genUnitId, unitRoot, effFrames, effFps } from "../../shell/scenes.js";
+import { isGenerative, isVideoClip, genUnitId, isSubclip, unitOf, unitRoot, effFps, effFrames, orderedScenes, sceneNo } from "../../shell/scenes.js";
+import { dropMedia } from "../../shell/edits.js";
+import { partsOf, pickTake, renderFor, takesOf } from "../../shell/takes.js";
 import { QUEUED, RUNNING } from "../../shell/run.js";
-import { jobsRunning, onJobs, stopJobs } from "../../shell/renders.js";
-import { inPlace } from "../../shell/place.js";
-import { buildInputs, rolesAt } from "./inputs.js";
+import { jobsRunning, keyOf, onJobs, sameTake, stopJobs, takeAt, untouched } from "../../shell/renders.js";
+import { inPlace, noteLast } from "../../shell/place.js";
+import { modelRate } from "../../shell/frame_grid.js";
+import { buildInputs, rolesAt, textsBefore } from "./inputs.js";
 import { offer } from "../../shell/actions.js";
 import { names } from "../../shell/bin.js";
 import { showCompare } from "./compare.js";
 import { brief } from "./brief.js";
+import { plainly } from "../../shell/plainly.js";
 
 const MAX_TAKES = 24;
-const expand = (body) => fetch("/fun/api/prompt/expand", { method: "POST", headers: { "Content-Type": "application/json" },
-  body: JSON.stringify({ ...body, seed: Math.floor(Math.random() * 2 ** 31) || 1 }) }).then((r) => (r.ok ? r.json() : null));
+const WAITING = "funui.generate-waiting";       // {pid, units}: the scenes of a Generate that this page has not started yet
+// `commit`: a real run, so the shortcut revolver moves on to its next replacement
+export const expand = (body) => fetch("/fun/api/prompt/expand", { method: "POST", headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ ...body, commit: true, seed: Math.floor(Math.random() * 2 ** 31) || 1 }) }).then((r) => (r.ok ? r.json() : null));
 
-/** The render a scene gets from its unit's one clip: a cut half plays from where its half begins. */
-export const renderFor = (sc, p, media, unitSec, promptId, text) => ({ media, ...(promptId ? { promptId } : {}), ...(typeof text === "string" ? { text } : {}), inSec: (sc.cut_offset_frames || 0) / effFps(sc, p),
-  ...((sc.frames_mode || "project") === "project" ? { durationSec: unitSec } : {}) });
+export { renderFor };
 
 export default {
   id: "generate",
@@ -25,37 +29,56 @@ export default {
   setup({ host, app }) {
     const p = app.project, g = app.generate;
     let said = false;
+    const modName = (id) => { const m = app.pipeline.modulesById && app.pipeline.modulesById()[id]; return (m && m.title) || id; };          // the name the Settings page shows, not the internal id
     const tell = (text) => { if (!text) return; said = true; c.toast.warn({ text }); };       // no words, no toast: an empty one read as a message gone missing
+    let failure = null;                                 // why the last run ended early: stays in the corner card until it is closed or the next run starts
+    let failed = null;                                  // its title and words, to add what the failure cost
+    const fail = (title, text) => { said = true; failed = [title, text]; failure = c.notice.post({ id: "generation-failed", tone: "danger", title, text, onClose: () => { failure = null; } }); };
+    let late = null;                                    // the last run that was reported lost: its result still goes on its clips if it comes after all
     let current = 0;                                    // the scene being queued: a refusal said meanwhile names it
-    g.on("say", (t) => tell(t && (current ? `Scene ${current}: ${t}` : t))); g.on("warn", tell);
-    g.on("hold", () => { held = true; draw(); }); g.on("release", () => { held = false; draw(); });   // while the page asks ComfyUI whether a run is already going          // the pipeline check's refusals: said where the person is looking
-    let busy = false, stopped = false, held = false;
+    g.on("say", (t) => { const says = plainly(t); if (says && current) fail(`Scene ${current} was not started`, says); else tell(says); });          // a refusal stays until it is read
+    const warned = new Set();                            // said once per Generate, not once per scene; it is no reason why nothing ran, so `said` stays as it is
+    g.on("warn", (text) => { if (text && !warned.has(text)) { warned.add(text); c.toast.warn({ text }); } });
+    g.on("hold", () => { held = true; draw(); }); g.on("release", () => { held = false; draw(); });   // while the page asks the backend whether a run is already going          // the pipeline check's refusals: said where the person is looking
+    let busy = false, checking = false, stopped = false, held = false, lastStop = 0, tools = 0, toolKinds = [], toolWaits = "";          // tools: Upscale and Interpolate jobs the backend side still runs, also for a page that was reloaded meanwhile
+    const blocked = () => (app.backendHold && app.backendHold.text) || "";       // the backend installs an add-on or restarts: nothing new starts
 
-    const record = (pid, unit, image, frames, promptId, text) => { app.lastRun.n += 1; return p.editFor(pid, (pr) => {
-      const group = pr.scenes.filter((s) => genUnitId(s) === unit);
+    const record = (pid, unit, image, frames, promptId, text, expandedText, rate, seed, parts = {}, trims = {}) => { app.lastRun.n += 1; return p.addMadeTo(pid, (pr, copy) => {
+      const of = typeof unit === "function" ? unit(pr) : unit;
+      const group = pr.scenes.filter((s) => genUnitId(s) === of);
       if (!group.length) return false;
-      const secs = (frames || group.reduce((t, s) => t + effFrames(s, pr), 0) - (group.length - 1)) / (pr.frame_rate || 25);   // as queued, not as the project reads now
+      const secs = (frames || group.reduce((t, s) => t + effFrames(s, pr), 0) - (group.length - 1)) / (rate || pr.frame_rate || 25);   // as queued, not as the project reads now; at the rate the model makes
       const media = { filename: image.filename, subfolder: image.subfolder || "", type: image.type || "output" };
       const head = group.find((s) => !(s.cut_offset_frames > 0)) || group[0];
       const takes = ((pr.scene_variants ||= {})[head.id] ||= []);        // every render stays as a take: the one that was on the clip keeps its rating
       const was = (pr.scene_renders || {})[head.id];
-      const sameTake = (t) => was && (was.promptId ? t.promptId === was.promptId : t.media.filename === (was.media || {}).filename);
-      const old = was && was.media && takes.find(sameTake);
+      const old = was && was.media && takes[takeAt(takes, was)];
       if (old) Object.assign(old, { rating: head.rating || "", rated: head.rated || {} });
-      else if (was && was.media) takes.push({ media: was.media, ...(was.promptId ? { promptId: was.promptId } : {}), rating: head.rating || "", rated: head.rated || {}, ...(was.durationSec ? { secs: was.durationSec } : {}), ...(was.text !== undefined ? { text: was.text } : {}) });       // a render from before takes is a take too
-      takes.push({ media, ...(promptId ? { promptId } : {}), rating: "", secs, ...(typeof text === "string" ? { text } : {}) });       // the prompt that made it: what a rating of it is about
+      else if (was && was.media) takes.push({ media: was.media, ...(was.promptId ? { promptId: was.promptId } : {}), ...(Number.isInteger(was.seed) ? { seed: was.seed } : {}), rating: head.rating || "", rated: head.rated || {}, ...(was.durationSec ? { secs: was.durationSec } : {}), ...(was.expandedText !== undefined ? { expandedText: was.expandedText } : {}), ...(was.text !== undefined ? { text: was.text } : {}) });       // a render from before takes is a take too
+      const again = takes.find((t) => sameTake(t, { media, promptId }));          // the same request as an earlier take: the backend gave that take's video, so it is not a new one
+      if (again) { if (!copy) tell(`Nothing new was made: the seed and all settings are the same as for Take ${takesOf(pr, head).list.indexOf(again) + 1}, so that take is on the clip.`); }
+      else takes.push({ media, ...(promptId ? { promptId } : {}), ...(Number.isInteger(seed) ? { seed } : {}), rating: "", secs, ...(typeof text === "string" ? { text } : {}), ...(typeof expandedText === "string" ? { expandedText } : {}) });       // the prompt that made it: what a rating of it is about
       while (takes.length > MAX_TAKES) { const at = takes.findIndex((t) => !t.rating); takes.splice(at < 0 || at === takes.length - 1 ? 0 : at, 1); }       // the oldest unrated goes first; a rated take stays as long as anything else can go
+      let started;                                                        // where the clip began in its older render at the click: what was cut off since is cut off this one too
+      let moved = 0;                                                      // a part cut from another one while the video was being made lies as far off as that one did
       group.forEach((s) => {
-        (pr.scene_renders ||= {})[s.id] = renderFor(s, pr, media, secs, promptId, text);
-        if (!isVideoClip(s)) s.source_in = 0;
-        if (!(s.cut_offset_frames > 0)) Object.assign(s, { rating: "", rated: {} });       // a new render has not been rated yet      // a fresh render was made at this length: an earlier trim's window no longer applies
+        const planned = s.cut_offset_frames || 0, from = s.id in parts ? parts[s.id] : planned + moved;
+        moved = from - planned;
+        if (isSubclip(s)) s.cut_offset_frames = from;
+        (pr.scene_renders ||= {})[s.id] = renderFor(s, pr, media, secs, promptId, text, expandedText, seed, from);
+        if (s.id in trims) started = trims[s.id];
+        if (!isVideoClip(s)) {                                            // a fresh render was made at this length: a trim from before it no longer applies
+          const cut = started === undefined ? 0 : (s.source_in || 0) - started, room = secs - from / effFps(s, pr) - effFrames(s, pr) / effFps(s, pr);
+          s.source_in = Math.max(0, Math.min(cut, room + 0.05));
+        }
+        if (!(s.cut_offset_frames > 0)) Object.assign(s, again ? { rating: again.rating || "", rated: again.rated || {} } : { rating: "", rated: {} });       // a new render has not been rated yet
       });
       return true;
     }).catch(() => tell("The result could not be saved to its project.")); };
 
     const unwiredText = (unwired, left) => `${unwired} reference(s) did not fit this pipeline and are not used: ${(left || []).map((l) => `${names.get(l.id) || l.id} (looked for ${l.what ? `${l.what}, ${l.at.replace("assets.", "")}` : l.at.replace("assets.", "")}: ${l.why})`).join("; ")}.`;
     // `times` > 1: the same shots again, only the seed differing (the prompt's random picks are drawn once), so the takes can be compared.
-    // `once`: for a single run only - {seed} uses that seed on every seed input; onQueued runs once ComfyUI has taken (or refused) the run.
+    // `once`: for a single run only - seedOf(unit) says the seed for every seed input; onQueued runs once the backend has taken (or refused) the run.
     // This page's own upscale, or one the server still runs for a reloaded page or another tab.
     const upscaling = async () => {
       if (app.has && app.has.has("upscale.model")) return true;
@@ -64,46 +87,103 @@ export default {
       catch { return false; }       // a server that does not answer, or errs, is not "busy"
       finally { clearTimeout(timer); }
     };
+    /** What has to be asked before a run can start. -> whether it may; says why not. */
+    async function mayRun() {
+      if (blocked()) { tell(blocked()); return false; }
+      if (app.api.backend) {
+        try {
+          const backend = await app.api.backend();
+          if (backend && backend.phase === "reconnecting") { tell("The connection to the backend is being restored. Generate again when it is back."); return false; }
+          if (backend && backend.phase === "none") {
+            c.notice.post({ id: "connect-backend", tone: "warn", title: "Connect a backend", text: "A backend is needed to generate video. Connect one in Settings.", action: c.button.sm({ label: "Open backend settings", onClick: () => app.openSettings?.("remote") }) }).open(true);
+            return false;
+          }
+        } catch { /* the normal queue error explains a connection that cannot be checked */ }
+      }
+      if (p.gone) { tell("This project was deleted in another window, so a result would have no place to go. Open another one, or make a new one."); return false; }
+      if (busy) { tell("A run is already going: wait for it, or Stop it."); return false; }
+      if (await upscaling()) { tell("An upscale model is running. It shares the backend's model memory, so Generate when it has finished."); return false; }
+      if (busy) { tell("A run is already going: wait for it, or Stop it."); return false; }       // one that was started while the server was asked
+      return true;
+    }
+    // The scenes that still wait for their turn live in this page only: the page asks before it closes, and says it when it was closed all the same.
+    let waiting = 0;
+    const waits = (pid, units) => {
+      waiting = units.length;
+      try { if (units.length) sessionStorage.setItem(WAITING, JSON.stringify({ pid, units: [...new Set(units)] })); else sessionStorage.removeItem(WAITING); } catch { /* private mode: only the question before closing */ }
+    };
+    app.runner.waiting = () => waiting;
+    // A run belongs to the project of its click. While another one is open, the scenes that wait do not start: said at once, with the way back.
+    let runOf = null, aside = null;                     // {id, name}; its entry in the corner card
+    app.runner.elsewhere = () => (runOf && p.project && p.project.id !== runOf.id ? runOf.name : "");
+    app.runner.holds = (id) => Boolean(runOf && runOf.id === id);
+    app.runner.stop = () => { stopped = true; g.cancel(); };
+    const putAside = () => { const old = aside; aside = null; if (old) old.remove(); };
+    const sayAside = () => {
+      if (!app.runner.elsewhere() || !waiting || stopped) { putAside(); return; }
+      if (aside) return;
+      const { id, name } = runOf;
+      aside = c.notice.post({ id: "run-aside", tone: "warn", title: `“${name}” is still generating`, text: `${waiting === 1 ? "1 scene waits" : `${waiting} scenes wait`} for the one being made. ${waiting === 1 ? "It starts" : "They start"} only if “${name}” is open again by then.`,
+        action: c.button.sm({ label: "Open it again", onClick: () => p.open(id) }) });
+      aside.open(true);
+    };
+    let turn = null;                                    // {scene, left}: the scene a run of several is at
+    app.runner.turn = () => turn;
+    // Scenes of a Generate that never had their turn: said until it is closed or they are made, with the button that makes exactly these.
+    let owed = null;                                    // {units, note}
+    const notStarted = (pid, units, why, name = "") => {
+      if (owed) owed.note.remove();
+      const n = units.length;
+      const note = c.notice.post({ id: "run-owed", tone: "warn", title: `${name ? `“${name}”: ` : ""}${n === 1 ? "1 scene was" : `${n} scenes were`} not started`, text: why,
+        action: c.button.sm({ label: n === 1 ? "Generate it" : "Generate them", title: "Makes only the scenes that were not started", onClick: async () => {
+          if (!p.project || p.project.id !== pid) { try { await p.open(pid); } catch (err) { tell(`The project could not be opened: ${err.message}`); return; } }
+          if (p.project && p.project.id === pid) runUnits(unitsOf(p.scenes.filter((s) => units.includes(genUnitId(s)))));
+        } }), onClose: () => { owed = null; } });
+      owed = { units, note };
+      note.open(true);
+    };
+    const lostTurns = () => {
+      let was = null;
+      try { was = JSON.parse(sessionStorage.getItem(WAITING) || "null"); sessionStorage.removeItem(WAITING); } catch { /* as above */ }
+      if (was && Array.isArray(was.units) && was.units.length) notStarted(was.pid, was.units, "The page was closed or loaded again during Generate.");
+    };
     async function runUnits(units, times = 1, once = {}) {
-      if (busy) { tell("A run is already going: wait for it, or Stop it."); return; }
-      if (await upscaling()) { tell("An upscale model is running. It shares the backend's model memory, so Generate when it has finished."); return; }
-      if (busy) { tell("A run is already going: wait for it, or Stop it."); return; }       // a second click that came in while the server was asked
-      busy = true; stopped = false; draw();
-      const pid = p.project.id;
-      let made = 0;
-      said = false;
+      if (checking) return;                       // the click before this one is still being looked at
+      const pid = p.project && p.project.id;       // the project of the click: another one opened during the checks does not start in its place
+      checking = true; stopped = false; draw();
+      let may = false;
+      try { may = await mayRun() && !stopped; } finally { checking = false; if (!may) draw(); }
+      if (!may) return;
+      if (!p.project || p.project.id !== pid) { tell("Not started: another project was opened."); draw(); return; }
+      busy = true; draw();
+      if (owed && owed.units.every((u) => units.includes(u))) owed.note.remove();
+      runOf = { id: pid, name: p.project.name || "Untitled" };
+      let made = 0, moved = false, undone = [];
+      said = false; warned.clear();
+      if (failure) failure.remove();
+      failed = null;
       try {
         app.dom.blur();           // a field still being typed in commits first, however Generate was started
         await Promise.all((app.beforeRun || []).map((f) => f().catch(() => {})));      // an edit still on its way (the Story box) lands first
         // A project's pipeline still going in is the one this run uses, not the last one's.
         // a typed value is already live and is never waited on; only a pipeline still going in, or a node change, is
         const ready = app.pipeline.readyToRun || app.pipeline.settled;
-        if (ready && !(await ready())) { tell("Not started: this project's pipeline, or a node change in it, is still on its way. The backend is slow to answer; try again in a moment."); return; }
+        if (ready && !(await ready())) { tell("Not started: this project's pipeline, or a change to it, is still on its way. The backend is slow to answer; try again in a moment."); return; }
         if (app.pipelineOwned && !app.pipelineOwned()) { tell(`Not started: ${(app.pipelineWhy && app.pipelineWhy()) || "this project's pipeline is not loaded yet."}`); return; }
         // The pipeline as it is NOW, at the click: every shot of this run uses it, whatever is opened or edited meanwhile.
-        const frozen = structuredClone(app.pipeline.slots() || []);
+        const frozen = (once.slots || ((s) => s))(structuredClone(app.pipeline.slots() || []));
         if (times > 1 && !rolesAt(frozen, "generation.seed").length) { tell("This pipeline has no seed input the app controls, so the takes would all come out the same."); return; }
         // The project too: text, lengths and references edited after the click reach the next Generate, not this one's later shots.
         const snap = structuredClone(p.project);
-        // A picture deleted from the bin (in another project, or on another machine) is still named by id here: it would fail the run in ComfyUI.
+        // A picture deleted from the bin (in another project, or on another machine) is still named by id here: it would fail the run in the backend.
         const bin = await Promise.resolve().then(() => app.api.media()).then((r) => new Set((r.media || []).map((m) => m.id)), () => null);
-        const dead = (id) => bin && id && !bin.has(id);
-        const prune = (pr) => {
-          if (dead(pr.fixed_source_image)) pr.fixed_source_image = null;
-          const fx = pr.fixed_references || {}, deadFx = Object.keys(fx).filter(dead);      // a fixed slot whose picture is gone goes too, or every scene sends it
-          for (const id of deadFx) delete fx[id];
-          if (deadFx.length) pr.fixed_references = fx;
-          return pr.scenes.reduce((hit, s) => {
-            const had = dead(s.source_image) || (s.references || []).some(dead);
-            if (dead(s.source_image)) s.source_image = "";
-            if (had) s.references = (s.references || []).filter((r) => !dead(r));
-            return hit || had;
-          }, deadFx.length > 0);
-        };
-        if (prune(snap)) { tell("Some pictures this project used are no longer in the media bin; they were removed from their scenes."); p.edit(prune); }
+        const dead = (id) => Boolean(bin) && !bin.has(id);
+        const prune = (pr) => dropMedia(pr, dead);
+        if (prune(snap)) { tell("Some pictures this project used are no longer in the media bin; they were removed from their scenes."); p.addMade(prune); }
         const fixedSeed = times === 1 && p.pref("random_seed", true) === false;        // takes are compared across seeds: always fresh ones
         const drawn = new Map();
         const same = times > 1 ? (body) => { const key = JSON.stringify(body); if (!drawn.has(key)) drawn.set(key, expand(body)); return drawn.get(key); } : expand;
+        let ended = false;                                  // by Stop, here or in another window
         let told = false;                                   // the wait is said once per Generate
         const waitForUpscale = async () => {       // an Always upscale of the shot before may be running: the next shot waits for it
           while (!stopped && await upscaling()) {
@@ -111,96 +191,116 @@ export default {
             await new Promise((r) => setTimeout(r, 2000));
           }
         };
-        for (const unit of Array.from({ length: times }, () => units).flat()) {
+        const queue = Array.from({ length: times }, () => units).flat();
+        for (const [i, unit] of queue.entries()) {
           if (stopped) break;
+          waits(pid, queue.slice(i + 1)); undone = queue.slice(i);
+          turn = queue.length > 1 ? { scene: orderedScenes(snap).findIndex((s) => genUnitId(s) === unit) + 1, left: queue.length - i - 1 } : null;
           await waitForUpscale();
           if (stopped) break;
-          if (!p.project || p.project.id !== pid) { tell("Stopped: another project was opened."); break; }
+          if (!p.project || p.project.id !== pid) { moved = true; waiting += 1; break; }
           const root = unitRoot(snap, unit);
           const group = snap.scenes.filter((s) => genUnitId(s) === unit);
           if (!root || !p.project.scenes.some((s) => s.id === root.id)) continue;               // deleted since the click
           if (group.every((s) => s.excluded) || !isGenerative(root)) continue;                  // all left out, or not made by the model
           // The unit is made once at the length of its clips together (each cut adds one shared frame).
-          const frames = group.reduce((t, s) => t + effFrames(s, snap), 0) - (group.length - 1);
-          const { inputs, unwired, unusedPicture, left, noPrompt, notes, placed } = await buildInputs({ project: snap, scene: root, slots: frozen, expand: same, nodeInfo: app.api.wireTargets, frames, hooks: app.inputHooks, ...(Number.isInteger(once.seed) ? { seed: () => once.seed } : fixedSeed ? { seed: null } : {}), prefix: (app.promptPrefix || []).flatMap((f) => { try { return f(root, snap); } catch { return []; } }) });
+          const frames = group.reduce((t, s) => t + effFrames(s, snap), 0) - (group.length - 1), parts = partsOf(snap, unit), trims = Object.fromEntries(group.map((s) => [s.id, s.source_in || 0]));
+          const { inputs, expandedText, unwired, left, noPrompt, notes, placed } = await buildInputs({ project: snap, scene: root, slots: frozen, expand: same, frames, hooks: app.inputHooks, ...(once.wordsOf ? { words: once.wordsOf(unit, root) } : {}), ...(once.seedOf ? { seed: () => once.seedOf(unit) } : fixedSeed ? { seed: null } : {}), prefix: textsBefore(app, root, snap) });
           app.lastRun.typed = (root.text || "").trim();        // what a Chat comment made now would be about
           const seeded = rolesAt(frozen, "generation.seed")[0];
-          if (seeded) app.lastRun.seed = (inputs[seeded.slot.id] || {})[seeded.role.input] ?? (seeded.slot.inputs || {})[seeded.role.input];      // shown in ⏱ Sampler, to keep a liked one
+          const seed = seeded ? (inputs[seeded.slot.id] || {})[seeded.role.input] ?? (seeded.slot.inputs || {})[seeded.role.input] : undefined;
+          if (seeded) app.lastRun.seed = seed;      // shown in ⏱ Sampler, to keep a liked one
           if (stopped) break;
           if (noPrompt && !made) tell("This pipeline has no prompt input, so the scene text is not sent.");
           notes.forEach(tell);
           for (const x of placed || []) app.api.carryLog(pid, { scene_id: root.id, ...x }).catch(() => {});        // the Log records where a carried picture went; no toast
-          if (unusedPicture) tell(`The scene's picture (${names.get(unusedPicture) || unusedPicture}) is not used: this pipeline starts from a video, not a picture.`);
           if (unwired) tell(unwiredText(unwired, left));
           await waitForUpscale();       // asked again right before queueing: the shot's inputs took time to build
           if (stopped) break;
-          if (!p.project || p.project.id !== pid) { tell("Stopped: another project was opened."); break; }          // the wait can take minutes
-          // The page's own guard does not see another tab: ComfyUI's queue does. Asked per shot: between this run's shots it is empty.
+          if (!p.project || p.project.id !== pid) { moved = true; waiting += 1; break; }          // the wait can take minutes
+          // The page's own guard does not see another tab: the backend's queue does. Asked per shot: between this run's shots it is empty.
           if (app.api.projectQueued && (await app.api.projectQueued(pid))) { tell("This project already has a run in the backend's queue (another tab or window?). Wait for it, or Stop it there."); break; }
-          if (!p.project || p.project.id !== pid) { tell("Stopped: another project was opened."); break; }          // the queue answer can take seconds
+          if (!p.project || p.project.id !== pid) { moved = true; waiting += 1; break; }          // the queue answer can take seconds
           const done = g.waitForTerminal();             // listening before the run starts, so a fast one is not missed
           said = false;
-          current = snap.scenes.findIndex((s) => s.id === root.id) + 1;
-          const queued = await g.generate({ sceneId: root.id, projectId: pid, inputs, slots: frozen });
+          current = sceneNo(snap, root.id);
+          const queued = await g.generate({ sceneId: root.id, projectId: pid, inputs, slots: frozen, made: { frames, seed, rate: modelRate(frozen) || undefined, text: root.text || "", expandedText, parts, trims } });
           current = 0;
-          if (once.onQueued) await once.onQueued();
           if (!queued) {
             done.cancel();
-            const n = snap.scenes.findIndex((s) => s.id === root.id) + 1;          // which clip: in a run of several, the toast alone does not say
-            if (!said) tell(`Scene ${n} was not started: ${(g.run.state.error && g.run.state.error.message) || "could not queue the run. Is a backend connected, and is a run already going?"}`);
+            const n = sceneNo(snap, root.id);          // which clip: in a run of several, the toast alone does not say
+            if (!said) fail(`Scene ${n} was not started`, (g.run.state.error && g.run.state.error.message) || "The run could not be queued. Is a backend connected, and is a run already going?");
             break;
           }
           if (stopped) g.cancel();                      // Stop landed while this one was being queued
-          if (!made && (!app.hasModule || app.hasModule("taste"))) app.api.newTasteGeneration(g.run.state.promptId).catch(() => {});        // a run really started: the last run's unrated clips can no longer be paired with what it learned
+          if (!made && (!app.hasModule || app.hasModule("taste") || app.hasModule("attention_steering"))) app.api.newTasteGeneration(g.run.state.promptId).catch(() => {});        // a run really started: the last run's unrated clips can no longer be paired with what it learned
           made += 1;
           const end = await done;
-          if (end === g.CANCELLED) break;
+          if (end === g.CANCELLED) { ended = true; break; }
           const images = g.run.state.images;
-          if (end !== g.DONE) {                         // ComfyUI's own words: which node, and why
+          if (end !== g.DONE) {                         // the backend's own words: which module, and why
             const e = g.run.state.error;
-            tell(brief(e && e.message ? `Generation failed${e.node ? ` in ${e.node}` : ""}: ${e.message}` : "Generation failed. The log has the backend's message."));
+            late = { promptId: g.run.state.promptId, keep: (image, id) => record(pid, unit, image, frames, id, root.text || "", expandedText, modelRate(frozen), seed, parts, trims) };
+            fail(`Scene ${sceneNo(snap, root.id)}: generation failed${e && e.module ? ` in ${modName(e.module)}` : ""}`, brief((e && e.message) || "The log has the backend's message."));
+            if (e && e.held) tell(`${modName(e.module)} sits out from now on. Turn it back on in Settings > Models & Pipeline.`);
+            if (images.length && await record(pid, unit, images[images.length - 1], frames, g.run.state.promptId, root.text || "", expandedText, modelRate(frozen), seed, parts, trims)) tell("The part of the video finished before the failure is on the scene.");
             break;
           }
           if (!images.length) { tell("The backend finished without a result. Try again."); break; }
-          const kept = await record(pid, unit, images[images.length - 1], frames, g.run.state.promptId, root.text || "");       // the next shot may continue from this one: it must be on the clip first
-          if (kept === false) tell(`Scene ${snap.scenes.findIndex((s) => s.id === root.id) + 1} was removed while it was being made, so its result is not on the timeline. It is in the results folder as ${images[images.length - 1].filename}.`);
+          const kept = await record(pid, unit, images[images.length - 1], frames, g.run.state.promptId, root.text || "", expandedText, modelRate(frozen), seed, parts, trims);       // the next shot may continue from this one: it must be on the clip first
+          if (kept === false) tell(`Scene ${sceneNo(snap, root.id)} was removed while it was being made, so its result is not on the timeline. Undo brings the scene back with it. Its file is under Generated in Settings ▸ Generated & Output Files until FunUI starts again.`);
           snap.scene_renders = structuredClone(p.project.scene_renders || {});                       // ...and in what the next shot reads
         }
-        if (!made && !stopped && !said) tell("Nothing to generate: every scene is left out or a video clip.");
-      } finally { busy = false; draw(); }
+        if (waiting && !stopped && !ended) {                // the loop was left early: the scenes after it are not made, and that is said
+          const rest = waiting === 1 ? "The 1 scene after it was not started." : `The ${waiting} scenes after it were not started.`;
+          if (failed) fail(failed[0], `${failed[1]} ${rest}`);
+          else if (moved) {                                 // stays until it is read: the person is busy in the other project
+            said = true;
+            putAside();
+            notStarted(pid, [...new Set(undone)], "Another project was open when their turn came.", runOf.name);
+          } else tell(rest);
+        }
+        if (!made && !stopped && !said) tell(p.project && p.project.scenes.length ? "Nothing to generate: every scene is left out or a video clip." : "Nothing to generate yet: add a scene with “＋ Add” above the timeline and write its prompt.");
+      } finally { waits(pid, []); turn = null; runOf = null; putAside(); busy = false; draw(); }
     }
     app.runner.units = (units, times) => runUnits(units, times);
-    /** Quick A/B: the picked scene(s) once more with every enhancement off and the last run's seed, so the two clips differ only by the enhancements. Nothing stays changed afterwards. */
+    /** Quick A/B: the picked scene(s) once more with every enhancement off and the seed each one's clip was made with, so the two clips differ only by the enhancements. Nothing stays changed. */
     app.runner.quickAB = async () => {
-      const seed = app.lastRun && app.lastRun.seed;
       if (busy) { tell("A run is already going: wait for it, or Stop it."); return; }
-      if (!p.project || !Number.isInteger(seed)) { tell("Quick A/B needs a run to compare with: generate once first."); return; }
-      const units = unitsOf(pickedScenes());
-      if (!units.length) return;
+      if (!p.project) return;
       const headOf = (u) => { const g = p.project.scenes.filter((s) => genUnitId(s) === u); return g.find((s) => !(s.cut_offset_frames > 0)) || g[0]; };
-      const renderOf = (u) => { const h = headOf(u), r = h && (p.project.scene_renders || {})[h.id]; return r && r.media ? { media: r.media, key: r.promptId || r.media.filename } : null; };
-      const before = new Map(units.map((u) => [u, renderOf(u)]));
-      const was = app.pipeline.allOff();
-      let restored = was;
-      const restore = async () => { if (!restored) { restored = true; await app.pipeline.setAllOff(false); } };      // as soon as ComfyUI has the run: later edits are the person's again
-      try {
-        if (!was) { restored = false; await app.pipeline.setAllOff(true); }
-        await runUnits(units, 1, { seed, onQueued: restore });
-        const pairs = units.map((u) => [before.get(u), renderOf(u)]).filter(([b, a]) => b && a && b.key !== a.key).map(([b, a]) => ({ before: b.media, after: a.media }));
-        if (pairs.length) showCompare({ pairs, seed });
-      } finally { await restore().catch(() => tell("Enhancements could not be switched back on: use Enable enhancements on the wheel.")); }
+      const renderOf = (u) => { const h = headOf(u), r = h && (p.project.scene_renders || {})[h.id]; return r && r.media ? { media: r.media, render: r, seed: r.seed, scene: h.id } : null; };
+      const picked = unitsOf(pickedScenes()), before = new Map(picked.map((u) => [u, renderOf(u)]));
+      const units = picked.filter((u) => Number.isInteger((before.get(u) || {}).seed));
+      if (!units.length) { tell("Quick A/B needs a clip to compare with, and the seed it was made with: generate the scene once first."); return; }
+      const pid = p.project.id;
+      // The finished prompt of the clip too, while its text is unchanged: expanding it again may draw other variants, and then not only the enhancements differ.
+      const wordsOf = (u, root) => { const r = before.get(u).render; return typeof r.expandedText === "string" && r.text === (root.text || "") ? r.expandedText : undefined; };
+      await runUnits(units, 1, { seedOf: (u) => before.get(u).seed, wordsOf, slots: app.pipeline.plainRun });          // off in this run's own copy: the switches on the screen stay as they are
+      if (!p.project || p.project.id !== pid) return;
+      const pairs = units.map((u) => [before.get(u), renderOf(u)]).filter(([b, a]) => b && a && keyOf(b.media) !== keyOf(a.media));
+      const remade = (x, y) => (x.text !== undefined && x.text !== y.text) || (Boolean(x.durationSec && y.durationSec) && Math.abs(x.durationSec - y.durationSec) > 0.05);
+      const back = (some) => p.edit((pr) => some.forEach(({ was: b }) => {
+        const sc = pr.scenes.find((s) => s.id === b.scene), at = sc ? takeAt(takesOf(pr, sc).list, b.render) : -1;
+        if (at >= 0) pickTake(pr, sc, at);
+      }));
+      // The clip as the model made it, where it is still among the takes: an upscale or interpolation afterwards is not what is compared.
+      const rawOf = (b) => { if (untouched(b.media)) return b.media; const t = ((p.project.scene_variants || {})[b.scene] || []).find((x) => x.media && b.render.promptId && x.promptId === b.render.promptId && untouched(x.media)); return t ? t.media : b.media; };
+      if (pairs.length) showCompare({ pairs: pairs.map(([b, a]) => ({ was: b, scene: sceneNo(p.project, b.scene), before: rawOf(b), worked: !untouched(rawOf(b)), swapped: rawOf(b) !== b.media, after: a.media, seed: b.seed, changed: remade(b.render, a.render) })), back });
+      else if (g.run.state.phase === g.DONE) tell("Quick A/B: with the enhancements off the model made the very same video, so there is nothing to compare.");
     };
-    /** One run for the Training window: the pipeline as it is, its LoRA loader pointed at `lora`, the picked scene (else the first one) and the project's own settings.
+    /** One run for the Training window: the pipeline as it is, the LoRA module set to try only `lora`, the picked scene (else the first one) and the project's own settings.
      *  Nothing is put on the timeline; resolves to {image} or {error}. */
-    app.runner.preview = async ({ lora, strength = 1 }) => {
+    /** One run with the LoRA being trained and nothing else in the LoRA module. `wanted()`: asked again right before the run is queued; `onQueued`: from then on Stop ends this run. */
+    app.runner.preview = async ({ lora, strength = 1, seed, wanted = () => true, onQueued = () => {} }) => {
       if (await upscaling()) return { busy: true, error: "An upscale model is running. It shares the backend's model memory, so the preview waits for it." };
       if (busy || held || g.state().phase === QUEUED || g.state().phase === RUNNING) return { busy: true, error: "A run is already going: the preview waits for it." };       // after the wait: a Generate may have started meanwhile
       if (!p.project) return { error: "Open a project first: the preview uses its settings." };
-      const frozen = structuredClone(app.pipeline.slots() || []);
-      const slot = frozen.find((s) => s.node === "FunUILoraLoader" && !s.bypassed) || frozen.find((s) => s.node === "FunUILoraLoader");
-      if (!slot) return { error: "This pipeline has no LoRA loader to try the LoRA in. Add one in Models & Pipeline." };
+      const frozen = app.pipeline.keepOn ? app.pipeline.keepOn(structuredClone(app.pipeline.slots() || []), "lora") : structuredClone(app.pipeline.slots() || []);       // also while the module, or every enhancement, is off: a preview without the LoRA shows nothing
+      const slot = frozen.find((s) => s.module === "lora");
+      if (!slot) return { error: "The LoRA module is not in this pipeline, so there is nowhere to try the LoRA. Turn it on in Settings ▸ Models & Pipeline." };
       slot.bypassed = false;
-      slot.inputs = { ...slot.inputs, lora_name: lora, strength_model: strength };
+      slot.inputs = { ...slot.inputs, count: 1, file_1: lora, strength_1: strength, text_strength_1: 1, stage_1: "Both" };      // only this LoRA, whatever else is set
       const snap = structuredClone(p.project);
       const first = [p.selected, ...p.scenes].find((s) => s && isGenerative(s) && !s.excluded);
       const root = first && unitRoot(snap, genUnitId(first));
@@ -210,48 +310,66 @@ export default {
       busy = true; draw();
       try {
         await Promise.all((app.beforeRun || []).map((f) => f().catch(() => {})));
-        const { inputs, unwired, left } = await buildInputs({ project: snap, scene: root, slots: frozen, expand, nodeInfo: app.api.wireTargets, frames, hooks: app.inputHooks, prefix: (app.promptPrefix || []).flatMap((f) => { try { return f(root, snap); } catch { return []; } }) });
+        const { inputs, unwired, left } = await buildInputs({ project: snap, scene: root, slots: frozen, expand, frames, hooks: app.inputHooks, ...(Number.isInteger(seed) ? { seed: () => seed } : {}), prefix: textsBefore(app, root, snap) });
         if (unwired) tell(unwiredText(unwired, left));
         if (await upscaling()) return { busy: true, error: "An upscale model is running. It shares the backend's model memory, so the preview waits for it." };
+        if (!wanted()) return { error: "The preview was stopped." };
         const done = g.waitForTerminal();
-        const queued = await g.generate({ sceneId: root.id, projectId: snap.id, inputs, slots: frozen });
+        const queued = await g.generate({ sceneId: root.id, projectId: snap.id, inputs, slots: frozen, made: { preview: true } });
         if (!queued) { done.cancel(); return { error: (g.run.state.error && g.run.state.error.message) || "The preview could not be queued. Is a backend connected?" }; }
+        if (wanted()) onQueued(); else g.cancel();
         const end = await done;
         const images = g.run.state.images;
         if (end === g.DONE && images.length) return { image: images[images.length - 1] };
         const e = g.run.state.error;
-        return { error: end === g.CANCELLED ? "The preview was stopped." : e && e.message ? `The preview failed${e.node ? ` in ${e.node}` : ""}: ${e.message}` : "The preview finished without a result." };
+        return { error: end === g.CANCELLED ? "The preview was stopped." : e && e.message ? `The preview failed${e.module ? ` in ${modName(e.module)}` : ""}: ${e.message}` : "The preview finished without a result." };
       } finally { busy = false; draw(); }
     };
     const pickedScenes = () => { const ids = new Set(app.selection.ids); const hit = p.scenes.filter((s) => ids.has(s.id)); return hit.length ? hit : p.selected ? [p.selected] : []; };       // every picked clip, else the one in focus
-    const unitsOf = (scenes) => [...new Set(scenes.map(genUnitId))];
+    /** What is made of these scenes, in the order the timeline plays them: a scene can go on from the clip before it only when that one is made first. */
+    const unitsOf = (scenes) => { const ids = new Set(scenes.map((s) => s.id)); return [...new Set(orderedScenes(p.project || {}).filter((s) => ids.has(s.id)).map(genUnitId))]; };
 
     const put = inPlace(host);
     let drawn = "";
+    // While the install card shows the details nothing is written beside the buttons (the tooltip keeps the sentence); a backend that never came back still says so.
+    const cardShows = () => Boolean(app.installs && app.installs.state && app.installs.state.phase === "installing");
     function draw() {
       const open = p.project;
-      const picked = open ? pickedScenes().length : 0, key = `${busy}|${held}|${g.state().phase}|${Boolean(open)}|${picked}|${jobsRunning()}`;
+      const picked = open ? pickedScenes().length : 0, key = `${busy}|${checking}|${held}|${blocked()}|${g.state().phase}|${Boolean(open)}|${picked}|${jobsRunning()}|${tools}|${toolKinds.join(",")}|${toolWaits}`;
       if (key === drawn) return;          // progress ticks must not rebuild the buttons
       drawn = key;
-      const working = busy || held || g.state().phase === QUEUED || g.state().phase === RUNNING;     // also a run this page did not start
-      const go = c.button.sm({ label: working ? "Generating…" : "▶ Generate", tone: "primary", disabled: working || !open, title: "Generate every scene on the timeline, except left-out scenes and video clips. An earlier render of a scene stays as a take.",
+      const why = blocked();
+      const working = busy || checking || held || jobsRunning() > 0 || tools > 0 || g.state().phase === QUEUED || g.state().phase === RUNNING;     // also a run this page did not start; an Upscale or Interpolate holds the card too, so Generate stays on "Generating…" until it ends or is stopped
+      const activity = checking ? "Checking…" : g.state().phase === QUEUED ? "Queued…" : g.state().phase === RUNNING || busy || held ? "Generating…" : (jobsRunning() || tools) && toolWaits ? "Waiting…" : jobsRunning() || tools ? toolKinds.length === 1 && toolKinds[0] === "upscale" ? "Upscaling…" : toolKinds.length === 1 && toolKinds[0] === "interpolate" ? "Interpolating…" : "Processing…" : "Generate";
+      const go = c.button.sm({ icon: "play", label: activity, minChars: 16, tone: "primary", busy: working, disabled: working || Boolean(why) || !open, title: why || (activity === "Waiting…" ? toolWaits : "") || "Generate every scene on the timeline, except left-out scenes and video clips. An earlier render of a scene stays as a take. Right-click for Generate selected.",
         onClick: () => runUnits(unitsOf(p.scenes)) });
-      const one = c.button.sm({ label: picked > 1 ? `Selected (${picked})` : "Selected", title: "Generate only the picked scenes", disabled: working || !picked, onClick: () => runUnits(unitsOf(pickedScenes())) });
-      const stop = c.button.sm({ label: "■ Stop", tone: "danger", title: "Stop the run that is going, and any Upscale or Interpolate in progress", onClick: () => {
+      go.node.id = "funui-generate";
+      go.node.addEventListener("contextmenu", (event) => {
+        event.preventDefault();
+        c.menu.dropdown({ anchor: go, items: [{ id: "selected", label: picked > 1 ? `Generate selected (${picked})` : "Generate selected", disabled: working || Boolean(why) || !picked }], onPick: (id) => { if (id === "selected") runUnits(unitsOf(pickedScenes())); } });
+      });
+      const stop = c.button.sm({ label: "■ Stop", tone: "danger", disabled: !working, title: !working ? "Nothing is running" : "Stop the run that is going, and any Upscale or Interpolate in progress. A streamed run ends now and keeps what is finished; double click to discard it instead.", onClick: () => {
+        if (checking) { stopped = true; return; }          // not started yet: it does not start
         stopJobs();
-        if (working) { stopped = true; g.cancel(); }
+        if (app.api.stopToolJobs) app.api.stopToolJobs().catch(() => {});
+        const now = Date.now(), twice = now - lastStop < 500;
+        lastStop = now;
+        if (working) {
+          stopped = true;
+          putAside();
+          Promise.resolve(g.cancel(twice)).then((sent) => { if (sent === false && [QUEUED, RUNNING].includes(g.state().phase)) tell("Stop did not reach the backend, so the run goes on. Press Stop again."); });
+        }
       } });
-      stop.node.hidden = !working && !jobsRunning();
-      put(go.node, one.node, stop.node);
+      put(go.node, stop.node, ...(why && !cardShows() ? [noteLast(c.text.sm({ text: why }).node)] : []));
     }
     // A run found after a reload belongs to this page's last session: its result still goes on its clips.
-    const claim = ({ sceneId, projectId }) => {
-      const sc = p.project && p.project.id === projectId && p.project.scenes.find((s) => s.id === sceneId);
-      if (!sc) return false;
-      const unit = genUnitId(sc);
+    const claim = ({ sceneId, projectId, made = {} }) => {
+      const unit = p.project && p.project.id === projectId && unitOf(p.project, sceneId);
+      if (!unit) return false;
       const finish = (end) => {
         const im = g.run.state.images;
-        if (end === g.DONE && im.length) record(projectId, unit, im[im.length - 1], undefined, g.run.state.promptId);
+        if ((end === g.DONE || end === g.FAILED) && im.length) record(projectId, unit, im[im.length - 1], made.frames, g.run.state.promptId, made.text, made.expandedText, made.rate || modelRate(app.pipeline.slots()), made.seed, made.parts, made.trims);
+        if (end === g.DONE && im.length) { /* on its clips */ }
         else if (end === g.FAILED) tell((g.run.state.error && g.run.state.error.message) || "A run from before the reload failed.");
         else if (end !== g.CANCELLED) tell("A run from before the reload ended without a result that could be attached. Generate again.");
         busy = false; draw();
@@ -262,25 +380,56 @@ export default {
       g.waitForTerminal().then(finish);
       return true;
     };
-    // The page may know the run before it has opened a project: wait for the project, then claim or give up.
+    // The page may know the run before it has opened a project, and another project may be the open one: the result goes to its own project all the same.
     g.on("adopt", (a) => {
+      if (a.made && a.made.preview) {                 // a training preview goes on no clip: the training window makes this step's preview again
+        const over = () => { busy = false; draw(); };
+        if ([g.DONE, g.FAILED, g.CANCELLED].includes(g.run.state.phase)) return;
+        busy = true; draw();
+        g.waitForTerminal().then(over);
+        return;
+      }
       if (claim(a)) return;
-      const off = app.on(() => {                      // until its project opens, or the run is over
-        if (!p.project) return;
-        if (claim(a)) return off();
-        const phase = g.run.state.phase;
-        if (phase === g.DONE || phase === g.FAILED || phase === g.CANCELLED) {
-          off();
-          tell("A run from before the reload finished, but its project or scene is not open here, so its result was not attached.");
-        }
-      });
+      let offs = [];
+      const look = () => {                            // until its project opens, or the run is over
+        if (!p.project || !offs.length) return;
+        const over = () => { offs.forEach((f) => f()); offs = []; };
+        const { phase, images, promptId, error } = g.run.state;
+        if (p.project.id === a.projectId) { over(); if (!claim(a)) tell("A run from before the reload is on, but its scene was removed. Its result will be under Generated in Settings ▸ Generated & Output Files until FunUI starts again."); return; }
+        if ((phase === g.DONE || phase === g.FAILED) && images.length) {
+          over();
+          if (phase === g.FAILED) tell((error && error.message) || "A run from before the reload failed.");
+          Promise.resolve(record(a.projectId, (pr) => unitOf(pr, a.sceneId), images[images.length - 1], (a.made || {}).frames, promptId, (a.made || {}).text, (a.made || {}).expandedText, (a.made || {}).rate, (a.made || {}).seed, (a.made || {}).parts, (a.made || {}).trims)).then((kept) => {
+            if (kept === true) c.toast.info({ text: phase === g.DONE ? "A run from before the reload finished. Its result is in its own project." : "The part of the video finished before the failure is in its own project." });
+            else if (kept === false) tell("A run from before the reload finished, but its scene was removed. Its file is under Generated in Settings ▸ Generated & Output Files until FunUI starts again.");
+          });
+        } else if (phase === g.DONE || phase === g.FAILED) { over(); tell((error && error.message) || "A run from before the reload ended without a result."); }
+        else if (phase === g.CANCELLED) over();
+      };
+      offs = [app.on(look), g.subscribe(look)];
+      look();
     });
     draw();
-    const offRun = g.subscribe(draw), offJobs = onJobs(draw);          // the Stop button also shows while an Upscale or Interpolate runs
-    const offApp = app.on((what) => { if (what === "generate.scene" && p.selected) runUnits(unitsOf([p.selected]));
+    lostTurns();
+    const askTools = () => { Promise.resolve().then(() => app.api.toolJobs && app.api.toolJobs()).then((r) => { const n = r && Array.isArray(r.running) ? r.running.length : 0; const kinds = r && Array.isArray(r.kinds) ? r.kinds : [], waits = (r && r.waiting) || ""; if (waits !== toolWaits) { toolWaits = waits; draw(); } if (n !== tools || kinds.join() !== toolKinds.join()) { tools = n; toolKinds = kinds; draw(); } }).catch(() => {}); };
+    askTools();
+    const toolTimer = setInterval(askTools, 3000);
+    if (toolTimer && toolTimer.unref) toolTimer.unref();
+    // A run the connected backend did not know is found again once the backend that has it is connected.
+    const recover = (state) => {
+      if (!late || state.phase !== g.DONE || state.promptId !== late.promptId || !state.images.length) return;
+      const { keep, promptId } = late;
+      late = null;
+      Promise.resolve(keep(state.images[state.images.length - 1], promptId)).then((kept) => {
+        if (kept === true) c.toast.info({ text: "The run came back with its result: it is on its scene now." });
+        else if (kept === false) tell("The run came back with its result, but its scene was removed meanwhile. Its file is under Generated in Settings ▸ Generated & Output Files until FunUI starts again.");
+      });
+    };
+    const offRun = g.subscribe((state) => { recover(state); draw(); }), offJobs = onJobs(draw);          // the Stop button also shows while an Upscale or Interpolate runs
+    const offApp = app.on((what) => { sayAside(); if (what === "generate.scene" && p.selected) runUnits(unitsOf([p.selected]));
       else if (what === "generate.selected" && pickedScenes().length) runUnits(unitsOf(pickedScenes())); else draw(); });
-    const offers = [offer(app, { id: "generate-all", label: "Generate", icon: "▶", run: () => { if (p.project) runUnits(unitsOf(p.scenes)); } }),
-      offer(app, { id: "generate-selected", label: "Generate selected", icon: "▶", run: () => { if (pickedScenes().length) runUnits(unitsOf(pickedScenes())); } })];
-    return () => { offRun(); offJobs(); offApp(); offers.forEach((f) => f()); };
+    const offers = [offer(app, { id: "generate-all", hint: "Makes every scene of the timeline.", label: "Generate", icon: "play", run: () => { if (p.project) runUnits(unitsOf(p.scenes)); } }),
+      offer(app, { id: "generate-selected", hint: "Makes only the picked scenes.", label: "Generate selected", icon: "playOne", run: () => { if (pickedScenes().length) runUnits(unitsOf(pickedScenes())); } })];
+    return () => { clearInterval(toolTimer); offRun(); offJobs(); offApp(); offers.forEach((f) => f()); };
   },
 };

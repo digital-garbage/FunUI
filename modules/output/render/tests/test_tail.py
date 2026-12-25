@@ -111,3 +111,42 @@ def test_the_route_validates_and_answers(comfy, server):
     assert _post(server, url, {"scene_id": "nope", "frames": 10, "video": True})[0] == 404
     status, got = _post(server, url, {"scene_id": "s1", "frames": 10, "video": True, "audio": True})
     assert status == 200 and media.path_for(got["video_id"]) and media.path_for(got["audio_id"])
+
+
+@needs_ffmpeg
+def test_motion_overlap_has_exact_frame_count_and_never_muxes_previous_sound(comfy):
+    make_clip(comfy.output / "a.mp4", 4.0, rate=50)
+    got = serving.tail(_project(), "s1", frames=17, video=True, audio=True, at_fps=24, mute_video=True)
+    clip = media.path_for(got["video_id"])
+    assert (got["frames"], got["fps"], got["sound"]) == (17, 24, False)
+    assert _frames(clip) == 17 and probe(clip)[3] is False
+    assert media.path_for(got["audio_id"]).suffix == ".wav"
+
+
+@needs_ffmpeg
+def test_sound_that_ends_before_the_carried_part_is_not_reported_as_carried(comfy):
+    make_clip(comfy.output / "long.mp4", 4.0)
+    subprocess.run([files.ffmpeg(), "-y", "-v", "error", "-i", str(comfy.output / "long.mp4"), "-c:v", "copy", "-af", "atrim=0:1", str(comfy.output / "a.mp4")], check=True)
+    got = serving.tail(_project(), "s1", frames=25, video=True, audio=True)
+    assert got["video_id"] and got["sound"] is False and got["audio_id"] is None
+    assert any("ends too early" in note for note in got["notes"])
+
+
+def test_an_endless_frame_count_is_refused(server, comfy):
+    proj = _project()
+    status, _ = _post(server, f"{BASE}/projects/{proj.id}/tail", {"scene_id": "s1", "frames": float("inf"), "video": True})
+    assert status == 400
+
+
+@needs_ffmpeg
+def test_the_next_scene_starts_from_the_picture_before_the_look_and_watermark(comfy):
+    from PIL import Image
+    from modules.output.render.tests.test_serving import make_clip as _clip
+    _clip(comfy.output / "clean.mp4", 2.0)
+    _clip(comfy.output / "marked.mp4", 2.0, size="640x360")
+    video_pipe.inherit_raw({"filename": "clean.mp4", "subfolder": "", "type": "output"}, "marked.mp4")
+    proj = _project("marked.mp4")
+    serving._frames.clear()
+    got = serving.last_frame(proj, "s1")
+    clean, marked = probe(comfy.output / "clean.mp4")[1:3], probe(comfy.output / "marked.mp4")[1:3]
+    assert clean != marked and Image.open(media.path_for(got["media_id"])).size == clean

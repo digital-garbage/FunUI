@@ -6,16 +6,14 @@ so it is pinned rather than left to drift line by line.
 
 import pytest
 
-from core import log, run
+from core import log
 
 
 @pytest.fixture(autouse=True)
 def clean():
     log._reset()
-    run._reset()
     yield
     log._reset()
-    run._reset()
 
 
 def test_the_shape_is_label_severity_source_message():
@@ -39,34 +37,11 @@ def test_each_level_records_itself(fn, level):
     assert entry["message"] == "something"
 
 
-def test_a_record_carries_the_run_it_happened_in():
-    """So a report can say which generation a line belongs to, and two runs in
-    one session can be told apart."""
-    log.info("before", "no run yet")
-    assert log.history()[-1]["run"] is None
-
-    first = run.start()
-    log.info("during", "inside a run")
-    assert log.history()[-1]["run"] == first
-
-    second = run.start()
-    log.info("during", "inside the next one")
-    assert log.history()[-1]["run"] == second
-    assert first != second
-
-
-def test_history_can_be_filtered_to_one_run():
-    first = run.start()
-    log.info("a", "one")
-    run.start()
-    log.info("b", "two")
-    assert [r["source"] for r in log.history(run=first)] == ["a"]
-
 
 def test_starting_a_run_clears_what_was_said_once():
-    run.start()
+    log.new_run()
     log.once("k", log.ALERT, "src", "inert")
-    run.start()
+    log.new_run()
     log.once("k", log.ALERT, "src", "inert")
     assert len(log.history()) == 2
 
@@ -193,15 +168,6 @@ def test_a_healthy_run_has_no_colour_at_all():
     assert set(backend_log.tones(healthy)) == {"plain"}
 
 
-def test_the_log_answer_carries_one_tone_per_line(monkeypatch):
-    from collections import deque
-    writes = deque([{"m": "\n".join(_SESSION) + "\n"}])
-    monkeypatch.setattr(backend_log, "_memory", lambda: writes)
-    answer = backend_log.recent()
-    assert len(answer["tones"]) == len(answer["lines"]) == len(_SESSION)
-    assert answer["tones"][2] == "warn" and answer["tones"][4] == "error"
-
-
 @pytest.mark.parametrize("level,painted", [
     (log.INFO, False), (log.ALERT, True), (log.WARNING, True), (log.CRITICAL, True)])
 def test_the_terminal_paints_only_alert_and_up(monkeypatch, level, painted):
@@ -219,14 +185,6 @@ def test_no_colour_when_the_terminal_is_not_one_or_the_user_says_no(monkeypatch)
     monkeypatch.delenv("NO_COLOR")
     monkeypatch.setenv("FUNUI_LOG_COLOR", "0")
     assert log._paint(log.CRITICAL, "t") == "t"
-
-
-def test_colour_codes_never_reach_the_panel(monkeypatch):
-    from collections import deque
-    painted = "\x1b[38;5;208m[Log] Warning: x | y\x1b[0m"
-    monkeypatch.setattr(backend_log, "_memory", lambda: deque([{"m": painted + "\n"}]))
-    answer = backend_log.recent()
-    assert answer["lines"] == ["[Log] Warning: x | y"] and answer["tones"] == ["warn"]
 
 
 def test_a_console_that_cannot_encode_a_name_does_not_raise(monkeypatch):

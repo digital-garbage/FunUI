@@ -48,6 +48,11 @@ def new(stoppable: bool = False) -> str:
     return job
 
 
+def busy() -> int:
+    """How many are waiting or being made now: a restart of the app loses them."""
+    return sum(1 for entry in _jobs.values() if entry.get("state") in ("queued", "running"))
+
+
 def get(job: str) -> dict | None:
     return _jobs.get(job)
 

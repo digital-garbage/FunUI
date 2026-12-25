@@ -30,6 +30,7 @@ class Assets:
         self.files = self.root / "store"
         self.temp = self.root / "temp"
         self.parts = self.temp / "uploads"
+        self.unfinished = self.root / "state" / "unfinished"       # an empty file per stored piece of a run that still goes on
         self.files.mkdir(parents=True, exist_ok=True)
         self.parts.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
@@ -63,9 +64,44 @@ class Assets:
         if not target.is_file():
             target.parent.mkdir(parents=True, exist_ok=True)
             tmp = target.with_name(f"{sha}.{os.getpid()}.{threading.get_ident()}.tmp")
-            tmp.write_bytes(data)
-            os.replace(tmp, target)
+            try:
+                tmp.write_bytes(data)
+                os.replace(tmp, target)
+            finally:
+                tmp.unlink(missing_ok=True)              # a full disk leaves nothing behind
         return sha
+
+    def discard(self, sha: str) -> None:
+        """Drop a stored result the server no longer needs (an earlier, shorter version of a growing video, a result the app has)."""
+        try:
+            self.path(sha).unlink(missing_ok=True)
+        except (AssetError, OSError):
+            pass
+
+    def note_piece(self, sha: str) -> None:
+        """`sha` is a piece of a run that still goes on: should the server be ended before the run is, the next start drops it."""
+        try:
+            self.unfinished.mkdir(parents=True, exist_ok=True)
+            (self.unfinished / self.check_name(sha)).touch()
+        except OSError:
+            pass                                             # it then stays until the person cleans the store
+
+    def settle_pieces(self, shas) -> None:
+        """The run has ended: its pieces are part of a result by now, or gone."""
+        for sha in shas:
+            try:
+                (self.unfinished / self.check_name(sha)).unlink(missing_ok=True)
+            except (AssetError, OSError):
+                pass
+
+    def drop_unfinished(self, keep) -> int:
+        """At the start: pieces of runs that were cut off with the server go, except what a finished job holds (`keep`). -> how many"""
+        left = [p.name for p in self.unfinished.iterdir()] if self.unfinished.is_dir() else []
+        for sha in left:
+            if sha not in keep:
+                self.discard(sha)
+        self.settle_pieces(left)
+        return len(left)
 
     def put_file(self, source, kind: str = "") -> str:
         """Store a file the server made itself without reading it all into memory (the file is moved into the store). Returns the sha256."""
@@ -81,8 +117,11 @@ class Assets:
         else:
             target.parent.mkdir(parents=True, exist_ok=True)
             tmp = target.with_name(f"{sha}.{os.getpid()}.{threading.get_ident()}.tmp")
-            shutil.move(str(source), tmp)
-            os.replace(tmp, target)
+            try:
+                shutil.move(str(source), tmp)
+                os.replace(tmp, target)
+            finally:
+                tmp.unlink(missing_ok=True)
         return sha
 
     def write_chunk(self, sha: str, offset: int, chunk: bytes, total: int) -> int:
@@ -117,6 +156,31 @@ class Assets:
             target.parent.mkdir(parents=True, exist_ok=True)
             os.replace(part, target)
             return have
+
+    def usage(self) -> dict:
+        """How many files the store holds and the room they take."""
+        files = total = 0
+        for p in self.files.rglob("*"):
+            try:
+                if p.is_file():
+                    files, total = files + 1, total + p.stat().st_size
+            except OSError:
+                pass                                     # went while it was being counted
+        return {"files": files, "bytes": total}
+
+    def clean_store(self, only: Optional[list] = None) -> dict:
+        """Empty the store, or delete the files named in `only`. A file a later run needs is sent again. Returns what went and what is left (a
+        file that could not be deleted)."""
+        before = self.usage()
+        for sha in only or ():
+            self.discard(sha)
+        if only is None:
+            with self._lock:
+                for folder in list(self.files.iterdir()):
+                    shutil.rmtree(folder, ignore_errors=True)
+                self.files.mkdir(parents=True, exist_ok=True)
+        left = self.usage()
+        return {"removed": before["files"] - left["files"], "freed": before["bytes"] - left["bytes"], **left}
 
     def clean_temp(self) -> int:
         """Empty the temp folder only. Returns how many files went. The store is never touched."""

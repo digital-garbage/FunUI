@@ -1,0 +1,111 @@
+/* Inset groups. Tokens only; the card is the same surface the Settings window uses. */
+.cx-inset { display: flex; flex-direction: column; gap: var(--sp-3); min-inline-size: 0; }
+.cx-inset-title {
+  margin: 0; font-size: var(--fs-4); line-height: var(--lh-4);
+  font-weight: var(--fw-bold); color: var(--text); padding-inline: var(--sp-2);
+}
+.cx-inset-rows {
+  background: var(--elev-2); border-radius: var(--r-5);
+  --row-pad: var(--sp-6); padding-inline: var(--row-pad); container-type: inline-size; min-inline-size: 0;
+}
+.cx-inset-rows > :is(.cx-settings-row, .cx-toggle-row) { padding-block: var(--sp-5); border-bottom: 0; }
+/* A line parts two options, never an option and what belongs to it. */
+.cx-inset-rows > * + :is(.cx-field, .cx-field-row, .cx-settings-row, .cx-toggle-row, .cx-checkrow):not(.cx-under) { border-block-start: var(--bw) solid var(--line); }
+.cx-inset-rows > :is(.cx-settings-row, .cx-toggle-row):has(+ .cx-under) { padding-block-end: 0; }
+.cx-inset-rows > :is(.cx-textarea, .cx-input, .cx-select) { margin-block: var(--sp-5); }          /* a box straight in the card keeps off the lines and the edges: its padding is inside it */
+.cx-inset-rows > :not(.cx-settings-row, .cx-toggle-row, .cx-textarea, .cx-input, .cx-select) { padding: var(--sp-5) 0; }
+.cx-inset-rows > .cx-eyebrow + * { padding-block-start: 0; }          /* what a small title names stands close under it */
+.cx-inset-rows > .cx-toggle-row > .cx-toggle-face { padding-block: 0; }       /* fields, hints and buttons that are not settings rows keep their distance from the seam and the edge */
+.cx-inset-rows .cx-settings-text .cx-hint { color: var(--muted); font-size: var(--fs-5); line-height: var(--lh-5); }
+.cx-inset-foot { padding-inline: var(--sp-2); color: var(--muted); }
+
+/* fold: a card with a lighter, bold title bar and an edge of its own, so where one group ends and the next begins shows at a glance */
+.cx-inset-fold { --head-fill: color-mix(in srgb, var(--text) 9%, var(--elev-2)); background: var(--elev-2); border: var(--bw) solid var(--line-2); border-radius: var(--r-5); gap: 0; }
+.cx-inset-fold > .cx-inset-rows { background: transparent; border-radius: 0; border-block-start: var(--bw) solid var(--line); }
+.cx-inset-head {
+  display: flex; align-items: center; gap: var(--sp-4); list-style: none; cursor: pointer;
+  min-block-size: var(--ctl-h-xl); padding: var(--sp-3) var(--sp-6);
+  background: var(--head-fill); border-radius: calc(var(--r-5) - var(--bw)); font-size: var(--fs-4); line-height: var(--lh-4);
+}
+.cx-inset-fold[open] > .cx-inset-head { border-end-start-radius: 0; border-end-end-radius: 0; }
+.cx-inset-head::-webkit-details-marker { display: none; }
+.cx-inset-head::after {
+  content: "›"; color: var(--faint); flex: none;
+  transition: transform var(--dur-1) var(--ease-standard);
+}
+.cx-inset-fold[open] > .cx-inset-head::after { transform: rotate(90deg); }
+.cx-inset-head:hover { background: color-mix(in srgb, var(--text) 5%, var(--head-fill)); }
+.cx-inset-name { flex: 1 1 auto; min-inline-size: 0; font-weight: var(--fw-bold); }
+.cx-inset-head:has(.cx-inset-actions) .cx-inset-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cx-inset-actions { display: flex; flex: none; gap: var(--sp-2); }
+.cx-inset-actions :disabled { pointer-events: none; }          /* a click on a greyed button must not fold the card: it lands on the box around it, which stops it */
+.cx-inset-sum {
+  flex: 0 1 auto; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--muted); font-size: var(--fs-5);
+}
+.cx-inset-fold.cx-on .cx-inset-sum { color: var(--accent); }
+
+/* The rule for every row in an inset card, at any width: a short control (a number, a choice, a button) stands right of its label, a long one (text, a slider) under it. */
+.cx-inset-rows > .cx-field:is(.cx-beside, :has(> :is(.cx-number, .cx-number-wrap, .cx-select, .cx-btn))):not(.cx-below) {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: var(--sp-5);
+}
+.cx-inset-rows > .cx-field:not(.cx-below) > :is(.cx-number, .cx-number-wrap) { inline-size: var(--control-num); }
+.cx-inset-rows > .cx-field:not(.cx-below) > .cx-select, .cx-inset-rows > .cx-field.cx-beside > .cx-input { inline-size: var(--control-col); max-inline-size: 55cqi; }
+.cx-inset-rows > .cx-field > :is(.cx-field-error, .cx-hint) { grid-column: 1 / -1; }
+.cx-inset-rows .cx-settings-row { flex-direction: column; align-items: stretch; gap: var(--sp-3); }
+.cx-inset-rows .cx-settings-row:has(> .cx-settings-control > :is(.cx-number, .cx-number-wrap, .cx-select, .cx-btn)) { flex-direction: row; align-items: center; gap: var(--sp-5); }
+.cx-inset-rows .cx-settings-control { flex: none; inline-size: 100%; justify-content: flex-start; }
+.cx-inset-rows .cx-settings-control:has(> :is(.cx-number, .cx-number-wrap)) { inline-size: var(--control-num); }
+.cx-inset-rows .cx-settings-control:has(> .cx-number-long) { inline-size: var(--control-col); max-inline-size: 55cqi; }
+.cx-inset-rows .cx-settings-control:has(> .cx-btn) { inline-size: auto; }
+.cx-inset-rows .cx-settings-control:has(> .cx-select) { inline-size: var(--control-col); max-inline-size: 55cqi; }
+/* Except a toggle or a checkbox: it sits after its label, on the same line, as it always did. */
+.cx-inset-rows .cx-settings-row:has(.cx-settings-control > :is(.cx-toggle-row, .cx-check-row)) { flex-direction: row; align-items: center; gap: var(--sp-4); }
+.cx-inset-rows .cx-settings-row:has(.cx-settings-control > :is(.cx-toggle-row, .cx-check-row)) .cx-settings-control { flex: 0 0 auto; inline-size: auto; justify-content: flex-end; }
+
+/* keys.list */
+.cx-keys { display: flex; flex-direction: column; gap: var(--sp-4); min-inline-size: max-content; padding: var(--sp-2); }
+.cx-keys-rows { display: grid; grid-template-columns: max-content 1fr; gap: var(--sp-3) var(--sp-7); align-items: center; }
+.cx-keys-row { display: contents; }
+.cx-keys-caps { display: flex; gap: var(--sp-2); justify-content: flex-end; }
+.cx-keycap {
+  min-inline-size: var(--ctl-h-md); padding: var(--sp-1) var(--sp-3); text-align: center;
+  font-family: var(--font-ui); font-weight: var(--fw-medium); font-size: var(--fs-5); line-height: var(--lh-5); color: var(--text);
+  background: var(--elev-3); border: var(--bw) solid var(--line); border-radius: var(--r-3); box-shadow: var(--shadow-1);
+}
+.cx-keys-what { font-size: var(--fs-4); line-height: var(--lh-4); color: var(--muted); white-space: nowrap; }
+.cx-popover .cx-inset, .cx-modal .cx-inset { min-inline-size: var(--inset-min-w); }
+
+/* A long file name is cut at the width of its field (the full name is its tooltip), never pushed out past the card's edge. */
+.cx-inset-rows .cx-field .cx-toolbar { flex-wrap: nowrap; }
+.cx-inset-rows .cx-field .cx-toolbar > .cx-t { flex: 1 1 0; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cx-inset-rows .cx-field .cx-toolbar-trailing { flex: none; }
+
+/* link: a row that opens a page. Same seams as every other row of the card. */
+.cx-inset-rows > .cx-link.cx-link { padding-block: var(--sp-3); padding-inline: 0; }
+.cx-link {
+  display: flex; align-items: center; gap: var(--sp-5); inline-size: 100%; text-align: start;
+  min-block-size: var(--ctl-h-xl); padding-block: var(--sp-4); color: var(--text); background: transparent; border: 0;
+  border-bottom: var(--bw) solid var(--line); font: inherit; cursor: pointer;
+}
+.cx-inset-rows > .cx-link:last-child { border-bottom: 0; }
+.cx-link { position: relative; isolation: isolate; }
+/* the hover fill reaches both edges of the card and follows its rounded corners */
+.cx-link::before { content: ""; position: absolute; inset-block: 0; inset-inline: calc(-1 * var(--row-pad, 0px)); z-index: -1; background: transparent; pointer-events: none; transition: background var(--dur-1) var(--ease-standard); }
+.cx-link:hover::before, .cx-link:focus-visible::before { background: var(--hover); }
+.cx-inset-rows > .cx-link:first-child::before { border-start-start-radius: var(--r-5); border-start-end-radius: var(--r-5); }
+.cx-inset-rows > .cx-link:last-child::before { border-end-start-radius: var(--r-5); border-end-end-radius: var(--r-5); }
+.cx-link-text { flex: 0 0 auto; max-inline-size: 60%; min-inline-size: 0; display: flex; flex-direction: column; gap: var(--sp-1); }
+.cx-link-label { font-size: var(--fs-4); line-height: var(--lh-4); font-weight: var(--fw-medium); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cx-link-note { color: var(--muted); font-size: var(--fs-5); line-height: var(--lh-5); }
+.cx-link-plain .cx-link-note { display: none; }
+.cx-link-value { flex: 1 1 0; min-inline-size: 0; text-align: end; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: var(--fs-4); }
+.cx-link-chevron { flex: none; color: var(--faint); }
+.cx-link.cx-danger .cx-link-label { color: var(--danger); }
+
+.cx-link.cx-link-tone-danger .cx-link-label { color: var(--danger); }
+
+
+/* Labels and notes always start at the left edge of the card, whatever the row is made of. */
+.cx-inset-rows, .cx-inset-rows > * { text-align: start; }
+.cx-inset-rows > .cx-settings-row { align-items: stretch; }

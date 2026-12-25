@@ -21,10 +21,14 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 from . import manifest as manifest_mod
-from . import vocab
+from . import blocks, vocab
 from .contract import ModelDecl, ModuleDecl
+from .kinds import kind_of
 from .settings import _applies, check_values
 
+#: Media that shows the model something, so a shot with one of them needs no text (references count too).
+#: Carried motion is not one of them: a run may have to skip it.
+SHOWS = ("source_image", "last_image")
 BASELINE_PROVIDERS = {"attention": "sdpa", "engine": "native", "precision": "bf16"}
 
 
@@ -51,6 +55,14 @@ def _positive_int(value) -> bool:
 
 def _floor(project: dict, models: Dict[str, ModelDecl], server: dict, plan: Plan) -> Optional[ModelDecl]:
     """The checks a run cannot do without. Returns the model, or None when there is none to plan with."""
+    for key in ("model", "size", "media", "sampling", "providers"):         # the wrong kind of value is refused here, never a crash further down
+        if project.get(key) not in (None, "") and not isinstance(project.get(key), dict):
+            plan.refusals.append(f"The project's {key} is not in the form FunUI expects.")
+            return None
+    for role, items in (project.get("media") or {}).items():
+        if not isinstance(items, list) or not all(isinstance(m, dict) and isinstance(m.get("sha256"), str) and m["sha256"] for m in items):
+            plan.refusals.append(f"The project's {role} media is not in the form FunUI expects.")
+            return None
     picked = project.get("model") or {}
     family = picked.get("family")
     model = models.get(family) if isinstance(family, str) else None
@@ -63,6 +75,9 @@ def _floor(project: dict, models: Dict[str, ModelDecl], server: dict, plan: Plan
     if family not in (server.get("families") or ()):
         plan.refusals.append(f"The server cannot run {model.title}: it does not have that model family installed.")
 
+    wanted = picked.get("weights")
+    if wanted not in (None, "", "stored") and wanted not in (getattr(model, "weights", None) or ()):
+        plan.refusals.append(f"{model.title} has no {wanted!r} weight format.")
     mode = picked.get("mode") or "baseline"
     if mode != "baseline" and mode not in model.modes:
         plan.refusals.append(f"{model.title} has no mode {mode!r}.")
@@ -71,11 +86,12 @@ def _floor(project: dict, models: Dict[str, ModelDecl], server: dict, plan: Plan
     for part in model.components:
         entry = files.get(part)
         if not isinstance(entry, dict) or not entry.get("sha256"):
-            plan.refusals.append(f"{model.title} needs a {part.replace('_', ' ')} file, and none is picked.")
+            plan.refusals.append(f"{model.title} needs {'an' if part[:1] in 'aeiou' else 'a'} {part.replace('_', ' ').replace('vae', 'VAE')} file, and none is picked.")
 
     needs = model.baseline["needs"]
     prompt = project.get("prompt")
-    if "prompt" in needs and (not isinstance(prompt, str) or not prompt.strip()):
+    looks_at = any(items for role, items in (project.get("media") or {}).items() if role in SHOWS or str(role).startswith("reference_"))
+    if "prompt" in needs and (not isinstance(prompt, str) or not prompt.strip()) and not looks_at:       # a picture alone may be the point
         plan.refusals.append("The prompt is empty.")
     size = project.get("size") or {}
     for key in ("width", "height", "length"):
@@ -84,6 +100,13 @@ def _floor(project: dict, models: Dict[str, ModelDecl], server: dict, plan: Plan
     media = project.get("media") or {}
     if "picture" in needs and not media.get("source_image"):
         plan.refusals.append(f"{model.title} cannot run without a start picture.")
+    if "references" in model.traits:
+        given = [kind_of(m.get("name") or "") for role, items in media.items() if str(role).startswith("reference_") for m in items]
+        for kind, most in (model.baseline["defaults"].get("references") or {}).items():
+            count, word = given.count(kind), {"image": "picture", "video": "clip", "audio": "sound"}[kind]
+            if count > most:
+                plan.refusals.append(f"{model.title} reads no {word}s as references. Take {'it' if count == 1 else 'them'} out." if not most else
+                                     f"{model.title} reads at most {most} {word}s as references in one scene, and this one has {count}. Take {count - most} out.")
     if mode in model.modes:
         for role in model.modes[mode].adds:
             if not media.get(role):
@@ -128,12 +151,24 @@ def _choose(project: dict, modules: Sequence[ModuleDecl], model: ModelDecl, serv
         if problems:
             plan.refusals.extend(problems)
             continue
-        files = [k for k, spec in decl.settings.items() if spec["type"] == "model" and _applies(spec, values)]
+        files = [k for k, spec in decl.settings.items() if spec["type"] == "model" and not spec.get("optional") and _applies(spec, values)]
+        if files and not any(values.get(k) for k in files) and decl.switch:      # it is on, so it must not be left out in silence
+            plan.refusals.append(f"{decl.title}: no file is picked for {decl.settings[files[0]]['label']}. Pick one, or switch {decl.title} off.")
+            continue
         if files and not any(values.get(k) for k in files):
             plan.inactive.append((decl.id, "no file picked"))       # a module that applies files has nothing to read
             continue
         if decl.id not in installed:
             plan.inactive.append((decl.id, "not installed on the server"))
+            continue
+        blank = [spec["required"] for key, spec in decl.settings.items() if spec.get("required") and _applies(spec, values) and not str(values.get(key) or "").strip()]
+        if blank:
+            plan.refusals.extend(f"{decl.title}: {why}" for why in blank)
+            continue
+        empty = [spec for key, spec in decl.settings.items() if spec.get("model_blocks") and _applies(spec, values)
+                 and not blocks.parse_blocks(values.get(key), 10_000)[0]]
+        if empty:                                               # said now, not after the model was loaded and the prompt read
+            plan.refusals.extend(f"{decl.title}: {spec['label']} names no block of the model. Write numbers or ranges, such as {spec['default']}, or switch it off." for spec in empty)
             continue
         plan.settings[decl.id] = values
         candidates.append(decl)
@@ -168,8 +203,21 @@ def _choose(project: dict, modules: Sequence[ModuleDecl], model: ModelDecl, serv
     return candidates
 
 
+def _matches(when: Optional[dict], values: dict) -> bool:
+    return all(values.get(k) in (v if isinstance(v, list) else [v]) for k, v in (when or {}).items())
+
+
 def _uses_now(decl: ModuleDecl, values: dict) -> bool:
-    return all(values.get(k) in (v if isinstance(v, list) else [v]) for k, v in decl.uses_when.items())
+    return _matches(decl.uses_when, values)
+
+
+def _clashes(decls: List[ModuleDecl], plan: Plan) -> None:
+    """Two taking-part modules that say they cannot run together: refused here, before anything is loaded."""
+    for d in decls:
+        for clash in d.clashes:
+            other = plan.settings.get(clash["with"])
+            if other is not None and _matches(clash.get("when"), plan.settings[d.id]) and _matches(clash.get("with_when"), other):
+                plan.refusals.append(clash["say"])
 
 
 def _order(decls: List[ModuleDecl], plan: Plan) -> List[ModuleDecl]:
@@ -270,6 +318,7 @@ def compile_plan(project: dict, modules: Iterable[ModuleDecl], models: Dict[str,
     if model is None:
         return plan
     chosen = _choose(project, list(modules), model, server, plan)
+    _clashes(chosen, plan)
     ordered = _order(chosen, plan)
     plan.steps = [(d.station, d.id) for d in ordered]
     for d in ordered:
@@ -290,7 +339,7 @@ def compile_plan(project: dict, modules: Iterable[ModuleDecl], models: Dict[str,
                   **({"text_precision": picked["text_precision"]} if picked.get("text_precision") else {}),
                   **({"weights": picked["weights"]} if picked.get("weights") not in (None, "", "stored") else {})},
         "inputs": {"prompt": project.get("prompt") or "", "negative": project.get("negative") or "",
-                   "media": {role: [{"sha256": m["sha256"], "name": m.get("name", "")} for m in items]
+                   "media": {role: [{"sha256": m["sha256"], "name": m.get("name", ""), **({"carried": True} if m.get("carried") is True else {})} for m in items]
                              for role, items in sorted((project.get("media") or {}).items()) if items}},
         "size": {"width": size["width"], "height": size["height"], "length": size["length"],
                  "fps": size.get("fps", model.baseline["defaults"].get("fps", 24))},

@@ -1,4 +1,4 @@
-"""Early taste guidance on this computer: the rated fingerprints of each quarter go with the run."""
+"""Taste guidance on this computer: the rated fingerprints of each quarter go with the run."""
 
 from client import learning
 

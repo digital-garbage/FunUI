@@ -12,8 +12,8 @@ import pytest
 torch = pytest.importorskip("torch")
 pytest.importorskip("safetensors")
 
-CKPT = Path(os.environ.get("FUNUI_SD15", "/home/user/v6env/models/sd15.safetensors"))
-GOLDEN = Path(os.environ.get("FUNUI_SD15_GOLDEN", "/home/user/v6env/sd15_golden.safetensors"))
+CKPT = Path(os.environ.get("FUNUI_SD15", "sd15.safetensors"))
+GOLDEN = Path(os.environ.get("FUNUI_SD15_GOLDEN", "sd15_golden.safetensors"))
 pytestmark = pytest.mark.skipif(not (CKPT.exists() and GOLDEN.exists()), reason="SD 1.5 checkpoint or golden missing")
 
 # ComfyUI drifts this far from itself over a full run when only its attention backend changes

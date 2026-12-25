@@ -9,7 +9,7 @@ from engine.modules.shot_camera import engine as sc
 HEAD = ("Two friends in a sunlit loft, <Subject 1> is a tall woman with red hair, "
         "<Subject 2> is a man in a grey coat. Cinematic 35mm look. ")
 S1 = "[Shot 1] <Subject 1> is waving <Subject 1>'s hand, greeting <Subject 2>. "
-S2 = "[Shot 2] <Subject 1> bites <Subject 1>'s lower lip while <Subject 2> smiles at <Subject 1>. "
+S2 = "[Shot 2] <Subject 1> wipes <Subject 1>'s lower lip while <Subject 2> smiles at <Subject 1>. "
 S3 = "[Shot 3] <Subject 2> hands <Subject 1> a glass of wine across the table. <Subject 1> laughs. "
 MUSIC = "Upbeat jazz music with a soft bassline plays throughout."
 PROMPT = HEAD + S1 + S2 + S3 + MUSIC
@@ -20,14 +20,14 @@ def test_a_liked_detail_is_added_only_where_that_body_part_already_is():
     and only in a shot that already names that part without describing it."""
     pytest.importorskip("spacy")
     bank = [{"lemma": "lip", "phrase": "detailed lips", "good": 2, "bad": 0, "chance": 1}]
-    bare = "[Shot 1] She kisses his lips. The music plays."
+    bare = "[Shot 1] She sees his lips move. The music plays."
     out, info = sc.add_detail_notes(bare, seed=1, chance=1, bank=bank)
     assert info["added"] == [{"shot": 1, "lemma": "lip", "phrase": "detailed lips"}]
     assert out.index("his lips") < out.index("Detailed lips.")
     assert out.index("Detailed lips.") < out.index("music")
-    assert "She kisses his lips" in out
+    assert "She sees his lips move" in out
 
-    described = "[Shot 1] She presses her wet lips to his cheek."
+    described = "[Shot 1] She opens her dry lips and starts to sing."
     kept, none = sc.add_detail_notes(described, seed=1, chance=1, bank=bank)
     assert kept == described and none["added"] == []
 
@@ -172,11 +172,11 @@ def test_a_shot_that_opens_with_a_cut_is_not_taken_for_having_a_camera_move():
 
 @pytest.mark.parametrize("text", [
     "<Subject 1> tilts <Subject 1>'s head up and down.",
-    "<Subject 1> rolls onto <Subject 1>'s side and pulls out a knife.",
+    "<Subject 1> rolls onto <Subject 1>'s side and pulls out an umbrella.",
     "<Subject 1> looks at the camera and smiles, pushes in the last piece.",
-    "<Subject 1>'s back arcs, then <Subject 2> focuses on the screen.",
-    "<Subject 1> starts to pull out slowly and pushes in again, then will push in once more.",
-    "Pull out slowly. Push in deeper.",
+    "<Subject 1>'s arm arcs, then <Subject 2> focuses on the screen.",
+    "<Subject 1> starts to pull out the drawer slowly and pushes in again, then will push in once more.",
+    "The drawer again. Pull out slowly. Push in further.",
     "<Subject 1> moves up and down, then pans <Subject 1>'s gaze across the room.",
 ])
 def test_body_movement_and_looking_at_the_camera_are_not_camera_moves(text):
@@ -309,14 +309,14 @@ def test_a_shot_is_never_cut_inside_one_shortcut():
 
 def test_different_shortcuts_stacked_in_one_shot_each_become_a_shot():
     """[Shot 1] DANCE KISS MARRIAGE: three shortcuts, three shots, even where a word is shared."""
-    dance = "<Subject 1> sways <Subject 1>'s hips and smiles."
+    dance = "<Subject 1> sways <Subject 1>'s arms and smiles."
     kiss = "<Subject 1> kisses <Subject 2>'s cheek and smiles."
     marriage = "<Subject 2> holds <Subject 1>'s hand under the arch."
     prompt = HEAD + f"[Shot 1] {dance} {kiss} {marriage}"
     out, info = sc.add_shot_cuts(prompt, 15, seed=1, chance=1.0, pieces=[dance, kiss, marriage])
     assert info["after"] == 3 and out.count("[Shot ") == 3
     assert info["times"] == ["00:05.000", "00:10.000"]
-    assert "hips" in out and "cheek" in out and "arch" in out
+    assert "arms" in out and "cheek" in out and "arch" in out
 
 
 def test_the_same_shortcut_repeated_in_one_shot_is_cut_into_takes():
@@ -454,13 +454,13 @@ def test_some_shots_hold_still_on_one_object_and_pans_are_the_minority():
 
 
 def test_a_body_action_from_behind_is_not_a_stated_view():
-    for text in ("She is taken from behind by him.", "Water drips from above onto her.",
+    for text in ("She is greeted from behind by him.", "Water drips from above onto her.",
                  "He enters from below the stairs."):
         assert not sc.VIEW_STATED.search(text), text
     for text in ("POV view, she waves.", "Seen from behind, she walks.", "Shot from above, the room.",
                  "Side view of the table.", "The camera films from below."):
         assert sc.VIEW_STATED.search(text), text
-    out, added = sc.add_shot_views("[Shot 1] A.\n[Shot 2] She is taken from behind by him.", seed=1, chance=1.0)
+    out, added = sc.add_shot_views("[Shot 1] A.\n[Shot 2] She is greeted from behind by him.", seed=1, chance=1.0)
     assert added and added[0]["shot"] == 2
 
 

@@ -2,7 +2,7 @@
 // the rule tests attack it with.
 //
 // It lives in one place because two things need it and they must not drift: the
-// catalogue shows what an element looks like, and rule_content_is_data feeds
+// catalogue shows what an element looks like, and content_is_data feeds
 // every string in here a payload to prove it comes back as text. A registered
 // element with no entry here fails the suite -- that is how coverage keeps up
 // with the registry instead of lagging behind it.
@@ -11,7 +11,7 @@
 // containers take other elements' handles, and those have to be built.
 export const DEMOS = {
   "header.display": { text: "Cutting Room" },
-  "header.xl": { text: "Scene 3 — rooftop, dusk" },
+  "header.xl": { text: "Scene 3 - rooftop, dusk" },
   "header.lg": { text: "Sampling" },
   "header.md": { text: "Second pass" },
   "header.sm": { text: "Guidance" },
@@ -22,6 +22,7 @@ export const DEMOS = {
   "text.xs": { text: "The chain sampler runs each scene in order, carrying the last frame forward." },
 
   "hint.default": { text: "Locks frame timing to the audio stream." },
+  "hint.busy": { text: "Checking the backend…" },
   "label.field": { text: "Lock strength", for: "demo-field" },
   "label.section": { text: "Sampling" },
   "code.inline": { text: "bong_tangent" },
@@ -36,6 +37,7 @@ export const DEMOS = {
   "iconButton.md": { icon: "✕", label: "Close" },
   "iconButton.sm": { icon: "✎", label: "Rename" },
   "iconButton.micro": { icon: "✕", label: "Remove" },
+  "iconButton.toolbar": { icon: "✎", label: "Edit" },
 
 
   "input.md": { value: "rooftop, dusk", placeholder: "Scene prompt", label: "Prompt" },
@@ -49,7 +51,7 @@ export const DEMOS = {
     items: [
       { id: "bong", label: "bong_tangent", hint: "validated" },
       { id: "beta", label: "beta57", hint: "" },
-      { id: "karras", label: "karras", hint: "2.3 era" },
+      { id: "karras", label: "karras", hint: "more steps at the end" },
     ],
   },
 
@@ -101,7 +103,7 @@ export const DEMOS = {
   "slider.readout": { value: 0.65, min: 0, max: 1, step: 0.05, unit: "x", label: "Lock strength" },
   "slider.macro": {
     value: 0.4, min: 0, max: 1, step: 0.05, label: "Variability",
-    presets: [{ label: "Chill", value: 0.2 }, { label: "Spicy", value: 0.5 }, { label: "Chaos", value: 0.9 }],
+    presets: [{ label: "Chill", value: 0.2 }, { label: "Lively", value: 0.5 }, { label: "Chaos", value: 0.9 }],
   },
   "range.md": { from: 0.3, to: 0.7, min: 0, max: 1, step: 0.05, label: "Sigma window" },
 
@@ -140,18 +142,35 @@ export const DEMOS = {
         control: c.button.md({ label: "Reset", tone: "danger" }) }),
     ],
   }),
+  "inset.group": (c) => ({
+    label: "Sampling", footnote: "Seed changes every Generate unless you turn it off.",
+    rows: [
+      c.settingsRow.default({ label: "Steps", control: c.stepper.md({ value: 7, min: 1, max: 40 }) }),
+      c.settingsRow.default({ label: "Shift", hint: "Structure versus fine detail.", control: c.number.md({ value: 3, min: 1, max: 10, step: 0.5, precision: 1 }) }),
+    ],
+  }),
+  "inset.fold": (c) => ({
+    label: "Few-step", summary: "on · 6 steps", on: true, open: true,
+    rows: [c.settingsRow.default({ label: "Stage rule", hint: "How steps split between stages.", control: c.toggle.default({ checked: true }) }),
+      c.field.default({ label: "Steps", control: c.number.md({ value: 6 }) }), c.field.default({ label: "Note", place: "beside", control: c.input.md({ value: "slow push in" }) })],
+  }),
+  "inset.link": (c) => ({ label: "Models", note: "Files each part loads", value: "3 set" }),
+  "keys.list": { label: "Timeline keys", rows: [["J", "Back 1 s"], ["I / O", "Jump to clip start / end"]] },
+  "hintMark.default": { label: "Keyboard shortcuts" },
+  "dropzone.tile": { label: "Add files" },
+  "notice.post": { id: "demo-notice", tone: "warn", title: "Slow torch for int8", text: "This torch build runs int8 models about half as fast on this card." },
   "brand.default": { name: "FunUI" },
   "card.default": (c) => ({ children: [c.field.default({ label: "Prompt", control: c.input.md({ value: "A slow push in on the rooftop" }) }), c.hint.default({ text: "Related fields share one card." })] }),
   "grid.pair": (c) => ({ children: [c.tile.action({ title: "Update", sub: "Pull the newest version" }), c.tile.action({ title: "Restart", sub: "Reload the server" })] }),
-  "grid.cards": (c) => ({ children: [c.tile.node({ title: "Load checkpoint", sub: "model.safetensors" }), c.tile.node({ title: "Sampler", sub: "Needs a choice", state: "needs" }), c.tile.add({ title: "＋ Add a node", sub: "to Sampling" })] }),
+  "grid.cards": (c) => ({ children: [c.tile.node({ title: "Main model", sub: "model.safetensors" }), c.tile.node({ title: "Sampler", sub: "Needs a choice", state: "needs" }), c.tile.add({ title: "＋ Add a module", sub: "to Sampling" })] }),
   "tile.action": { title: "Update", sub: "Pull the newest version from origin" },
-  "tile.node": { title: "Load checkpoint", sub: "model.safetensors", state: "ready" },
-  "tile.add": { title: "＋ Add a node", sub: "to Loaders" },
+  "tile.node": { title: "Main model", sub: "model.safetensors", state: "ready" },
+  "tile.add": { title: "＋ Add a module", sub: "to Loaders" },
   "progress.inline": { label: "Generating" },
   "floating.corner": (c) => ({ anchor: c.textarea.md({ label: "Global prompt", rows: 4 }), label: "💡", title: "Shortcut ideas" }),
   "viewer.cover": { label: "Close preview" },
   "stage.overlay": { label: "Overlays" },
-  "hero.default": { title: "FunUI 5", hint: "“Classy Chopper” · Cutting Room" },
+  "hero.default": { title: "FunUI", hint: "“Dulcet Daffodil” · Cutting Room" },
   "panel.default": (c) => ({
     title: "Scene 3",
     actions: [c.iconButton.sm({ icon: "✎", label: "Rename" }), c.iconButton.sm({ icon: "✕", label: "Remove" })],
@@ -179,6 +198,10 @@ export const DEMOS = {
   "actionBar.sticky": (c) => ({
     note: "Nothing is saved until you press Save.",
     actions: [c.button.lg({ label: "Cancel" }), c.button.lg({ label: "Save", tone: "primary" })],
+  }),
+  "list.columns": (c) => ({
+    columns: ["Name", "Value"], onRemove: () => {},
+    items: [["style", "soft morning light"], ["place", "a quiet harbour"]].map(([name, value]) => ({ label: name, cells: [c.input.sm({ label: "Name", value: name }), c.textarea.md({ fold: true, label: "Value", value })] })),
   }),
   "list.rows": (c) => ({
     reorder: true,
@@ -230,7 +253,7 @@ export const DEMOS = {
   }),
   "collapsible.default": (c) => ({
     label: "Advanced", hint: "rarely needed",
-    body: c.checkboxRow.default({ label: "Bypass this node", hint: "Passes inputs straight through." }),
+    body: c.checkboxRow.default({ label: "Skip this step", hint: "Passes inputs straight through." }),
   }),
   "sidebar.rail": { value: "models", items: [
     { value: "general", icon: "◐", label: "General" },
@@ -272,7 +295,7 @@ export const DEMOS = {
   }),
   "modal.stacked": (c) => ({
     title: "Pick a model", size: "sm",
-    body: c.filterList.md({ items: [{ id: "a", label: "ltx-2.5-distilled" }, { id: "b", label: "minimax-h3" }] }),
+    body: c.filterList.md({ items: [{ id: "a", label: "sd15-photo" }, { id: "b", label: "minimax-h3" }] }),
   }),
   "modal.dialogue": { title: "Delete scene 3?", message: "This removes the scene and its render. It cannot be undone.",
                       tone: "danger", confirmLabel: "Delete", cancelLabel: "Keep" },
@@ -297,6 +320,9 @@ export const DEMOS = {
   }),
   "menu.context": { x: 200, y: 200, items: [
     { id: "rename", label: "Rename" }, { id: "export", label: "Export" },
+    { label: "Use as", items: [{ id: "first", label: "First frame", checked: true }, { id: "last", label: "Last frame", checked: false }] },
+    { label: "Tags", items: [{ id: "add", label: "Add tag…" }, { text: "Tags: rooftop, dusk" }] },
+    { id: "stop", label: "Stop", busy: true },
   ] },
   "tooltip.default": (c) => ({ anchor: c.iconButton.md({ icon: "✎", label: "Rename" }),
                                text: "Rename this scene", trigger: false }),
@@ -344,7 +370,7 @@ export const DEMOS = {
   "gallery.cards": { value: "image", items: [
     { id: "blank", icon: "▦", label: "Empty project", hint: "Nothing on the timeline" },
     { id: "image", icon: "◐", label: "From an image", hint: "Adds it as the first anchor" },
-    { id: "import", icon: "🎞", label: "Import a workflow", hint: "Reads an existing graph" },
+    { id: "import", icon: "film", label: "Open a saved project", hint: "Reads a project file" },
   ] },
   "gallery.strip": { label: "Segments", items: [
     { id: "1", icon: "▦", label: "Scene 1" }, { id: "2", icon: "▦", label: "Scene 2" },
@@ -402,5 +428,6 @@ export const VARIANTS = {
     { label: "Primary", tone: "primary" },
     { label: "Danger", tone: "danger" },
     { label: "Ghost", tone: "ghost" },
+    { label: "Render", tone: "render", menu: { title: "Choose what to render", items: [{ id: "video", label: "Video with sound" }, { id: "sound", label: "Sound only" }] } },
   ],
 };

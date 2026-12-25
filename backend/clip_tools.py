@@ -6,6 +6,7 @@ own, one at a time (the RTX effects keep one buffer per kind, and an upscale mod
 jobs. Ported from v5's Render/Interpolate modules; the upscale model is read by spandrel (the library ComfyUI itself uses).
 """
 
+import contextlib
 import json
 import logging
 import os
@@ -102,7 +103,11 @@ def rtx_gap(what: str) -> str:
     try:
         import nvvfx
     except (ImportError, ValueError):
-        return f"{what} needs the NVIDIA RTX add-on: switch it on in Settings > Modules."
+        return f"{what} needs the NVIDIA RTX add-on: open it in Settings > Models & Pipeline and press Install."
+    except Exception as exc:  # noqa: BLE001 -- its own library may refuse to load in any way; the other tools go on
+        return f"The NVIDIA RTX add-on is installed but does not load here ({type(exc).__name__}: {exc}). Install it again in Settings > Models & Pipeline."
+    if what == VSR_NAME and not hasattr(nvvfx, "VideoSuperRes"):
+        return f"The installed RTX add-on is too old for {what}: install it again in Settings > Models & Pipeline."
     if what == FG_NAME and not hasattr(getattr(nvvfx, "VideoFrameGeneration", None), "Mode"):
         return "The installed RTX add-on has no frame generation yet (it updates when switched on again)."
     return ""
@@ -185,13 +190,22 @@ def make_rtx(o):
     return run
 
 
+def reader():
+    """The library that reads upscale models."""
+    try:
+        import spandrel
+    except ImportError as exc:
+        raise ToolError("Upscale models need the spandrel library on the server (it is part of the backend install: update or reinstall the backend).") from exc
+    except Exception as exc:                          # noqa: BLE001 -- torchvision made for another torch fails with an error of its own
+        raise ToolError(f"The spandrel library on the server does not load ({exc}): one of its packages does not fit this torch. Update or reinstall the backend.") from exc
+    return spandrel
+
+
 def make_model(path, device, interrupted=lambda: None):
     """-> the upscale function of an upscale model file (any architecture spandrel reads), run tile by tile."""
     import torch
-    try:
-        from spandrel import ImageModelDescriptor, ModelLoader
-    except ImportError as exc:
-        raise ToolError("Upscale models need the spandrel library on the server (pip install spandrel).") from exc
+    spandrel = reader()
+    ImageModelDescriptor, ModelLoader = spandrel.ImageModelDescriptor, spandrel.ModelLoader
     try:
         model = ModelLoader().load_from_file(str(path))
     except Exception as exc:                          # noqa: BLE001 -- a file that is not an image model, said plainly
@@ -236,11 +250,15 @@ def make_model(path, device, interrupted=lambda: None):
     return run
 
 
+TOOL_ROOM = 10 << 30                # card room a clip tool (RTX upscale or frame generation) is given before it starts
+
+
 class Tools:
     """The tool jobs of this server: started with a clip asset, polled, stopped, their result an asset."""
 
-    def __init__(self, assets, library, temp: Path, device):
+    def __init__(self, assets, library, temp: Path, device, runner=None):
         self.assets, self.library, self.temp, self.device = assets, library, Path(temp), device
+        self.runner = runner                       # a tool takes the card's turn like a generation does, and frees what generation keeps there first
         self.jobs: Dict[str, dict] = {}
         self.stops: Dict[str, threading.Event] = {}
         self.turn = threading.Lock()
@@ -250,17 +268,26 @@ class Tools:
     def info(self) -> dict:
         gap = rtx_gap(VSR_NAME)
         fg_gap = rtx_gap(FG_NAME)
-        models = [f.name for f in self.library.files.values() if f.kind == "upscaler"]
+        models = [f["name"] for f in self.library.listing() if f["kind"] == "upscaler"]
         return {"upscale": {"models": sorted(set(models)), "rtx": None if gap else {"name": VSR_NAME, "qualities": list(VSR_QUALITIES)}, "rtx_why": gap},
                 "interpolate": {"rtx": None if fg_gap else {"name": FG_NAME, "modes": list(FG_MODES), "max_multiplier": FG_MAX}, "rtx_why": fg_gap}}
 
+    def busy(self) -> int:
+        """How many tool jobs are queued or running. A restart waits for these like it waits for generations."""
+        with self.lock:
+            return sum(1 for j in self.jobs.values() if j.get("state") in ("queued", "running"))
+
     # -- jobs
-    def start(self, tool: str, sha: str, name: str, options: dict, model: str = "") -> str:
+    def start(self, tool: str, sha: str, name: str, options: dict, model: str = "", shas=None) -> str:
+        """`shas`: the pieces of a video the server already holds, each worked on by itself (and sent back as pieces), in place of one clip."""
         if tool not in ("upscale", "interpolate"):
             raise ValueError(f"There is no clip tool {tool!r}.")
-        self.assets.check_name(sha)
-        if not self.assets.has(sha):
-            raise ValueError("The server does not hold that clip (upload it first).")
+        pieces = [str(x) for x in (shas or [])]
+        for one in (pieces or [sha]):
+            self.assets.check_name(one)
+            if not self.assets.has(one):
+                raise ValueError("The server does not hold that clip (upload it first)." if not pieces else
+                                 "The server no longer holds all the pieces of that video (send the whole video instead).")
         if tool == "interpolate":
             options = frame_options(options)
         elif model == VSR_NAME:
@@ -274,7 +301,7 @@ class Tools:
             for old in [k for k, v in self.jobs.items() if v["state"] in ("done", "error", "stopped")][:max(0, len(self.jobs) - KEEP_JOBS)]:
                 self.jobs.pop(old, None)
                 self.stops.pop(old, None)
-        threading.Thread(target=self._work, args=(job, tool, sha, name, options, model), daemon=True, name=f"funui-tool-{tool}").start()
+        threading.Thread(target=self._work, args=(job, tool, sha, name, options, model, pieces), daemon=True, name=f"funui-tool-{tool}").start()
         return job
 
     def get(self, job: str) -> Optional[dict]:
@@ -294,34 +321,98 @@ class Tools:
         with self.lock:
             self.jobs[job] = state
 
-    def _work(self, job, tool, sha, name, options, model):
+    @contextlib.contextmanager
+    def _my_turn(self, interrupted):
+        """One tool at a time, waited for in short steps, so a tool that is still waiting hears Stop."""
+        while not self.turn.acquire(timeout=0.5):
+            interrupted()
+        try:
+            yield
+        finally:
+            self.turn.release()
+
+    def _card(self, job, interrupted):
+        """The card's turn (the runner's lock) taken in short waits, so Stop still works while a generation holds it; what the runner keeps
+        on the card is let go of before the tool uses it, and the next generation loads what it needs again."""
+        runner = self.runner
+        lock = getattr(runner, "exclusive", None)
+        if lock is None:
+            return contextlib.nullcontext()
+
+        @contextlib.contextmanager
+        def held():
+            self._set(job, state="queued", waiting="A generation or training run is using the card: this starts after it.")
+            while not lock.acquire(timeout=0.5):
+                interrupted()
+            try:
+                try:
+                    runner.memory.release_all()
+                    runner.memory.room_for_outside(TOOL_ROOM)          # a part that has the card as its home gives it up only if the tool would not fit beside it
+                except Exception:  # noqa: BLE001 -- freeing is a courtesy; the tool still runs
+                    log.warning("could not free the card before a clip tool", exc_info=True)
+                interrupted()                                          # freeing the card can take a while: a Stop given meanwhile ends it here
+                yield
+            finally:
+                lock.release()
+                try:
+                    import torch
+                    if torch.cuda.is_available():
+                        torch.cuda.empty_cache()
+                except Exception:  # noqa: BLE001
+                    pass
+        return held()
+
+    def _possible(self, tool, model):
+        """Refuses what this server cannot run at all; -> the upscale model's file when one is used."""
+        why = rtx_gap(FG_NAME) if tool == "interpolate" else rtx_gap(VSR_NAME) if model == VSR_NAME else ""
+        if why:
+            raise ToolError(why)
+        if tool == "interpolate" or model == VSR_NAME:
+            return None
+        there = [(f, shown) for f, shown in self.library.named() if f.kind == "upscaler"]
+        called = [f for f, shown in there if shown["name"] == model] or [f for f, shown in there if model in shown["also"]]
+        if len(called) > 1:
+            raise ToolError(f"This server has {len(called)} different upscale models called {model} now. Pick the one you mean.")
+        found = called[0] if called else None
+        if found is None:
+            raise ToolError(f"{model} is not among this server's upscale models.")
+        reader()
+        return found
+
+    def _work(self, job, tool, sha, name, options, model, pieces=()):
         stop = self.stops[job]
 
         def interrupted():
             if stop.is_set():
                 raise Stopped()
-        dst = None
+        dst, made, whole = None, [], False
         try:
-            with self.turn:                                        # one tool at a time
+            found = self._possible(tool, model)                                     # before the wait, and before generation's models leave the card
+            with self._my_turn(interrupted), self._card(job, interrupted):          # one tool at a time, and never beside a generation or a training run
                 interrupted()
                 self._set(job, state="running")
-                src = str(self.assets.path(sha))
                 self.temp.mkdir(parents=True, exist_ok=True)
                 if tool == "interpolate":
                     fn, tag, factor = make_frames(options), f"x{options['multiplier']}", options["multiplier"]
                 elif model == VSR_NAME:
                     fn, tag, factor = make_rtx(options), "rtx_" + options["quality"].lower(), 1
                 else:
-                    found = next((f for f in self.library.files.values() if f.kind == "upscaler" and f.name == model), None)
-                    if found is None:
-                        raise ToolError(f"{model} is not among this server's upscale models.")
                     fn, tag, factor = make_model(found.path, self.device, interrupted), Path(model).stem, 1
                 out = video_pipe.free_name(str(self.temp), name or "clip.mp4", tag)
-                dst = os.path.join(str(self.temp), out)
-                frames = video_pipe.stream_file(src, dst, fn, interrupted, factor)
-                result = self.assets.put_file(dst, "video")
-            self._set(job, state="done", result={"sha": result, "name": out, "frames": frames})
-            log.info("%s of %s: %s frames -> %s", tool, name, frames, result[:12])
+                frames = 0
+                for k, one in enumerate(pieces or [sha]):
+                    if pieces:                                             # each piece of a streamed video by itself: no whole video is sent, joined or encoded again
+                        self._set(job, state="running", done=k, of=len(pieces))
+                    dst = os.path.join(str(self.temp), f"{k:05d}-{out}")
+                    frames += video_pipe.stream_file(str(self.assets.path(one)), dst, fn, interrupted, factor, part=bool(pieces))
+                    made.append(self.assets.put_file(dst, "video"))
+                    dst = None
+            result = {"sha": made[-1], "name": out, "frames": frames}
+            if pieces:
+                result["shas"] = made
+            whole = True
+            self._set(job, state="done", result=result)
+            log.info("%s of %s: %s frames -> %s", tool, name, frames, made[-1][:12])
         except Stopped:
             self._set(job, state="stopped")
         except video_pipe.ClipError as exc:
@@ -332,6 +423,8 @@ class Tools:
             log.exception("clip tool failed")
             self._set(job, state="error", error=f"{type(exc).__name__}: {exc}")
         finally:
+            for sha_made in () if whole else made:                    # the pieces of a clip that was not finished are of no use
+                self.assets.discard(sha_made)
             if dst and os.path.exists(dst):
                 os.remove(dst)
 
@@ -353,8 +446,9 @@ def routes(tools: "Tools") -> List[tuple]:
         if not isinstance(body, dict):
             return bad("Send {tool, sha, name, options, model}.")
         try:
+            shas = body.get("shas")
             job = tools.start(str(body.get("tool") or ""), str(body.get("sha") or ""), str(body.get("name") or ""),
-                              body.get("options") or {}, str(body.get("model") or ""))
+                              body.get("options") or {}, str(body.get("model") or ""), shas if isinstance(shas, list) else None)
         except ValueError as exc:
             return bad(str(exc))
         return web.json_response({"job_id": job})

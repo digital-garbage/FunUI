@@ -108,7 +108,7 @@ def test_a_run_with_reference_roles_encodes_them_and_hands_them_to_the_model(mon
         sampling = S.ModelSamplingAV()
         audio_vae = types.SimpleNamespace(sample_rate=32000)
 
-        def __init__(self, files, dtype, weights="stored", device=None):
+        def __init__(self, files, dtype, weights="stored", device=None, check=None):
             self.weights_note = ""
 
         def parts(self):
@@ -121,8 +121,11 @@ def test_a_run_with_reference_roles_encodes_them_and_hands_them_to_the_model(mon
         def encode_video_frames(self, frames, device):
             return torch.zeros(1, 24, 1, frames.shape[1] // 16, frames.shape[2] // 16)
 
+        def encode_picture(self, image, device):
+            return torch.zeros(1, 24, 1, image.shape[1] // 16, image.shape[2] // 16)
+
         def denoise(self, cond, shapes, seed, sigmas, stepper, hooks, device, refs=None, **kw):
-            seen["refs"] = refs
+            seen["refs"], seen["pins"] = refs, kw.get("keyframes")
             return torch.zeros(shapes[0]), torch.zeros(shapes[1])
 
         def decode(self, video, audio, decoder=None, pixels=None):
@@ -152,6 +155,29 @@ def test_a_run_with_reference_roles_encodes_them_and_hands_them_to_the_model(mon
     server.run(m, Ctx())
     assert [i["type"] for i in seen["items"]] == ["image", "image"] and len(seen["refs"]) == 2 and seen["refs"][0]["kind"] == "image"
 
+    # A first and a last frame beside them: the model gets all four, and <Picture 1> stays the first reference.
+    from PIL import Image
+    for name, colour in (("a", 200), ("b", 150), ("f", 100), ("l", 50)):
+        Image.new("RGB", (96, 64), (colour,) * 3).save(tmp_path / name, "PNG")
+    Ctx.assets = types.SimpleNamespace(path=lambda sha: tmp_path / sha[0])
+    told = []
+    Ctx.note = staticmethod(lambda source, text: told.append(text))
+    m["inputs"]["prompt"] = "the woman of <Picture 1>"
+    m["inputs"]["media"].update(source_image=[{"sha256": "f" * 64, "name": "f.png"}], last_image=[{"sha256": "l" * 64, "name": "l.png"}])
+    server.run(m, Ctx())
+    assert [round(float(i["data"].mean()) * 255) for i in seen["items"]] == [200, 150, 100, 50]
+    assert len(seen["refs"]) == 2 and [p["index"] for p in seen["pins"]] == [0, 21]
+    assert any("<Picture 1> in the prompt is the first reference picture; the first frame is <Picture 3> and the last frame is <Picture 4>" in t for t in told)
+
+    # The last frame of the scene before never takes the number of a picture the person picked, whatever its own number is.
+    look = lambda: [round(float(i["data"].mean()) * 255) for i in seen["items"]]
+    m["inputs"]["media"]["reference_1"][0]["carried"] = True
+    server.run(m, Ctx())
+    assert look() == [150, 200, 100, 50]
+    del m["inputs"]["media"]["reference_2"]
+    server.run(m, Ctx())
+    assert look() == [100, 50, 200] and any(t == "in the prompt, the first frame is <Picture 1> and the last frame is <Picture 2>" for t in told)
+
 
 def test_a_clips_soundtrack_is_cut_to_the_frames_kept_and_the_store_names_are_sniffed(tmp_path, monkeypatch):
     monkeypatch.setattr(R, "load_audio", lambda p: torch.zeros(1, 2, 32000 * 60))
@@ -160,3 +186,24 @@ def test_a_clips_soundtrack_is_cut_to_the_frames_kept_and_the_store_names_are_sn
     _png(tmp_path / "hash", 40, 40)                               # the store names a file by its hash: no suffix to go by
     assert R.sniff(tmp_path / "hash") == "image"
     assert R.kind_of("abc", None) is None and R.kind_of("a.png", None) == "image"
+
+
+def test_the_first_call_at_a_size_is_timed_part_by_part_in_one_line():
+    from engine.models.h3.server import _probe_line
+    line = _probe_line({"rows": 5000, "layout": 0.05, "embed": 0.2, "blocks": [4.0, 0.1, 0.1, 0.12, 0.1]})
+    assert "5000 rows" in line and "block 0 4.00 s" in line and "typical block 0.100 s" in line and "slowest block 0 4.00 s" in line
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs ffmpeg")
+def test_a_large_clip_is_brought_to_size_while_it_is_read(tmp_path):
+    path = tmp_path / "clip.mp4"
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=s=2048x1152:r=24:d=1", str(path)], check=True)
+    whole = R.load_video(path, 22)
+    fitted = R.load_video(path, 22, R.clip_size)
+    assert whole.shape == (22, 1152, 2048, 3) and fitted.shape == (22, 768, 1344, 3)
+    assert torch.equal(fitted, R.resize(whole, 1344, 768))          # the same pixels, in the same order
+    block = R.plan([{"path": path, "name": "clip.mp4"}], 22, 1344, 768)["blocks"][0]
+    assert torch.equal(block["frames"], fitted)
+    path.write_bytes(b"not a clip")
+    with pytest.raises(ValueError):
+        R.load_video(path, 22, R.clip_size)

@@ -61,6 +61,29 @@ def _unweighted(option):
     return "".join(pieces), spans
 
 
+def _flat(text):
+    """A choice written inside another choice's option ([red|[big|small]], or a shortcut that holds one) becomes plain words there: only
+    the outer one can be answered as separate prompts. A carrier left without its pair is dropped."""
+    out, stack = [], []                        # stack: the pieces and options of every choice that is open
+    for ch in text:
+        if ch == OPEN:
+            stack.append([[]])
+        elif ch == SEP and stack:
+            stack[-1].append([])
+        elif ch == CLOSE and stack:
+            opts = [o for o in ("".join(p).strip() for p in stack.pop()) if o]
+            if stack:
+                stack[-1][-1].append(" while ".join(opts))
+            else:
+                out.append(OPEN + SEP.join(opts) + CLOSE if len(opts) > 1 else "".join(opts))
+        elif ch not in (SEP, CLOSE):
+            (stack[-1][-1] if stack else out).append(ch)
+    while stack:                               # never closed
+        words = " ".join("".join(p) for p in stack.pop())
+        (stack[-1][-1] if stack else out).append(words)
+    return "".join(out)
+
+
 def _options(raw):
     return [o.strip() for o in raw.split(SEP) if o.strip()]
 
@@ -70,9 +93,11 @@ def parse(text, pick=None, main="while"):
     into `clean`. `clean` holds the options as `main` says ("while": "A while B", "space": "A B", "first"/"second":
     that option alone); with `pick` k it holds option k of each [A|B] instead (how the variants are made)."""
     out = {"clean": text or "", "weighted": [], "variants": [], "extra": 0}
-    if not text or ("(" not in text and "[" not in text and OPEN not in text):
+    if not text or ("(" not in text and "[" not in text and OPEN not in text and CLOSE not in text):
         return out
-    text = _TYPED_ALTERNATIVES.sub(lambda m: OPEN + SEP.join(m.group(1).split("|")) + CLOSE, text)
+    while (inner := _TYPED_ALTERNATIVES.sub(lambda m: OPEN + SEP.join(m.group(1).split("|")) + CLOSE, text)) != text:
+        text = inner
+    text = _flat(text)
     pieces, pos, width, found = [], 0, 0, 0
     for m in _MARKUP.finditer(text):
         pieces.append(text[pos:m.start()])

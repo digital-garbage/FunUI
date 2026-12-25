@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { interpolate, modeLabel } from "./job.js";
-import { derived, gaveUp, onGaveUp, swap, wentThrough, waitJob, jobsRunning, onJobs, stopJobs, JobStopped } from "../../shell/renders.js";
+import { derived, gaveUp, onGaveUp, swap, untouched, wentThrough, waitJob, jobsRunning, onJobs, stopJobs, JobStopped } from "../../shell/renders.js";
 
 const m = (f, sub = "") => ({ filename: f, subfolder: sub, type: "output" });
 
@@ -35,8 +35,16 @@ test("a file that went through a step is never offered it again, whichever order
   assert.ok(wentThrough(fi, "interpolate") && !wentThrough(fi, "upscale"));       // interpolated first: still upscalable once
 });
 
+test("the steps are saved with the file, so a page loaded again still knows them", () => {
+  const up = m("s_up.mp4", "funui_upscaled"), both = m("s_up_x2.mp4", "funui_interpolated");
+  derived(up, both, "interpolate");
+  const read = { ...JSON.parse(JSON.stringify(both)), filename: "s_read.mp4" };                  // a name this page has not seen
+  assert.ok(wentThrough(read, "upscale") && wentThrough(read, "interpolate") && !untouched(read));
+  assert.ok(untouched(m("s_raw.mp4")));
+});
+
 test("the interpolated file replaces the render everywhere it played", () => {
-  const p = { scene_renders: { a: { media: m("x.mp4") } }, scene_ghosts: [] };
+  const p = { scene_renders: { a: { media: m("x.mp4") } } };
   assert.equal(swap(p, m("x.mp4"), m("fi.mp4", "funui_interpolated")), 1);
 });
 
@@ -60,7 +68,7 @@ test("Stop: a job being waited for can be stopped, ends as stopped (not failed, 
   off();
 });
 
-test("Stop: a stopped job that is read once more is still there (no 404 turned into 'ComfyUI restarted')", async () => {
+test("Stop: a stopped job that is read once more is still there (no 404 turned into 'the backend restarted')", async () => {
   await assert.rejects(waitJob(async () => ({ state: "stopped" }), "j2", async () => {}), (err) => err.stopped === true);
 });
 

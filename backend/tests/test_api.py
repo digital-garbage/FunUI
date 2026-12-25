@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import os
+import sys
 import time
 from pathlib import Path
 
@@ -184,7 +185,7 @@ def test_always_key(tmp_path):
     run(server, body)
 
 
-CKPT = Path(os.environ.get("FUNUI_SD15", "/home/user/v6env/models/sd15.safetensors"))
+CKPT = Path(os.environ.get("FUNUI_SD15", "sd15.safetensors"))
 
 
 @pytest.mark.skipif(not CKPT.exists(), reason="SD 1.5 checkpoint missing")
@@ -248,6 +249,10 @@ def test_restart_refuses_while_busy_and_cleans_temp_only(tmp_path):
 
     async def body(c):
         assert (await c.post("/api/restart", json={"mode": "sideways"})).status == 400
+        server.installing.add("fake")
+        installing = await c.post("/api/restart", json={"mode": "clean"})
+        assert installing.status == 409 and "installing" in (await installing.json())["error"]
+        server.installing.clear()
         job = (await (await c.post("/api/jobs", json=manifest())).json())["job"]
         await until(c, job["id"], "running")
         r = await c.post("/api/restart", json={"mode": "clean"})
@@ -260,6 +265,100 @@ def test_restart_refuses_while_busy_and_cleans_temp_only(tmp_path):
         assert restarted == [1]
         assert server.assets.has(kept) and not (server.assets.temp / "scratch").exists()
         assert (await (await c.get(f"/api/jobs/{job['id']}")).json())["state"] == "cancelled"
+
+    run(server, body)
+
+
+def test_addon_install_is_refused_after_restart_is_accepted(tmp_path, monkeypatch):
+    from core import update
+    _fake_addon(monkeypatch)
+    installs = []
+    restarted = []
+    monkeypatch.setattr(update, "install_lines", lambda lines, **kwargs: installs.append(lines) or {"ran": True, "ok": True})
+    server = make(tmp_path / "srv")
+    server.restart_fn = lambda: restarted.append(True)
+
+    async def body(client):
+        restart = await client.post("/api/restart", json={"mode": "keep"})
+        assert restart.status == 202
+        install = await client.post("/api/addons", json={"id": "fake", "enabled": True})
+        assert install.status == 409
+        assert not server.installing
+        await asyncio.sleep(0.4)
+        assert restarted == [True]
+        assert installs == []
+
+    run(server, body)
+
+
+def test_backend_update_and_addon_install_cannot_overlap(tmp_path, monkeypatch):
+    import threading
+    from backend import app as backend_app
+
+    _fake_addon(monkeypatch)
+    go = threading.Event()
+    moves = []
+    restarts = []
+    server = make(tmp_path / "srv", restart_fn=lambda: restarts.append(True))
+
+    def move(*args):
+        moves.append(args)
+        assert go.wait(5)
+        return {"moved": True}
+
+    monkeypatch.setattr(backend_app, "move_code", move)
+
+    async def body(client):
+        args = {"branch": "milestone", "commit": "123abc", "drop_queue": True}
+        server.installing.add("fake")
+        try:
+            blocked = await client.post("/api/update", json=args)
+            assert blocked.status == 409 and (await blocked.json())["installing"] == ["fake"]
+            assert not moves
+        finally:
+            server.installing.clear()
+        update = asyncio.create_task(client.post("/api/update", json=args))
+        try:
+            for _ in range(100):
+                if moves:
+                    break
+                await asyncio.sleep(.01)
+            assert moves
+            assert (await client.post("/api/addons", json={"id": "fake", "enabled": True})).status == 409
+            assert (await client.post("/api/restart", json={"mode": "keep"})).status == 409
+        finally:
+            go.set()
+            response = await update
+        assert response.status == 202
+        await asyncio.sleep(.4)
+        assert restarts == [True]
+
+    run(server, body)
+
+
+def test_only_one_restart_request_can_wait_for_temp_cleanup(tmp_path, monkeypatch):
+    import threading
+    entered = threading.Event()
+    release = threading.Event()
+    server = make(tmp_path / "srv")
+    server.restart_fn = lambda: None
+
+    def clean_temp():
+        entered.set()
+        release.wait(5)
+        return 0
+
+    monkeypatch.setattr(server.assets, "clean_temp", clean_temp)
+
+    async def body(client):
+        async def restart():
+            return await client.post("/api/restart", json={"mode": "clean"})
+        first = asyncio.create_task(restart())
+        assert await asyncio.to_thread(entered.wait, 2)
+        second = await client.post("/api/restart", json={"mode": "clean"})
+        assert second.status == 409
+        release.set()
+        assert (await first).status == 202
 
     run(server, body)
 
@@ -458,6 +557,10 @@ def test_a_model_file_is_told_by_its_header_not_its_folder(tmp_path):
     assert identify.fits(other, "checkpoint") == [] and identify.fits(other, "text_encoder") == []
     te = write("te.safetensors", {"model.embed_tokens.weight": [1]})
     assert identify.fits(te, "text_encoder") == ["h3:text_encoder", "h3_image:text_encoder"]
+    block = {"decoder.transformer_blocks.0.scale1": [4]}
+    assert identify.fits(write("video.safetensors", {**block, "decoder.proj_out.weight": [3072, 8]}), "vae") == ["h3:video_vae"]
+    assert identify.fits(write("image.safetensors", {**block, "decoder.proj_out.weight": [768, 8]}), "vae") == ["h3_image:video_vae"]
+    assert identify.fits(write("sol.safetensors", {"blocks.0.scale1": [4], "x_embedder.weight": [8, 24]}), "vae") == ["h3:video_vae"]
     assert identify.fits(Path(tmp_path / "missing.safetensors"), "vae") is None            # unreadable: not told, not refused
 
 
@@ -466,3 +569,332 @@ def test_readiness_rows_are_real_checks():
     rows = readiness.collect()
     assert rows and all(r["level"] in ("ok", "warn", "fail") and r["text"] for r in rows)
     assert any("torch" in r["text"] for r in rows)
+
+
+def test_the_readiness_row_of_ffmpeg_names_its_version_and_nothing_cut_off(monkeypatch):
+    from backend import readiness
+    monkeypatch.setattr(readiness.shutil, "which", lambda name: "/bin/ffmpeg")
+    monkeypatch.setattr(readiness, "_encode_test", lambda *a: (True, ""))
+    monkeypatch.setattr(readiness, "_run", lambda *a, **k: (0, "ffmpeg version 6.1.1-3ubuntu5 Copyright (c) 2000-2023 the FFmpeg developers\nbuilt with gcc"))
+    assert readiness.collect()[0]["text"] == "ffmpeg version 6.1.1-3ubuntu5"
+
+
+def test_a_client_side_module_with_no_server_part_is_left_out_without_a_warning(caplog):
+    import logging
+    from backend import modules
+    with caplog.at_level(logging.WARNING):
+        modules.module_routes()
+    assert not [r for r in caplog.records if "continuity" in r.getMessage()]
+
+
+def test_a_finished_install_waits_for_user_restart_even_when_this_process_cannot_see_the_package_yet(tmp_path, monkeypatch):
+    import time
+    from core import addons, update
+    fake = {"id": "fake", "title": "Fake", "hint": "", "requires": ("nothing",), "modules": ("no_such_module_xyz",), "offered": lambda: True}
+    monkeypatch.setattr(addons, "_BY_ID", {"fake": fake})
+    monkeypatch.setattr(addons, "listing", lambda: [{"id": "fake", "state": "pending"}])
+    monkeypatch.setattr(update, "install_lines", lambda *a, **k: {"ran": True, "ok": True, "changed": ["x"]})
+    server = make(tmp_path / "srv")
+    restarts = []
+    server.restart_fn = lambda: restarts.append(1)
+    monkeypatch.setattr(server, "_busy_now", lambda: {"running": 0, "waiting": 0})
+    server._install_addon("fake")
+    for _ in range(100):
+        if not server.installing:
+            break
+        time.sleep(0.05)
+    assert not restarts and server.addon_restart and server.maint["phase"] == "idle"
+    assert server.addons_view() == [{"id": "fake", "state": "restart_required", "installing": False}]
+
+
+def _fake_addon(monkeypatch):
+    from core import addons
+    fake = {"id": "fake", "title": "Fake Add-on", "hint": "", "requires": ("nothing",), "modules": ("no_such_module_xyz",), "offered": lambda: True}
+    monkeypatch.setattr(addons, "ADDONS", [fake])
+    monkeypatch.setattr(addons, "_BY_ID", {"fake": fake})
+    monkeypatch.setattr(addons, "_present", lambda a: False)
+    monkeypatch.setattr(addons, "_write", lambda *a, **k: None)
+    return fake
+
+
+def _wait(test, limit=5.0):
+    import time
+    end = time.time() + limit
+    while time.time() < end:
+        if test():
+            return True
+        time.sleep(0.02)
+    return False
+
+
+def test_an_install_blocks_new_jobs_while_running_then_returns_control_and_offers_restart(tmp_path, monkeypatch):
+    import threading
+    from core import update
+    _fake_addon(monkeypatch)
+    gate = threading.Event()
+
+    def install(lines, upgrade=(), on_line=None, **k):
+        on_line("Collecting nvidia-vfx")
+        gate.wait(5)
+        return {"ran": True, "ok": True, "changed": ["x"]}
+    monkeypatch.setattr(update, "install_lines", install)
+    server = make(tmp_path / "srv")
+    restarts = []
+    server.restart_fn = lambda: restarts.append(1)
+    busy = {"running": 1, "waiting": 0}
+    monkeypatch.setattr(server, "_busy_now", lambda: dict(busy))
+    server._install_addon("fake")
+    assert _wait(lambda: server.maint["detail"] == "Collecting nvidia-vfx")
+    try:
+        assert server.maint["phase"] == "installing" and server.maint["what"] == ["Fake Add-on"]
+        assert "Installing Fake Add-on" in server.queue.paused
+    finally:
+        gate.set()
+    assert _wait(lambda: server.maint["phase"] == "idle")
+    assert server.addon_restart
+    assert server.queue.paused == "" and restarts == []
+    busy["running"] = 0
+    assert restarts == []
+
+
+def test_a_failed_install_gives_the_queue_back_and_says_why(tmp_path, monkeypatch):
+    from core import update
+    _fake_addon(monkeypatch)
+    monkeypatch.setattr(update, "install_lines", lambda *a, **k: {"ran": True, "ok": False, "detail": "no matching distribution"})
+    server = make(tmp_path / "srv")
+    server._install_addon("fake")
+    assert _wait(lambda: server.maint["phase"] == "failed")
+    assert server.queue.paused == "" and "no matching distribution" in server.maint["error"]
+    assert not server.addon_restart
+
+
+def test_a_completed_install_allows_jobs_even_if_the_server_cannot_restart_itself(tmp_path, monkeypatch):
+    from core import update
+    _fake_addon(monkeypatch)
+    monkeypatch.setattr(update, "install_lines", lambda *a, **k: {"ran": True, "ok": True, "changed": ["x"]})
+    server = make(tmp_path / "srv")
+    server._install_addon("fake")
+    assert _wait(lambda: server.addon_restart and server.maint["phase"] == "idle")
+    assert server.queue.paused == ""
+
+    async def body(client):
+        response = await client.post("/api/restart", json={"mode": "keep"})
+        assert response.status == 409
+        assert "can restart itself" in (await response.json())["error"]
+        assert server.addon_restart and server.queue.paused == ""
+
+    run(server, body)
+
+
+def test_health_carries_the_maintenance_state(tmp_path):
+    server = make(tmp_path / "srv")
+
+    async def go():
+        async with TestClient(TestServer(server.app())) as client:
+            return await (await client.get("/api/health")).json()
+    state = asyncio.run(go())
+    assert state["maintenance"]["phase"] == "idle" and state["addon_restart"] is False
+
+
+def test_compat_rows_name_a_package_that_does_not_load(monkeypatch):
+    from backend import readiness
+    monkeypatch.setattr(readiness, "COMPILED_IMPORTS", ("json",))
+    monkeypatch.setattr(readiness, "_import_probe", lambda name: (False, "undefined symbol: _ZN3c10"))
+    rows = readiness.compat_rows()
+    assert any(r["level"] == "fail" and "json" in r["text"] and "undefined symbol" in r["text"] for r in rows)
+
+
+def test_two_installs_never_run_pip_at_once_and_wait_for_both_before_the_prompt(tmp_path, monkeypatch):
+    import threading
+    from core import addons, update
+    one = {"id": "one", "title": "One", "hint": "", "requires": ("a",), "modules": ("no_such_module_xyz",), "offered": lambda: True}
+    two = {"id": "two", "title": "Two", "hint": "", "requires": ("b",), "modules": ("no_such_module_xyz",), "offered": lambda: True}
+    monkeypatch.setattr(addons, "_BY_ID", {"one": one, "two": two})
+    monkeypatch.setattr(addons, "_present", lambda a: False)
+    monkeypatch.setattr(addons, "_write", lambda *a, **k: None)
+    active, worst, gate = [], [0], threading.Event()
+
+    def install(lines, upgrade=(), on_line=None, **k):
+        active.append(lines)
+        worst[0] = max(worst[0], len(active))
+        gate.wait(0.2)
+        active.pop()
+        return {"ran": True, "ok": True, "changed": ["x"]}
+    monkeypatch.setattr(update, "install_lines", install)
+    server = make(tmp_path / "srv")
+    restarts = []
+    server.restart_fn = lambda: restarts.append(1)
+    monkeypatch.setattr(server, "_busy_now", lambda: {"running": 0, "waiting": 0})
+    server._install_addon("one")
+    server._install_addon("two")
+    assert _wait(lambda: not server.installing, limit=10)
+    assert worst[0] == 1, "pip ran two installs at the same time"
+    assert restarts == [] and server.addon_restart and server.maint["phase"] == "idle"
+
+
+def test_mixed_addon_results_report_failure_and_still_offer_restart(tmp_path, monkeypatch):
+    import threading
+    from core import addons, update
+    one = {"id": "one", "title": "One", "hint": "", "requires": ("good",), "modules": ("no_such_module_xyz",), "offered": lambda: True}
+    two = {"id": "two", "title": "Two", "hint": "", "requires": ("bad",), "modules": ("no_such_module_xyz",), "offered": lambda: True}
+    monkeypatch.setattr(addons, "_BY_ID", {"one": one, "two": two})
+    monkeypatch.setattr(addons, "_present", lambda a: False)
+    monkeypatch.setattr(addons, "_write", lambda *a, **k: None)
+    entered = threading.Event()
+    release = threading.Event()
+    def install(lines, **k):
+        if lines == ("good",):
+            entered.set()
+            release.wait(5)
+            return {"ran": True, "ok": True}
+        return {"ran": True, "ok": False, "detail": "install failed"}
+    monkeypatch.setattr(update, "install_lines", install)
+    server = make(tmp_path / "srv")
+    restarts = []
+    server.restart_fn = lambda: restarts.append(1)
+    server._install_addon("one")
+    assert entered.wait(2)
+    server._install_addon("two")
+    release.set()
+
+    assert _wait(lambda: not server.installing)
+    assert server.maint["phase"] == "failed"
+    assert "Two could not be installed" in server.maint["error"]
+    assert server.addon_restart and server.queue.paused == "" and restarts == []
+
+
+def test_a_restarted_backend_can_take_the_port_while_the_old_connections_linger():
+    """A backend that updated itself from an older server (no control process) restarts in place; the connections the old process closed sit in
+    TIME_WAIT on its port for a minute, and a plain bind then says "in use" until the wait for the port gave up and the backend ended."""
+    import socket
+    import time
+    from backend.__main__ import _hold_port
+    server = socket.socket()
+    server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    server.bind(("127.0.0.1", 0))
+    server.listen()
+    port = server.getsockname()[1]
+    client = socket.create_connection(("127.0.0.1", port))
+    served, _ = server.accept()
+    served.close()                       # the server side closes first: the port now has a connection in TIME_WAIT
+    client.close()
+    server.close()
+    plain = socket.socket()
+    try:
+        try:
+            plain.bind(("127.0.0.1", port))
+            lingering = False
+        except OSError:
+            lingering = True             # what the old wait ran into (only where the system keeps TIME_WAIT sockets this way)
+    finally:
+        plain.close()
+    began = time.monotonic()
+    _hold_port("127.0.0.1", port)
+    assert time.monotonic() - began < 3, f"waited for the port ({'lingering' if lingering else 'free'})"
+
+
+def test_every_weight_format_is_offered_on_any_card(tmp_path):
+    """A card without the fast kernels still gets the format (on the plain path, with a note), never a refusal. The list is what the model families declare."""
+    from backend.runner import model_families
+    server = make(tmp_path)
+    server.runner.families = model_families()
+
+    async def body(client):
+        caps = await (await client.get("/api/capabilities")).json()
+        return caps["providers"]["weights"]
+
+    offered = run(server, body)
+    assert offered[0] == "stored"
+    assert {"mxfp8", "fp8_fast", "fp8_rot", "fp8_rot_fp4", "int8_fp4"} <= set(offered)
+    assert set(offered) == {"stored"} | {w for decl, _p in server.runner.families.values() for w in decl.weights}
+
+
+def test_a_client_side_module_with_no_server_part_is_not_a_warning(caplog):
+    import logging
+    from backend import modules
+    caplog.set_level(logging.WARNING)
+    modules.module_routes()
+    assert not [r for r in caplog.records if "routes left out" in r.getMessage() and "No module named" in r.getMessage()]
+
+
+def test_pip_check_names_the_conflict_not_a_warning_beside_it():
+    from backend import readiness
+    code = "import sys; sys.stderr.write('WARNING: leftover folder'); print('a 1 has requirement b==2'); sys.exit(1)"
+    assert readiness._run([sys.executable, "-c", code], 20, "stdout") == (1, "a 1 has requirement b==2")
+    assert readiness._run([sys.executable, "-c", code])[1] == "WARNING: leftover folder"
+
+def test_the_kept_files_are_counted_and_emptied_only_when_nothing_runs(tmp_path):
+    import threading as th
+    gate = th.Event()
+
+    class Slow(FakeRunner):
+        def __call__(self, job, control):
+            while not gate.is_set():
+                time.sleep(0.01)
+            return super().__call__(job, control)
+
+    server = make(tmp_path)
+    server.runner = server.queue.runner = Slow(server.assets)
+    kept = server.assets.put(b"a result")
+
+    async def body(c):
+        assert await (await c.get("/api/storage")).json() == {"files": 1, "bytes": 8}
+        job = (await (await c.post("/api/jobs", json=manifest())).json())["job"]
+        await until(c, job["id"], "running")
+        r = await c.post("/api/storage/clean")
+        assert r.status == 409 and server.assets.has(kept)
+        assert not server.queue.paused                          # a refusal does not leave the queue shut
+        gate.set()
+        await until(c, job["id"], "done")
+        r = await (await c.post("/api/storage/clean")).json()
+        assert r["removed"] == 2 and r["files"] == 0 and not server.assets.has(kept)
+        assert (await c.post("/api/jobs", json=manifest(9))).status in (200, 201, 202)      # and it works on
+        assert server.assets.has(server.assets.put(b"later"))
+
+    run(server, body)
+
+
+def test_only_the_results_the_app_has_go_with_an_update_or_a_restart(tmp_path):
+    server = make(tmp_path)
+    server.restart_fn = lambda mode: None
+    here, away, sent = (server.assets.put(x) for x in (b"on the computer", b"never arrived", b"a picture sent up"))
+
+    async def body(c):
+        assert (await c.post("/api/storage/clean", json={"done_with": "all"})).status == 400
+        assert (await (await c.post("/api/storage/clean", json={"done_with": []})).json())["files"] == 3, "an empty list is not everything"
+        r = await c.post("/api/restart", json={"mode": "keep", "done_with": [here, "../../etc/passwd", 5]})
+        assert r.status == 202, await r.text()
+        assert not server.assets.has(here) and server.assets.has(away) and server.assets.has(sent)
+
+    run(server, body)
+
+
+def test_a_stop_takes_the_results_the_app_has_too(tmp_path, monkeypatch):
+    server = make(tmp_path)
+    monkeypatch.setattr(server, "_do_stop", lambda: None)
+    here, away = (server.assets.put(x) for x in (b"on the computer", b"never arrived"))
+
+    async def body(c):
+        assert (await c.post("/api/stop", json={"done_with": [here]})).status == 202
+        assert not server.assets.has(here) and server.assets.has(away)
+
+    run(server, body)
+
+
+@pytest.mark.parametrize("mode", ["clean", None])
+def test_update_and_clean_empties_temp_and_lets_go_of_results_and_a_plain_update_keeps_all(tmp_path, monkeypatch, mode):
+    from backend import app as backend_app
+    server = make(tmp_path / "srv")
+    server.restart_fn = lambda: None
+    monkeypatch.setattr(server, "_do_restart", lambda: None)
+    monkeypatch.setattr(backend_app, "move_code", lambda *a: {"moved": True})
+    here, away = (server.assets.put(x) for x in (b"on the computer", b"never arrived"))
+    left = server.assets.temp / "in-between.part"
+    left.write_bytes(b"x")
+
+    async def body(c):
+        ask = {"branch": "milestone", **({"mode": mode, "done_with": [here]} if mode else {})}
+        assert (await c.post("/api/update", json=ask)).status == 202
+        assert left.exists() is server.assets.has(here) is (mode is None) and server.assets.has(away)
+
+    run(server, body)

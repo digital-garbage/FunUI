@@ -2,7 +2,10 @@
 // Rate each as it is on the clip: taste learns from the comparison, the best stays.
 import { composer as c } from "../../composer/composer.js";
 import { genUnitId, isGenerative } from "../../shell/scenes.js";
+import { fold } from "../inspector/fold.js";
 import { pickTake, stepTake, takesOf } from "../../shell/takes.js";
+import { mood } from "../../shell/mood.js";
+import { FOLDERS, keyOf } from "../../shell/renders.js";
 
 const COUNTS = [2, 3, 4, 6, 8];
 
@@ -12,27 +15,30 @@ export default {
   needs: ["project", "selection", "runner"],
   setup({ host, app }) {
     const p = app.project;
-    const many = c.button.sm({ label: "Takes ×N…", tone: "ghost", title: "Make the picked scene several times — only the seed changes — then compare and rate them",
+    const many = c.button.sm({ label: "Takes ×N", tone: "ghost", title: "Generate this many variations of the same prompt with different seeds",
       onClick: async () => {
         const sc = p.selected;
         if (!sc || !isGenerative(sc)) return c.toast.warn({ text: "Pick a generated scene first." });
-        const n = await c.modal.choice({ title: "How many takes?", items: COUNTS.map((k) => ({ id: String(k), label: `${k} takes`, hint: k > 4 ? "Takes a while." : "" })) }).result;
+        const n = await c.modal.choice({ title: "How many takes?", subtitle: `Of “${(sc.text || "").trim().split("\n")[0].slice(0, 60) || "the picked scene, which has no prompt yet"}”`, items: COUNTS.map((k) => ({ id: String(k), label: `${k} takes`, hint: k > 4 ? "Takes a while." : "" })) }).result;
         if (n) app.runner.units([genUnitId(sc)], Number(n));
       } });
     host.append(many.node);
     const section = {
-      key: (sc, pr) => { const t = takesOf(pr, sc); return `${t.list.length}|${t.at}|${t.head.rating}`; },
+      key: (sc, pr) => { const t = takesOf(pr, sc); return `${t.list.map((x) => (x.media ? keyOf(x.media) : "") + (x.promptId || "")).join()}|${t.at}|${t.head.rating}`; },
       rows: (sc, pr) => {
         const { list, at } = takesOf(pr, sc);
-        if (list.length < 2 || at < 0) return [];
+        const bare = !(pr.scene_renders || {})[takesOf(pr, sc).head.id];          // the file of the one on the clip is gone: the others can still be put there
+        if (bare ? !list.length : list.length < 2 || at < 0) return [];
         const go = (d) => () => { p.edit((x) => stepTake(x, x.scenes.find((s) => s.id === sc.id), d)); };
-        const mark = (r) => (/^(10|[6-9])$/.test(String(r)) ? "★" : r ? "✕" : "");
+        const mark = (r) => ({ liked: "★", disliked: "✕" })[mood(r)] || "";
         const still = (t) => `/fun/api/m/render/poster?filename=${encodeURIComponent(t.media.filename)}&subfolder=${encodeURIComponent(t.media.subfolder || "")}&type=${encodeURIComponent(t.media.type || "output")}${t.promptId ? `&v=${encodeURIComponent(t.promptId)}` : ""}`;
-        const items = list.map((t, i) => ({ id: String(i), label: `Take ${i + 1}`, thumb: still(t), icon: "▶", badge: mark(i === at ? takesOf(pr, sc).head.rating : t.rating) || undefined }));
-        return [c.label.section({ text: "Takes" }),
-          c.gallery.adaptive({ id: "takes", items, selection: [String(at)], cols: 3, empty: "", onActivate: (it) => p.edit((x) => pickTake(x, x.scenes.find((s) => s.id === sc.id), Number(it.id))) }),
-          c.field.default({ label: `Take ${at + 1} of ${list.length}`, hint: "Step through the renders of this scene; the one showing is the one on the clip. Each take keeps its own rating.",
-            control: c.toolbar.default({ items: [c.button.sm({ label: "‹ Earlier", disabled: at === 0, onClick: go(-1) }), c.button.sm({ label: "Later ›", disabled: at === list.length - 1, onClick: go(1) })] }) })];
+        const made = (t) => [["upscale", ", upscaled"], ["interpolate", ", interpolated"]].filter(([k]) => t.media.subfolder === FOLDERS[k] || (t.media.steps || []).includes(k)).map(([, word]) => word).join("");
+        const items = list.map((t, i) => ({ id: String(i), label: `Take ${i + 1}${made(t)}`, thumb: still(t), icon: "play", badge: mark(i === at ? takesOf(pr, sc).head.rating : t.rating) || undefined }));
+        const step = (label, d, off, title) => c.button.sm({ label, title, disabled: off, onClick: go(d) });
+        return [fold("scene-takes", at < 0 ? `${list.length} take${list.length === 1 ? "" : "s"}, none on the clip` : `Take ${at + 1} of ${list.length}`, [
+          c.gallery.adaptive({ id: "takes", items, selection: at < 0 ? [] : [String(at)], cols: 3, empty: "", onActivate: (it) => p.edit((x) => pickTake(x, x.scenes.find((s) => s.id === sc.id), Number(it.id))) })], "", true, [
+          step("‹", -1, at <= 0, "Earlier: put the earlier render of this scene on the clip. Each take keeps its own rating."),
+          step("›", 1, at === list.length - 1, "Later: put the later render of this scene on the clip. Each take keeps its own rating.")])];
       },
     };
     app.sceneSections.push(section);

@@ -6,6 +6,8 @@ import io
 import shutil
 import subprocess
 
+from shared.pictures import upright_frame
+
 from .store import kind_of
 
 
@@ -25,11 +27,11 @@ def picture(path, at: float = 0.5):
             if stream.duration and stream.time_base:
                 box.seek(int(stream.duration * min(max(at, 0.0), 1.0)), stream=stream)
             for frame in box.decode(stream):
-                return frame.to_image().convert("RGB")
+                return upright_frame(frame, stream.sample_aspect_ratio)
         raise ValueError("the clip has no picture in it")
     ff = shutil.which("ffmpeg")
     if not ff:
         raise ValueError("reading a clip needs PyAV or ffmpeg, and neither is here")
-    out = subprocess.run([ff, "-v", "error", "-i", str(path), "-vf", "thumbnail", "-frames:v", "1", "-f", "image2pipe", "-vcodec", "png", "-"],
+    out = subprocess.run([ff, "-v", "error", "-i", str(path), "-vf", "thumbnail,scale=round(iw*sar):ih", "-frames:v", "1", "-f", "image2pipe", "-vcodec", "png", "-"],
                          capture_output=True, check=True).stdout
     return Image.open(io.BytesIO(out)).convert("RGB")

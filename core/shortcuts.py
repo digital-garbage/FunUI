@@ -23,7 +23,7 @@ import re
 import threading
 from dataclasses import asdict, dataclass, field
 
-from . import config
+from . import aside, config
 
 _LOCK = threading.Lock()
 # One draw-and-save at a time: two Generates (or a Generate and a toggle) must not read the
@@ -108,10 +108,16 @@ def listing() -> list[Shortcut]:
         return []
     try:
         data = json.loads(p.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, OSError, UnicodeDecodeError):
+        if not isinstance(data, list):
+            raise ValueError("it is not a list")
+    except (json.JSONDecodeError, OSError, UnicodeDecodeError, ValueError) as exc:
+        _set_aside(p, exc)
         return []  # an unreadable library is not a reason to have no list
-    items = data if isinstance(data, list) else []
-    return [Shortcut.from_dict(it) for it in items]
+    return [Shortcut.from_dict(it) for it in data]
+
+
+def _set_aside(p, exc) -> None:
+    aside.keep_copy(p, exc, "shortcuts")
 
 
 def _save_all(items: list[Shortcut]) -> None:
@@ -127,10 +133,13 @@ def save(payload: dict, original_name: str | None = None) -> list[Shortcut]:
     name would move the entry to the end, reordering the picker under the
     user's feet for no reason they asked for. Raises ValueError for a
     shortcut with no triggers: nothing can ever match it, so saving one
-    would be silent data loss dressed up as success."""
+    would be silent data loss dressed up as success. `original_name` "" says the entry is new: a name
+    that is taken is refused. None (an import, the Helper) updates the entry of that name."""
     item = Shortcut.from_dict(payload)
     if not item.triggers:
         raise ValueError("a shortcut needs at least one trigger")
+    if not item.name.strip("."):                     # an address of dots alone leads elsewhere: such a shortcut could not be deleted
+        raise ValueError("a shortcut's name needs more than dots")
     with _LOCK:
         items = listing()
         same = lambda a, b: a.lower() == b.lower()  # noqa: E731 -- one identity rule, shared with import
@@ -142,6 +151,8 @@ def save(payload: dict, original_name: str | None = None) -> list[Shortcut]:
             idx = next((i for i, it in enumerate(items) if same(it.name, target)), None)
         clash = next((i for i, it in enumerate(items) if same(it.name, item.name)), None)
         renamed = idx is None or items[idx].name != item.name
+        if original_name == "":
+            idx, renamed = None, True
         if renamed and clash is not None and clash != idx:
             raise ValueError(f"a shortcut named {items[clash].name!r} already exists")
         if idx is None:
@@ -308,7 +319,10 @@ def _union(cats: list[dict], name, sub="") -> None:
 def _saved_categories() -> list[dict]:
     try:
         data = json.loads(config.SHORTCUT_CATEGORIES_FILE.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+    except OSError:
+        return []
+    except ValueError as exc:                            # damaged: a copy is kept before the next save writes over it
+        _set_aside(config.SHORTCUT_CATEGORIES_FILE, exc)
         return []
     out: list[dict] = []
     for e in data if isinstance(data, list) else []:
@@ -360,7 +374,10 @@ def _fingerprint(replacements) -> str:
 def load_revolver() -> dict:
     try:
         data = json.loads(config.REVOLVER_FILE.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+    except OSError:
+        data = {}
+    except ValueError as exc:
+        _set_aside(config.REVOLVER_FILE, exc)
         data = {}
     data = data if isinstance(data, dict) else {}
     return {"enabled": data.get("enabled") is True, "random": data.get("random") is True,
@@ -439,7 +456,7 @@ def import_payload(data, mode: str = "merge") -> int:
     if not read:
         raise ValueError("that file holds no shortcut with a trigger")
     wanted: list[dict] = []
-    for c in (data.get("categories") if isinstance(data, dict) else None) or []:
+    for c in (data.get("categories") if isinstance(data, dict) and isinstance(data.get("categories"), list) else None) or []:
         c = {"name": c} if isinstance(c, str) else c
         if isinstance(c, dict):
             _union(wanted, c.get("name"))
@@ -672,7 +689,7 @@ def resolve_variables(text: str, variables) -> str:
             else:
                 result = _expand(var_map[name], stack | {name}, depth + 1)
                 memo[key] = result
-            budget[0] -= len(result)
+            budget[0] -= len(result) + 1                 # an empty text counts too: it is still a step
             return result
 
         return _VARIABLE_TOKEN.sub(_repl, s)

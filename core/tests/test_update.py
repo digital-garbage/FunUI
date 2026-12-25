@@ -41,32 +41,34 @@ def repo(tmp_path, monkeypatch):
 # --- _stash_if_dirty, directly ---------------------------------------------
 
 def test_a_clean_tree_is_not_stashed(repo):
-    assert update._stash_if_dirty("testing") is None
+    assert update._stash_if_dirty("testing", "HEAD") is None
     assert _git(repo, "stash", "list").stdout.strip() == ""
 
 
 def test_a_dirty_tree_is_stashed_and_the_message_says_so(repo):
     (repo / "a.txt").write_text("changed\n")
-    message = update._stash_if_dirty("testing")
+    message = update._stash_if_dirty("testing", "HEAD")
     assert message and "testing" in message
     assert not update._is_dirty()
     assert message in _git(repo, "stash", "list").stdout
 
 
-def test_an_untracked_file_is_stashed_too(repo):
-    """`_is_dirty()` (git status --porcelain) counts an untracked file as
-    dirty, so the stash that resolves it has to cover the same ground -- one
-    that stashed only tracked changes would leave the tree just as blocked."""
+def test_a_new_file_of_ones_own_stays_unless_the_target_holds_its_name(repo):
     (repo / "new.txt").write_text("scratch\n")
-    assert update._is_dirty()
-    update._stash_if_dirty("testing")
-    assert not update._is_dirty()
+    assert update._stash_if_dirty("testing", "HEAD") is None
+    assert (repo / "new.txt").read_text() == "scratch\n"
+    _git(repo, "checkout", "-q", "-b", "holds-it")
+    _git(repo, "add", "new.txt")
+    _git(repo, "commit", "-q", "-m", "theirs")
+    _git(repo, "checkout", "-q", "-")
+    (repo / "new.txt").write_text("mine\n")
+    assert "new files" in update._stash_if_dirty("testing", "holds-it")
     assert not (repo / "new.txt").exists()
 
 
 def test_the_stash_is_real_and_recoverable(repo):
     (repo / "a.txt").write_text("changed\n")
-    update._stash_if_dirty("testing")
+    update._stash_if_dirty("testing", "HEAD")
     popped = _git(repo, "stash", "pop")
     assert popped.returncode == 0, popped.stderr
     assert (repo / "a.txt").read_text() == "changed\n"
@@ -79,6 +81,7 @@ def test_rollback_auto_stashes_instead_of_refusing(repo):
     _git(repo, "commit", "-am", "second")  # HEAD@{1} now exists to roll back to
     (repo / "a.txt").write_text("uncommitted edit\n")
 
+    _git(repo, "update-ref", "refs/remotes/origin/pub", "HEAD")        # what was rolled back is on origin too
     result = update.rollback()
     assert "stashed" in result, "a dirty tree still refused instead of stashing"
     assert not update._is_dirty()
@@ -89,6 +92,7 @@ def test_rollback_on_a_clean_tree_says_nothing_was_stashed(repo):
     (repo / "a.txt").write_text("two\n")
     _git(repo, "commit", "-am", "second")
 
+    _git(repo, "update-ref", "refs/remotes/origin/pub", "HEAD")        # what was rolled back is on origin too
     result = update.rollback()
     assert "stashed" not in result
 
@@ -108,10 +112,21 @@ def test_rollback_after_a_branch_switch_keeps_the_branch_on_its_own_history(repo
     main = _git(repo, "branch", "--format=%(refname:short)").stdout.split()
     main = next(b for b in main if b != "other")
     _git(repo, "checkout", "-q", main)
-    assert update.rollback_target()["commit"] == first
+    target = update.rollback_target()
+    assert target["commit"] == first and target["branch"] == _git(repo, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
+    assert target["version"] == "", "no VERSION file in that commit: nothing is made up"
+    _git(repo, "update-ref", "refs/remotes/origin/pub", "HEAD")        # what was rolled back is on origin too
     update.rollback()
     head = _git(repo, "rev-parse", "HEAD").stdout.strip()
     assert head == first and head != elsewhere and second != head
+
+
+def test_the_rollback_target_names_the_version_it_goes_back_to(repo):
+    for number in ("6.0.0", "6.1.0"):
+        (repo / "VERSION").write_text(number + "\n")
+        _git(repo, "add", "VERSION")
+        _git(repo, "commit", "-m", number)
+    assert update.rollback_target()["version"] == "6.0.0"
 
 
 def test_rollback_still_refuses_when_there_is_nothing_to_roll_back_to(repo):
@@ -122,6 +137,7 @@ def test_rollback_still_refuses_when_there_is_nothing_to_roll_back_to(repo):
     stash's own reflog entry (the real bug this ordering fixes)."""
     (repo / "a.txt").write_text("uncommitted\n")
     with pytest.raises(update.GitUpdateError, match="Nothing to roll back to"):
+        _git(repo, "update-ref", "refs/remotes/origin/pub", "HEAD")        # what was rolled back is on origin too
         update.rollback()
     assert update._is_dirty(), "the tree was stashed despite the rollback being refused"
 
@@ -157,7 +173,7 @@ def test_checkout_still_refuses_a_branch_that_does_not_exist(repo):
 
 
 def test_a_stash_is_disclosed_even_when_the_checkout_step_itself_then_fails(repo, tmp_path):
-    """Found by adversarial review: the stash already happened by the time
+    """the stash already happened by the time
     `git checkout` can fail for a reason that has nothing to do with the
     stash (here, the target branch is checked out in another worktree) --
     the raised error used to say nothing about it, leaving local changes
@@ -179,12 +195,10 @@ def test_a_stash_is_disclosed_when_pull_fails_after_a_successful_switch(repo):
     """checkout(pull_after=True) -- the actual default the real "Switch to"
     control uses -- checks out the branch (succeeds) and then calls pull()
     (which can still fail on its own, here because no "origin" remote is
-    configured). Round one of this fix only wrapped the checkout call
-    itself; found by a second review round that the far more common
-    default-path failure, inside pull(), was still silently losing the
-    stash disclosure the exact same way."""
+    configured). That failure, inside pull(), must still name the stash."""
     _git(repo, "checkout", "-q", "-b", "other")
     _git(repo, "checkout", "-q", "main")
+    _git(repo, "update-ref", "refs/remotes/origin/other", "other")      # origin has the branch, but no remote is configured to pull from
     (repo / "a.txt").write_text("uncommitted\n")
 
     with pytest.raises(update.GitUpdateError, match="stashed first"):
@@ -213,6 +227,7 @@ def test_a_stash_is_disclosed_when_the_reset_itself_then_fails(repo, monkeypatch
     monkeypatch.setattr(update, "_run_git", fake_run_git)
 
     with pytest.raises(update.GitUpdateError, match="stashed first"):
+        _git(repo, "update-ref", "refs/remotes/origin/pub", "HEAD")        # what was rolled back is on origin too
         update.rollback()
 
     assert "FunUI: auto-stashed" in _git(repo, "stash", "list").stdout
@@ -222,10 +237,8 @@ def test_a_stash_is_disclosed_even_when_the_failure_is_not_a_gitupdateerror(repo
     """`_run_git` can raise something other than returning a failing
     CompletedProcess -- a hung `git fetch` timing out
     (subprocess.TimeoutExpired) on a slow or flaky network is the real case,
-    exactly the kind of connection a rented GPU box has. Round three: the
-    first two fixes only caught `GitUpdateError`, so a timeout (or anything
-    else `subprocess.run` can raise) sailed past the catch with the stash
-    disclosure lost the same way, one exception type later."""
+    exactly the kind of connection a rented GPU box has. A timeout (or anything
+    else `subprocess.run` can raise) must still name the stash."""
     _git(repo, "commit", "--allow-empty", "-q", "-m", "second")
     (repo / "a.txt").write_text("uncommitted\n")
 
@@ -239,6 +252,7 @@ def test_a_stash_is_disclosed_even_when_the_failure_is_not_a_gitupdateerror(repo
     monkeypatch.setattr(update, "_run_git", fake_run_git)
 
     with pytest.raises(update.GitUpdateError, match="stashed first"):
+        _git(repo, "update-ref", "refs/remotes/origin/pub", "HEAD")        # what was rolled back is on origin too
         update.rollback()
 
     assert "FunUI: auto-stashed" in _git(repo, "stash", "list").stdout
@@ -311,6 +325,14 @@ def test_an_install_pins_every_installed_package_so_nothing_already_here_moves(r
     assert "numpy==1.26.4" in seen["constraints"] and "torch==2.9.0" in seen["constraints"]
 
 
+def test_a_package_older_than_asked_for_is_named_and_left_alone(repo, monkeypatch):
+    (repo / "requirements.txt").write_text("zz_old_pkg>=2.0\n")
+    monkeypatch.setattr(update, "_installed_version", lambda n: "1.0")
+    monkeypatch.setattr(update.subprocess, "run", lambda *a, **k: pytest.fail("nothing is installed"))
+    out = update.install_requirements()
+    assert out["ok"] and not out["ran"] and [tuple(x) for x in out["older"]] == [("zz_old_pkg", "1.0", ">=2.0")]
+
+
 def test_an_unreadable_installed_list_installs_nothing(repo, monkeypatch):
     (repo / "requirements.txt").write_text("zz_new_pkg\n")
     monkeypatch.setattr(update, "_installed_version", lambda n: None)
@@ -347,10 +369,273 @@ def test_the_three_lists_split_as_promised():
     assert names("bundle.txt") == names("ui.txt") | names("backend.txt")
 
 
-def test_the_branch_list_puts_release_lines_first_and_hides_the_comfy_based_line(repo):
-    for b in ("milestone", "stable", "comfy-based", "minor", "major", "odd"):
+def test_the_branch_list_puts_release_lines_first(repo):
+    for b in ("milestone", "stable", "minor", "major", "odd"):
         _git(repo, "branch", b)
     _git(repo, "checkout", "-q", "stable")
     assert update._list_branches() == ["stable", "minor", "major", "milestone", "main", "odd"]
-    _git(repo, "checkout", "-q", "comfy-based")
-    assert "comfy-based" in update._list_branches()          # an install still on it can see where it is
+
+
+
+def test_a_branch_that_exists_only_here_is_switched_to_without_a_pull(repo):
+    _git(repo, "checkout", "-q", "-b", "localonly")
+    _git(repo, "checkout", "-q", "main")
+    answer = update.checkout("localonly")                 # pull_after is the default: there is no origin to pull from
+    assert answer["branch"] == "localonly" and update._current_branch() == "localonly"
+
+
+def test_a_hung_git_is_a_named_error_on_a_clean_checkout(repo, monkeypatch):
+    real = update.subprocess.run
+
+    def hung(cmd, *a, **kw):
+        if cmd[:2] == ["git", "fetch"]:
+            raise update.subprocess.TimeoutExpired(cmd, 1)
+        return real(cmd, *a, **kw)
+
+    monkeypatch.setattr(update.subprocess, "run", hung)
+    with pytest.raises(update.GitUpdateError, match="did not finish"):
+        update.pull("main")
+
+
+def test_update_on_a_branch_that_exists_only_here_is_a_plain_nothing_to_pull(repo, monkeypatch):
+    monkeypatch.setattr(update, "_on_origin", lambda b: False)
+    real = update._run_git
+    monkeypatch.setattr(update, "_run_git", lambda *a, **k: real(*a, **k) if a[:1] != ("fetch",) else __import__("subprocess").CompletedProcess(a, 0, "", ""))
+    answer = update.pull("main")
+    assert answer["updated"] is False and "nothing to pull" in answer["output"]
+
+
+# --- an upstream whose history was rewritten ----------------------------------
+
+@pytest.fixture
+def cloned(tmp_path, monkeypatch):
+    """A clone of an origin whose history is then rewritten, so the clone cannot fast-forward."""
+    bare = tmp_path / "origin.git"
+    seed = tmp_path / "seed"
+    seed.mkdir()
+    _git(seed, "init", "-q", "-b", "main")
+    for k, v in (("user.email", "t@example.com"), ("user.name", "T"), ("commit.gpgsign", "false")):
+        _git(seed, "config", k, v)
+    (seed / "a.txt").write_text("one\n")
+    _git(seed, "add", "a.txt")
+    _git(seed, "commit", "-q", "-m", "first")
+    (seed / "b.txt").write_text("two\n")
+    _git(seed, "add", "b.txt")
+    _git(seed, "commit", "-q", "-m", "second")
+    _git(tmp_path, "clone", "-q", "--bare", str(seed), str(bare))
+    work = tmp_path / "work"
+    _git(tmp_path, "clone", "-q", str(bare), str(work))
+    for k, v in (("user.email", "t@example.com"), ("user.name", "T"), ("commit.gpgsign", "false")):
+        _git(work, "config", k, v)
+    monkeypatch.setattr(update, "REPO_ROOT", work)
+
+    def rewrite(extra_file=None):
+        _git(seed, "commit", "--amend", "-q", "-m", "second again")          # same content, another hash
+        if extra_file:
+            (seed / extra_file).write_text("upstream\n")
+            _git(seed, "add", extra_file)
+            _git(seed, "commit", "-q", "-m", "adds " + extra_file)
+        _git(seed, "push", "-q", "--force", str(bare), "main")
+    return work, rewrite
+
+
+def test_a_rewritten_upstream_is_realigned_when_nothing_would_be_lost(cloned):
+    cloned, rewrite = cloned
+    rewrite()
+    answer = update.pull("main")
+    assert answer["realigned"] is True
+
+
+def test_realigning_never_overwrites_a_file_of_the_persons_own(cloned):
+    cloned, rewrite = cloned
+    (cloned / "notes.txt").write_text("mine\n")
+    rewrite("notes.txt")
+    with pytest.raises(update.GitUpdateError, match="overwrite your own"):
+        update.pull("main")
+    assert (cloned / "notes.txt").read_text() == "mine\n"
+
+
+def test_realigning_keeps_a_local_merge_commit(cloned):
+    cloned, rewrite = cloned
+    _git(cloned, "checkout", "-q", "-b", "side")
+    (cloned / "s.txt").write_text("s\n")
+    _git(cloned, "add", "s.txt")
+    _git(cloned, "commit", "-q", "-m", "side")
+    _git(cloned, "checkout", "-q", "main")
+    _git(cloned, "merge", "--no-ff", "-q", "-m", "merge side", "side")
+    rewrite()
+    with pytest.raises(update.GitUpdateError, match="local commit"):
+        update.pull("main")
+
+
+def test_update_refuses_a_branch_name_that_is_no_branch_and_a_bare_commit(cloned):
+    cloned, _rewrite = cloned
+    with pytest.raises(update.GitUpdateError, match="not available"):
+        update.pull("--orphan=zz")
+    assert update._current_branch() == "main"
+    _git(cloned, "checkout", "-q", "--detach")
+    with pytest.raises(update.GitUpdateError, match="not on a branch"):
+        update.pull("HEAD")
+    assert all(not b.startswith("(") for b in update._list_branches())
+
+
+def test_rollback_refuses_a_commit_no_other_copy_holds(repo):
+    (repo / "a.txt").write_text("two\n")
+    _git(repo, "commit", "-am", "mine")
+    with pytest.raises(update.GitUpdateError, match="local commit"):
+        update.rollback()
+    assert (repo / "a.txt").read_text() == "two\n"
+
+
+def test_an_ignored_file_of_the_person_is_not_overwritten_by_a_switch(repo):
+    (repo / ".gitignore").write_text("app.cfg\n")
+    _git(repo, "add", ".gitignore")
+    _git(repo, "commit", "-m", "ignore")
+    main = _git(repo, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
+    _git(repo, "checkout", "-q", "-b", "other")
+    (repo / "app.cfg").write_text("theirs\n")
+    _git(repo, "add", "-f", "app.cfg")
+    _git(repo, "commit", "-m", "tracks it")
+    _git(repo, "checkout", "-q", main)
+    (repo / "app.cfg").write_text("MINE\n")
+    with pytest.raises(update.GitUpdateError, match="ignored file"):
+        update.checkout("other", pull_after=False, install_deps=False)
+    assert (repo / "app.cfg").read_text() == "MINE\n"
+
+
+def test_an_ignored_file_is_safe_when_the_target_branch_is_only_on_origin(repo):
+    (repo / ".gitignore").write_text("app.cfg\n")
+    _git(repo, "add", ".gitignore")
+    _git(repo, "commit", "-m", "ignore")
+    main = _git(repo, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
+    _git(repo, "checkout", "-q", "-b", "tmp")
+    (repo / "app.cfg").write_text("theirs\n")
+    _git(repo, "add", "-f", "app.cfg")
+    _git(repo, "commit", "-m", "tracks it")
+    _git(repo, "update-ref", "refs/remotes/origin/far", "HEAD")
+    _git(repo, "checkout", "-q", main)
+    _git(repo, "branch", "-D", "tmp")
+    (repo / "app.cfg").write_text("MINE\n")
+    with pytest.raises(update.GitUpdateError, match="ignored file"):
+        update._ignored_clash("far")
+
+
+def test_a_tag_with_a_branch_name_does_not_rename_the_branch(repo):
+    main = _git(repo, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
+    _git(repo, "tag", main)
+    assert main in update._list_branches()
+    assert not any(b.startswith("heads/") for b in update._list_branches())
+
+
+def test_packages_installed_from_downloaded_files_are_read_with_their_versions(monkeypatch):
+    """The installer downloads the wheels itself; `pip freeze` names those by file, with no version."""
+    import subprocess
+    def run(cmd, **_):
+        listed = "torch==2.9.0+cu128\ntqdm==4.67.1\n" if "list" in cmd else "torch @ file:///tmp/w/torch.whl\ntqdm @ file:///tmp/w/tqdm.whl\n"
+        return subprocess.CompletedProcess(cmd, 0, listed, "")
+    monkeypatch.setattr(update.subprocess, "run", run)
+    assert update._pip_freeze() == {"torch": "2.9.0+cu128", "tqdm": "4.67.1"}
+
+
+@pytest.mark.parametrize("installed, index", [({"torch": "2.11.0+cu128"}, "cu128"), ({"torch": "2.11.0+cpu"}, "cpu"), ({"torch": "2.11.0+rocm6.4"}, "rocm6.4"),
+                                              ({"torch": "2.11.0"}, None), ({}, None), ({"torch": "2.11.0+cu128", "torchvision": "0.26.0+cu128"}, None)])
+def test_a_missing_torchvision_is_looked_for_where_the_torch_came_from(installed, index):
+    assert update._torch_index(installed) == (["--extra-index-url", f"https://download.pytorch.org/whl/{index}"] if index else [])
+
+
+def test_the_reason_of_a_failed_install_is_the_line_pip_gave_for_it():
+    said = "Collecting zz\nERROR: Could not find a version that satisfies the requirement zz (from versions: none)\nERROR: No matching distribution found for zz\n[notice] A new release of pip is available"
+    assert update.pip_reason(said) == "No matching distribution found for zz"
+    assert "could not be reached" in update.pip_reason("WARNING: Retrying ... NewConnectionError('...')\n" + said)
+    assert update.pip_reason("Usage: pip\n\noption --progress-bar: invalid choice: 'raw'") == "option --progress-bar: invalid choice: 'raw'"
+    assert update.pip_reason("") == "pip gave no reason"
+
+
+@pytest.mark.parametrize("version, known", [("24.0", False), ("23.3.2", False), ("24.1", True), ("26.0b1", True), (None, False)])
+def test_an_old_pip_is_not_asked_for_a_progress_it_does_not_know(monkeypatch, version, known):
+    monkeypatch.setattr(update, "_installed_version", lambda n: version)
+    assert bool(update.raw_progress()) is known
+
+
+def test_only_a_new_file_that_stands_in_the_way_is_set_aside(repo):
+    here = _git(repo, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
+    _git(repo, "checkout", "-q", "-b", "holds-one")
+    (repo / "in the way.txt").write_text("theirs\n")
+    _git(repo, "add", "-A"), _git(repo, "commit", "-qm", "one more")
+    _git(repo, "checkout", "-q", here)
+    (repo / "in the way.txt").write_text("mine\n")
+    (repo / "my notes.txt").write_text("stay\n")
+    assert "new files" in update._stash_if_dirty("testing", "holds-one")
+    assert (repo / "my notes.txt").exists() and not (repo / "in the way.txt").exists()
+    _git(repo, "stash", "pop")
+    assert (repo / "in the way.txt").read_text() == "mine\n"
+
+
+def test_a_restart_leaves_out_what_the_code_on_disk_does_not_know(tmp_path):
+    from core.restart import known_only
+    now = ["ui", "--port", "8189", "--remote", "8443", "--address=my.name", "--xverbose", "--no-browser"]
+    assert known_only(now, "client") == now and known_only(["--rem", "8443", "--always-key"], "backend") == ["--rem", "8443", "--always-key"]
+    assert known_only(["ssh", "root@box", "-p", "2222", "-i", "key"], "client") == ["ssh", "root@box", "-p", "2222", "-i", "key"]
+    (tmp_path / "client").mkdir()
+    (tmp_path / "client" / "__main__.py").write_text('ui.add_argument("--port", type=int)\nui.add_argument("--no-browser")\n')
+    assert known_only(now, "client", tmp_path) == ["ui", "--port", "8189", "--no-browser"]
+    assert known_only(now, "elsewhere", tmp_path) == now
+
+
+def test_a_backend_that_moves_to_an_older_commit_stays_whole_when_the_disk_fills_up(cloned, monkeypatch):
+    from backend.codemove import move_code
+    work, _rewrite = cloned
+    seed = work.parent / "seed"
+    older = _git(seed, "rev-parse", "HEAD").stdout.strip()
+    (seed / "a.txt").write_text("newer\n")
+    _git(seed, "commit", "-aqm", "third"), _git(seed, "push", "-q", str(work.parent / "origin.git"), "main")
+    real = update._run_git
+    monkeypatch.setattr(update, "_run_git", lambda *a, **kw: (work / "a.txt").write_text("half") and subprocess.CompletedProcess(a, 128, "", "error: No space left on device")
+                        if a[0] == "reset" else real(*a, **kw))
+    with pytest.raises(update.GitUpdateError, match="No space left"):
+        move_code("main", older)
+    monkeypatch.setattr(update, "_run_git", real)
+    assert not update._is_dirty(untracked=False) and (work / "a.txt").read_text() == "newer\n"
+    assert move_code("main", older)["after"] in older
+
+
+def test_a_branch_origin_does_not_have_is_told_apart_from_one_that_is_up_to_date(cloned):
+    work, _rewrite = cloned
+    assert update.status()["on_origin"] is True
+    _git(work, "checkout", "-q", "-b", "mine")
+    assert update.status()["on_origin"] is False
+    assert update.pull("mine")["on_origin"] is False
+    _git(work, "checkout", "-q", "--detach")
+    assert update.status()["on_origin"] is False
+
+
+@pytest.mark.parametrize("how", ["pull", "checkout", "rollback"])
+def test_a_disk_that_fills_up_leaves_the_old_code_whole_and_the_next_try_works(cloned, tmp_path, monkeypatch, how):
+    work, _rewrite = cloned
+    seed = tmp_path / "seed"
+    (seed / "a.txt").write_text("newer\n")
+    (seed / "new.txt").write_text("new\n")
+    _git(seed, "add", "-A"), _git(seed, "commit", "-q", "-m", "third"), _git(seed, "branch", "other")
+    _git(seed, "push", "-q", str(tmp_path / "origin.git"), "main", "other")
+    _git(work, "fetch", "-q")
+    if how == "rollback":
+        _git(work, "merge", "-q", "--ff-only", "origin/main")
+        _git(work, "reset", "-q", "--hard", "HEAD~1")                       # one step back; its undo goes forward again
+    (work / "mine.txt").write_text("mine\n")
+    act = {"pull": lambda: update.pull("main"), "checkout": lambda: update.checkout("other"), "rollback": update.rollback}[how]
+    real, before = update._run_git, update._current_commit()
+
+    def full(*args, **kw):
+        if args[0] in ("merge", "reset") or args[:2] == ("checkout", "other"):
+            (work / "new.txt").write_text("ha")
+            (work / "a.txt").write_text("half")
+            return subprocess.CompletedProcess(args, 128, "", "error: unable to write file new.txt: No space left on device")
+        return real(*args, **kw)
+    monkeypatch.setattr(update, "_run_git", full)
+    with pytest.raises(update.GitUpdateError, match="No space left"):
+        act()
+    monkeypatch.setattr(update, "_run_git", real)
+    assert update._current_commit() == before and not update._is_dirty(untracked=False)
+    assert (work / "a.txt").read_text() == "one\n" and not (work / "new.txt").exists() and (work / "mine.txt").read_text() == "mine\n"
+    act()
+    assert (work / "a.txt").read_text() == "newer\n" and (work / "new.txt").read_text() == "new\n"

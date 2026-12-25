@@ -26,55 +26,16 @@ const bounded = (api, ms) => new Proxy(api, {
 export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
   const API = bounded(rawApi, answerMs);
 
-  // Loader nodes core knows how to point /api/probe at, and which of their
-  // inputs names the file. Mirrors the same map api.js's probeFamily() is
-  // meant to be fed from -- nothing else in this app currently resolves
-  // "the file the pipeline's model loader points at" from raw slots.
-  const MODEL_FILE_INPUT = {
-    FunUICheckpointLoader: "ckpt_name",
-    FunUIDiffusionModelLoader: "model_name",
-  };
-
-  function currentModelFile(pipelineSlots) {
-    const slot = (pipelineSlots || []).find((s) => MODEL_FILE_INPUT[s.node] && s.inputs);
-    return slot ? slot.inputs[MODEL_FILE_INPUT[slot.node]] || null : null;
-  }
-
-  // Which traits the pipeline's chosen model has; null when that is not knowable (no file, or no model
-  // module recognised it, or the one that did names no traits): null means "do not filter", while a list,
-  // even an empty one, hides every module needing a trait it lacks. undefined: the probe failed, try again.
-  let modelBlocks = null;     // how many transformer blocks the chosen file has, when its header says
-  let modelNote = null;       // why nothing is hidden for the chosen file, when no model module recognised it
-  async function probeModelTraits(pipelineSlots) {
-    const filename = currentModelFile(pipelineSlots);
-    modelNote = null;
-    modelBlocks = null;
-    if (!filename) return null;
-    try {
-      const data = await API.probeFamily(filename);
-      modelBlocks = Number.isInteger(data.blocks) && data.blocks > 0 ? data.blocks : null;
-      if (!data.detected && data.reason) modelNote = `${data.reason}, so every module is offered, including ones this model cannot use.`;
-      return data.detected && Array.isArray(data.traits) ? data.traits : null;
-    } catch (_) {
-      return undefined;
-    }
-  }
-
   let modulesById = {};
   let offered = null;         // the server's default pipeline, as first fetched: what a project's saved copy is laid over
   let slots = null;           // null = never loaded this session; loaded exactly once
-  // The model file `modulesById` was last filtered for. A save() whose slots
-  // still name the same file has nothing new to learn -- re-probing on every
-  // unrelated edit (a prompt, a slider) would mean one extra round trip per
-  // keystroke-driven save for no reason.
-  let lastProbedFile;         // undefined = never probed (a pipeline with no model file is null, and still needs its first probe)
-
-  let lastTraits;             // the traits the module list was last asked for
+  let listed = false;         // whether the module list is the one of the backend as it is now
+  let anew = false;           // the next look at it must not be answered from what was kept
   let installed = null;       // ids of every module that loaded (null until the server says): saved settings for any other id belong to nothing
   // Ask again for the modules, for the choices a setting reads from disk (a folder of files) that may have changed.
   async function reloadModules() {
     try {
-      const manifest = await API.modules(lastTraits ? lastTraits.join(",") : undefined);
+      const manifest = await API.modules(true);       // the backend's files as they are now
       if (!Array.isArray(manifest.modules)) return false;
       modulesById = {};
       manifest.modules.forEach((m) => { modulesById[m.id] = m; });
@@ -84,17 +45,14 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
   }
 
   async function refreshManifest() {
-    const file = currentModelFile(slots);
-    if (file === lastProbedFile) return false;
-    const traits = await probeModelTraits(slots);
-    const manifest = await API.modules(traits ? traits.join(",") : undefined);
-    lastTraits = traits;
+    if (listed) return false;
+    const manifest = await API.modules(anew);
     modulesById = {};
     (manifest.modules || []).forEach((m) => { modulesById[m.id] = m; });
     controlState = manifest.control || controlState;
     installed = Array.isArray(manifest.installed) && !(manifest.failed || []).length ? new Set(manifest.installed) : null;       // a module that failed to load may be back next time: its settings are only cleared when none failed
     if (Array.isArray(manifest.sinks)) sinks = manifest.sinks;
-    if (traits !== undefined) lastProbedFile = file;    // only once it worked: a failed probe is tried again
+    listed = true; anew = false;
     loadError = null;                                   // the pipeline is in and its modules are known: nothing is failing now
     return true;
   }
@@ -191,10 +149,6 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
     loading = true; loadError = null;
     loadPromise = (async () => {
       try {
-        // Sequential, not Promise.all: which modules are even compatible
-        // depends on which model the pipeline's loader slot names, so the
-        // manifest fetch has to know that before it can ask -- refreshManifest()
-        // reads `slots`, so it has to be set first.
         const pipe = await API.pipeline();
         slots = pipe.slots || [];
         offered = JSON.parse(JSON.stringify(slots));
@@ -306,10 +260,8 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
         writeRefusals = refused.filter((r) => !baseRefused.includes(r));          // what this write was refused for, not what stood refused when the pipeline went in
         queueable = !!(res && res.queueable);
         saveNotes = (res && res.notes) || [];
-        _changed("edit");                               // now: the project this edit was made in takes it, even if another opens during the probe
-        // A no-op for the common case (same file as last time) -- see
-        // refreshManifest()'s own guard. Only a Models & Pipeline edit that
-        // actually changes the loader's file does a second round trip here.
+        _changed("edit");                               // now: the project this edit was made in takes it, even if another opens while the modules are asked for
+        // Does nothing unless the list has to be asked for again (another backend, or the last answer never came).
         // Its own try/catch: a failure here is not "could not save" -- the
         // edit above already landed -- so it must not overwrite saveNotes
         // with a message about the wrong failure.
@@ -317,9 +269,9 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
         try {
           fresh = await refreshManifest();
         } catch (e) {
-          console.warn(`[FunUI] could not refresh modules for the new model: ${e && e.message ? e.message : e}`);
+          console.warn(`[FunUI] could not refresh the modules: ${e && e.message ? e.message : e}`);
         }
-        if (fresh && mine === epoch) _changed("edit");        // again once a new model's modules are known: a listener sees those
+        if (fresh && mine === epoch) _changed("edit");        // again once the new list is known: a listener sees it
       } catch (e) {
         saveNotes = [`Could not save: ${e && e.message ? e.message : e}`];
       }
@@ -385,11 +337,29 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
   // Which modules this project turned off (a reserved entry of the same settings tree), and which
   // the server has quarantined after a fault. Neither shows in Engine settings or the quick bar.
   let controlState = {};
+  // Use the live station selection, even before a model file is picked. Keep the full
+  // catalogue for settings round trips so switching families never clears a preset.
+  function unavailable(m) {
+    if (!m?.unavailable_for?.length) return false;
+    const family = slots?.find((s) => s.node === "FunUI Model")?.inputs?.family;
+    return m.unavailable_for.includes(family);
+  }
+  function offeredModules() {
+    return Object.fromEntries(Object.entries(modulesById).filter(([, m]) => !unavailable(m)));
+  }
+  const cameraId = "conditioning_shot_camera";
+  function disabledModules(values) {
+    const { modules, camera } = values._off || {};
+    const off = new Set(Array.isArray(modules) ? modules : []);
+    if (camera || off.has("shot_camera")) off.add(cameraId);
+    off.delete("conditioning_prompt_enhancer");          // it is switched by its own setting alone: an entry an older version left here never held it back
+    return off;
+  }
   function isOff(id) {
-    const off = (currentValues()._off || {}).modules;
-    return Array.isArray(off) && off.includes(id);
+    return unavailable(modulesById[id]) || disabledModules(currentValues()).has(id);
   }
   function setOff(id, off) {
+    if (id === cameraId) return setCameraOff(off);
     const cur = new Set(((currentValues()._off || {}).modules) || []);
     if (off) cur.add(id); else cur.delete(id);
     return setModuleValue("_off", "modules", [...cur]);
@@ -398,12 +368,35 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
   // choices are kept underneath, so switching it back restores exactly what was on.
   const allOff = (from) => Boolean((currentValues(from)._off || {}).all);
   const setAllOff = (on) => setModuleValue("_off", "all", Boolean(on));
-  // "Disable automatic camera prompt enhancement": Shot camera's rewrites only; every other enhancement stays as set.
-  const cameraOff = (from) => Boolean((currentValues(from)._off || {}).camera);
-  const setCameraOff = (on) => setModuleValue("_off", "camera", Boolean(on));
+  // "Disable Movement infusion": its own prompt rewrites only; every other enhancement stays as set.
+  const cameraOff = (from) => disabledModules(currentValues(from)).has(cameraId);
+  const setCameraOff = (on) => {
+    // Older projects can carry both the wheel override and a module switch.
+    // Save them together so neither can silently keep Movement infusion disabled.
+    const { modules } = currentValues()._off || {};
+    const patch = { camera: Boolean(on) };
+    if (Array.isArray(modules)) patch.modules = modules.filter((id) => id !== cameraId && id !== "shot_camera");
+    return setModuleValues("_off", patch);
+  };
   // "Disable all guidance enhancements": every module of the Guidance category sits out; their choices are kept underneath.
   const guidanceOff = (from) => Boolean((currentValues(from)._off || {}).guidance);
   const setGuidanceOff = (on) => setModuleValue("_off", "guidance", Boolean(on));
+  /** For one run only: these (copied) slots with module `id` on, whatever the project turned off. */
+  const keepOn = (copied, id) => switched(copied, { keep: [id] });
+  /** For one run only: these (copied) slots with every enhancement off. How the file is saved, with its look and watermark, is no enhancement:
+   *  it stays as it is, unless it is off or held back itself. The project keeps what it has. */
+  const plainRun = (copied) => switched(copied, { all: true, ...(modulesById.output_save && !isOff("output_save") && !isQuarantined("output_save") ? { keep: ["output_save"] } : {}) });
+  function switched(copied, patch) {
+    (copied || []).forEach((slot) => (sinks || []).forEach((k) => { if (k.node === slot.node && (slot.inputs ||= {})[k.input] === undefined) slot.inputs[k.input] = "{}"; }));
+    (copied || []).forEach((slot) => Object.entries(slot.inputs || {}).forEach(([key, v]) => {
+      if (typeof v !== "string" || (sinks && !isSink(slot, key))) return;
+      let tree;
+      try { tree = JSON.parse(v || "{}"); } catch (_) { return; }
+      if (!tree || typeof tree !== "object" || Array.isArray(tree)) return;
+      if (sinks || Object.keys(tree).some((x) => x === "_off" || modulesById[x])) slot.inputs[key] = JSON.stringify({ ...tree, _off: { ...tree._off, ...patch } });
+    }));
+    return copied;
+  }
   // The screen is the truth: an edit is written into the live slots the moment it is made (the same blob the
   // server's place() writes), so a run started now reads what is shown without waiting for any round trip.
   function mirrorValues(values) {
@@ -439,7 +432,7 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
   // the loader never installs is not). "Disable all enhancements" is not counted: it sits on top, and the Modules page
   // still lists what is kept underneath it. -> a predicate; the values are read once for a whole list.
   function usefulness() {
-    const values = currentValues(), list = (values._off || {}).modules, off = new Set(Array.isArray(list) ? list : []);
+    const values = currentValues(), off = disabledModules(values);
     const users = Object.values(modulesById).filter((u) => (u.uses || []).length && !off.has(u.id) && !isQuarantined(u.id));
     const has = (n) => !slots || slots.some((s) => s.node === n);
     const filled = (at) => !slots || slots.some((s) => (s.roles || []).some((r) => r.at === at));
@@ -449,7 +442,7 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
         return !seen.has(u.id) && (!("enabled" in (u.settings || {})) || v.enabled) && Object.entries(u.uses_when || {}).every(([k, want]) => (Array.isArray(want) ? want : [want]).includes(v[k]))
           && (u.nodes || []).every(has) && check(u, new Set([...seen, u.id]));
       };
-      return (!(m.nodes || []).length || m.nodes.some(has)) && (!(m.roles || []).length || m.roles.some(filled))
+      return !unavailable(m) && (!(m.nodes || []).length || m.nodes.some(has)) && (!(m.roles || []).length || m.roles.some(filled))
         && (m.serves || []).every((cap) => users.some((u) => u.uses.includes(cap) && working(u)));
     };
     return (m) => check(m, new Set([m.id]));
@@ -458,8 +451,8 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
 
   function activeModules() {
     if (allOff()) return [];
-    const list = (currentValues()._off || {}).modules, off = new Set(Array.isArray(list) ? list : []);      // read once, not once per module
-    return Object.values(modulesById).filter((m) => !off.has(m.id) && !isQuarantined(m.id));
+    const off = disabledModules(currentValues());      // read once, not once per module
+    return Object.values(modulesById).filter((m) => !unavailable(m) && !off.has(m.id) && !isQuarantined(m.id));
   }
 
   // Patch ONE field and save the WHOLE tree. place() (core/graph.py) writes
@@ -486,10 +479,13 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
   // get that from this promise as written -- it would need save() itself
   // reworked to resolve each queued caller at ITS OWN write's landing, not
   // at whichever write happens to be in flight when the queue drains.
-  async function setModuleValue(moduleId, name, value) {
+  function setModuleValue(moduleId, name, value) {
+    return setModuleValues(moduleId, { [name]: value });
+  }
+  async function setModuleValues(moduleId, patch) {
     if (adoptGate) await adoptGate;                     // the values tree must be the pipeline this lands on, not the one going out
     if (blocked()) return;
-    pendingValues[moduleId] = { ...(pendingValues[moduleId] || {}), [name]: value };
+    pendingValues[moduleId] = { ...(pendingValues[moduleId] || {}), ...patch };
     const values = currentValues();
     mirrorValues(values);
     return save({ values }).then(_reconcilePending);
@@ -693,7 +689,7 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
   }
 
   async function _adopt(saved, removedIds, unwiredMap, wholeSaved, inherit) {
-    // Not loaded (ComfyUI unreachable): remember what the project holds and put it in the moment a
+    // Not loaded (the backend unreachable): remember what the project holds and put it in the moment a
     // load succeeds, so the default is never what the next edit is built on.
     const hadSomething = (Array.isArray(saved) && saved.length) || (Array.isArray(removedIds) && removedIds.length);
     if (slots === null) { if (hadSomething) deferred = [saved, removedIds, unwiredMap, wholeSaved]; return (adoptedOk = !hadSomething); }
@@ -716,19 +712,7 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
     // too, and simply goes without that slot.
     const isWhole = typeof wholeSaved === "boolean" ? wholeSaved
       : [...byId.keys()].some((id) => !have.has(id)) && offered.some((d) => !gone.has(d.id) && !byId.has(d.id));
-    // A pipeline started from a preset lacks the media inputs an update gave that preset since (a video or audio
-    // reference slot): those take no setting and nothing else depends on them, so they are laid in beside the saved ones.
-    let grown = [];
-    try {
-      const isAsset = (s) => (s.roles || []).length && s.roles.every((r) => String(r.at || "").startsWith("assets."));
-      // Which preset it came from is read off the slots it still shares: the first preset with ONE matching input
-      // slot is not it (an Image to Video preset shares "source_image" with Video to Video, and its identity
-      // loader then landed in a pipeline that has no identity node to feed).
-      const shared = (pr) => (pr.slots || []).filter((s) => byId.has(s.id)).length;
-      const from = ((await API.pipelinePresets()).presets || []).filter((pr) => (pr.slots || []).some((s) => isAsset(s) && byId.has(s.id))).sort((a, b) => shared(b) - shared(a))[0];
-      const feeds = (s) => (s.roles || []).every((r) => !r.wireTo || byId.has(r.wireTo.slot) || have.has(r.wireTo.slot));      // an input is laid in only where what it feeds is there
-      if (from) grown = from.slots.filter((s) => isAsset(s) && sound(s) && !byId.has(s.id) && !gone.has(s.id) && feeds(s));
-    } catch (_) { /* the saved pipeline goes in as it is */ }
+    const grown = [];
     const lay = (extras) => isWhole ? JSON.parse(JSON.stringify([...saved.filter(sound), ...(extras ? grown : [])])) : offered.filter((def) => !gone.has(def.id)).map((def) => {
       const mine = byId.get(def.id);
       if (!mine) return JSON.parse(JSON.stringify(def));
@@ -765,15 +749,13 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
           incomplete = res.incomplete || []; refused = []; baseRefused = []; queueable = !!res.queueable;
           skipped = skipMap(res);
           saveNotes = [...(res.notes || []), ...lostNote];
-          // The modules offered depend on the model this pipeline names, which may differ from the
-          // previous project's: refresh, or the next settings edit drops this project's modules.
           try { await refreshManifest(); } catch (_) { /* the next save retries it */ }
           if (staleModuleIds().length) { const values = currentValues(); mirrorValues(values); save({ values }); }     // settings of modules that no longer exist are cleared from the project now, not at some later edit
           return (adoptedOk = true);
         }
         reasons = (res && res.refused) || reasons;
       } catch (e) {
-        // No answer, or a server error (a tunnel, a restarting ComfyUI): try again later. A 4xx is a refusal.
+        // No answer, or a server error (a tunnel, a restarting the backend): try again later. A 4xx is a refusal.
         if (!e || !e.status || e.status >= 500) unreachable = true;
         else reasons = [e.message];
       }
@@ -790,10 +772,19 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
     return (adoptedOk = false);
   }
 
+  /** The pipeline checked again against the backend as it is now: a backend that was not there when the page loaded (or went and came back)
+   *  would otherwise leave "No backend is connected" standing until the next edit. */
+  async function recheck() {
+    if (slots === null || saving || loading) return false;
+    listed = false; anew = true;                          // the modules too: the files a setting offers and what the card can do come from the backend
+    await save({});
+    return listed && !writeRefusals.length;
+  }
+
   return {
-    ensureLoaded, reloadModules, writeRefusals: () => writeRefusals, save, edit, restore, snapshot, setGroup, setBypass, adopt, settled, readyToRun, subscribe: (fn) => { listeners.add(fn); return () => listeners.delete(fn); }, valuesAlreadyPlaced, currentValues, setModuleValue,
-    modulesById: () => modulesById,
-    setEditGuard: (fn) => { editGuard = fn; }, adoptedOk: () => adoptedOk, unreachable: () => slots === null || unreachableLast, refusal: () => refusalLast, activeModules, useful, usefulness, isOff, setOff, allOff, setAllOff, cameraOff, setCameraOff, guidanceOff, setGuidanceOff, refreshControl, control: () => controlState,
+    ensureLoaded, reloadModules, recheck, writeRefusals: () => writeRefusals, save, edit, restore, snapshot, setGroup, setBypass, adopt, settled, readyToRun, subscribe: (fn) => { listeners.add(fn); return () => listeners.delete(fn); }, valuesAlreadyPlaced, currentValues, setModuleValue,
+    modulesById: offeredModules,
+    setEditGuard: (fn) => { editGuard = fn; }, adoptedOk: () => adoptedOk, unreachable: () => slots === null || unreachableLast, refusal: () => refusalLast, activeModules, useful, usefulness, isOff, setOff, allOff, setAllOff, cameraOff, setCameraOff, guidanceOff, setGuidanceOff, keepOn, plainRun, refreshControl, control: () => controlState,
     removedIds: () => [...removed],
     whole: () => whole,
     unwiredMap: () => JSON.parse(JSON.stringify(unwired)),
@@ -801,18 +792,21 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
     /** The slots as the controls should show them: a skipped node keeps only the controls its pass-through needs. Read-only; never save this. */
     view: () => (slots && Object.keys(skipped).length ? slots.map(seen) : slots),
     skipped: () => skipped,
+    /** What a module does in a run started now: "absent" (this app does not have it), "off", or "on" (its own switch counts too). */
+    moduleState: (id) => {
+      const m = modulesById[id];
+      if (!m || unavailable(m)) return "absent";
+      const own = (m.settings || {}).enabled, set = (currentValues()[id] || {}).enabled;
+      return allOff() || isOff(id) || isQuarantined(id) || (own && !(set ?? own.default)) ? "off" : "on";
+    },
     /** Whether a module is here and switched on for this project (its own feature may still be off in its settings). */
     hasModule: (id) => Boolean(modulesById[id]) && !isOff(id) && !isQuarantined(id),
-    /** The traits the chosen model has (null: not known, so nothing is hidden for it). */
-    traits: () => lastTraits || null,
-    /** How many transformer blocks the chosen model file has (null: not known). */
-    blocks: () => modelBlocks,
     incomplete: () => incomplete,
     refused: () => refused,
     queueable: () => queueable,
     loading: () => loading,
     loadError: () => loadError,
     saving: () => saving,
-    saveNotes: () => (modelNote ? [...saveNotes, modelNote] : saveNotes),
+    saveNotes: () => saveNotes,
   };
 }

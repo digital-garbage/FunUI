@@ -1,6 +1,6 @@
 """Velocity bias: at the step where the clip's structure forms, rotate the picture toward the motion your liked clips had.
 
-Ported from v5. Every run records the direction the model was moving the picture at the structure step (the step nearest 90% of
+Every run records the direction the model was moving the picture at the structure step (the step nearest 90% of
 the starting noise). Rating a clip liked banks it. Then, at that step, the current latent is turned toward the average banked
 direction, without adding energy (the size is kept), and with a cap so it never wipes the current clip. A thin overlay of
 remembered motion: the best use is crossing a remembered action onto a new prompt, and it can re-insert a cut your liked clips

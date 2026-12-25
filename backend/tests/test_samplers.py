@@ -50,7 +50,7 @@ def run(name, seed=1, steps=8, schedule="simple", fn=denoise):
 def test_the_client_names_are_the_backend_names():
     assert set(names.SAMPLERS) | set(names.H3_EXTRA) <= set(steppers.STEPPERS)
     assert set(names.SAMPLERS) <= set(steppers.STEPPERS)
-    assert set(names.SCHEDULERS) == set(schedules.SCHEDULES)
+    assert set(names.H3_SCHEDULERS) == set(schedules.SCHEDULES)
 
 
 @pytest.mark.parametrize("name", [n for n in names.SAMPLERS if n != "lcm"])

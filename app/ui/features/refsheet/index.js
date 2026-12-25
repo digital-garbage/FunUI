@@ -12,13 +12,14 @@ export default {
   needs: ["api", "dom"],
   modules: ["refsheet"],
   setup({ host, app }) {
-    let win = null;
+    let win = null, kept = null;      // what was filled in stays for this page: a stray click outside, or a made sheet to correct, loses nothing
     const open = async () => {
       if (win) return;
       let pictures = [];
       const reload = async () => { const all = (await app.api.media()).media || []; learn(all); pictures = all.filter((m) => m.kind === "image"); };
       try { await reload(); } catch (err) { return c.toast.warn({ text: `Could not read the media bin: ${err.message}` }); }
-      const state = { ...DEFAULTS, slots: resize([], DEFAULTS.rows, DEFAULTS.cols) };
+      const fresh = () => ({ ...DEFAULTS, slots: resize([], DEFAULTS.rows, DEFAULTS.cols) });
+      const state = (kept ||= fresh());
       const grid = c.region.stack({ gap: "sm" });
       const note = c.text.sm({ text: "" });
       let make;
@@ -49,9 +50,14 @@ export default {
         const pick = c.button.sm({ label: named ? `Change: ${named.name}` : "Choose picture…", tone: "ghost", onClick: () => choose(i) });
         return c.region.stack({ gap: "xs", children: [card, pick] });
       };
-      const drawGrid = () => grid.set([c.grid.cards({ children: state.slots.map(cell) })]);
-      const status = () => { note.setText(problem(state)); make && make.setDisabled(!!problem(state)); };
-      const regrid = () => { state.slots = resize(state.slots, state.rows, state.cols); drawGrid(); status(); };
+      const drawGrid = () => grid.set([c.grid.cards({ cols: state.cols, children: state.slots.map(cell) })]);
+      const status = () => { note.setText(problem(state) || `${state.slots.filter((s) => s.picture).length} of ${state.slots.length} slots have a picture.`); make && make.setDisabled(!!problem(state)); };
+      // A smaller grid puts the slots past its end aside; a larger one brings them back as they were.
+      const regrid = () => {
+        state.aside = [...state.slots, ...(state.aside || []).slice(state.slots.length)];
+        state.slots = resize(state.aside, state.rows, state.cols);
+        drawGrid(); status();
+      };
 
       const num = (key, label, max) => c.field.default({ label, hint: `1 to ${max}`, control: c.number.md({ label, value: state[key], min: 1, max, step: 1, precision: 0, onChange: (v) => { state[key] = Math.max(1, Math.min(max, Math.round(v) || 1)); regrid(); } }) });
       make = c.button.md({ label: "Make sheet", tone: "primary", onClick: async () => {
@@ -61,6 +67,7 @@ export default {
           await reload(); app.say("media");
           c.toast.good({ text: `Saved “${out.media.name}” to the media bin.` });
           if (out.missing.length) c.toast.warn({ text: `Left empty (picture gone or not readable): ${out.missing.join(", ")}.` });
+          if ((out.unread || []).length) c.toast.warn({ text: `No font on this computer has these characters, so they are empty boxes on the sheet: ${out.unread.join(" ")}` });
           win.close("done");
         } catch (err) { c.toast.warn({ text: `Could not make the sheet: ${err.message}` }); } finally { make.setBusy(false); }
       } });
@@ -72,10 +79,14 @@ export default {
             c.field.default({ label: "Slot format", hint: "width : height of every picture slot", control: c.select.md({ label: "Slot format", value: state.format, options: FORMATS.map((f) => ({ value: f, label: f })), onChange: (v) => { state.format = v; } }) })] }),
           note, grid] }),
         actions: [make] });
+      win.setFooter({ actions: [make], start: [c.button.md({ label: "Start over", tone: "ghost", title: "Empty every slot, label and the title", onClick: async () => {
+        if (state.slots.some((s) => s.picture || s.label) && !(await c.modal.dialogue({ title: "Start over?", message: "Every picture, label and the title of this sheet are taken out. The pictures stay in the media bin.", tone: "danger", confirmLabel: "Start over" }).result)) return;
+        kept = null; if (win) { win.close("done"); open(); }
+      } })] });
       drawGrid(); status();
     };
 
-    const button = c.button.sm({ label: "Reference sheet…", tone: "ghost", title: `A labelled grid of pictures on white, saved to the media bin (up to ${MAX_SLOTS} slots)`, onClick: open });
+    const button = c.button.sm({ label: "Reference sheet…", tone: "ghost", title: `Generate a labelled grid of pictures on white and save it to the media bin (up to ${MAX_SLOTS} slots)`, onClick: open });
     host.append(button.node);
     return () => { if (win) win.close("gone"); button.destroy(); };
   },

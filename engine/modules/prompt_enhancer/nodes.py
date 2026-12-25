@@ -50,15 +50,30 @@ SEND = None
 JOB = lambda: ""                 # noqa: E731
 
 
-def _own_encoder(file, family):
-    """A separate encoder file loaded as a clip. The backend runs encoder files on the engine instead (the `comfy:` source), so this
-    has nothing to load; it stays the one place a test hands in a stand-in."""
-    raise RuntimeError("encoder files run on the engine here: pick the model in the Enhance panel")
-
-
 def _stop_if_interrupted():
     """Hand the job's Stop on: it raises its own cancel, which ends the job cleanly instead of going on to the sampler."""
     CANCEL()
+
+
+def _around(text, head, tail):
+    """What stands before and after the person's own text: the prefix and the postfix with what Movement infusion put around them (a shot
+    marker in front, a camera sentence behind). (None, None) when they are not there."""
+    marker = re.match(r"\s*\[Shot \d+\]\s*", text)
+    if not head or text.startswith(head):
+        start = len(head)
+    elif marker and text.startswith(head, marker.end()):
+        start = marker.end() + len(head)
+    else:
+        return None, None
+    end = len(text)
+    if tail and not text.endswith(tail):
+        found = [m.start() for m in re.finditer(("\\b" if tail[0].isalnum() else "") + re.escape(tail) + ("\\b" if tail[-1].isalnum() else ""), text)]
+        if not found:
+            return None, None
+        end = found[-1]
+    elif tail:
+        end -= len(tail)
+    return (text[:start].strip(), text[end:].strip()) if start <= end else (None, None)
 
 
 def loaded_window(clip) -> int:
@@ -75,14 +90,12 @@ def loaded_window(clip) -> int:
 def fit(clip, state, fixed_chars, max_length, compact, context_tokens, prompts=None, macros=None, helper=False):
     """-> (about how many tokens the next request fills, the context window, a status note, whether it was summarised now).
     The conversation is summarised first when the request would fill COMPACT_AT of the window (4 characters a token, the answer's room included)."""
-    # A small local model slows down and loses focus on a very long context, so what it reports is only a ceiling: summarising
-    # works to DEFAULT_WINDOW unless the person sets a size.
-    window = int(context_tokens or 0) or min(en.context_window(clip) or en.DEFAULT_WINDOW, en.DEFAULT_WINDOW)
+    # A small local model slows down and loses focus on a very long context: summarising works to DEFAULT_WINDOW unless the person sets a size.
+    window = int(context_tokens or 0) or en.DEFAULT_WINDOW
     real = loaded_window(clip)
     if real and window > real:                                      # a llama.cpp model has the window it was loaded with: summarising has to start before that one fills
         window = real
-    keep = en.CONVO_KEEP if compact else en.CONVO_TURNS
-    size = lambda: (fixed_chars + len(en.convo_block(state["turns"] if state else (), state["summary"] if state else "", keep))) // en.CHARS_PER_TOKEN + (int(max_length) or 1024)    # noqa: E731
+    size = lambda: (fixed_chars + len(en.convo_block(state["turns"] if state else (), state["summary"] if state else ""))) // en.CHARS_PER_TOKEN + (int(max_length) or 1024)    # noqa: E731
     note, did = "", False
     if state and compact and state["turns"] and size() > en.COMPACT_AT * window:
         summary = en.compact(clip, state["summary"], list(state["turns"]), prompts=prompts, macros=macros, helper=helper)
@@ -95,33 +108,27 @@ def fit(clip, state, fixed_chars, max_length, compact, context_tokens, prompts=N
     return size(), window, note, did
 
 
-def _pictures(*images):
-    """The connected pictures: none, one, or a list when several are connected."""
-    got = [i for i in images if i is not None]
-    return got[0] if len(got) == 1 else (got or None)
-
-
-def _chat_reply(conversation, message, *, stop, notes="", prompts=None, comments=(), engine_model="", on_event=None, rules=None, self_edit=False, speed=None, use_comfy=False, encoder_file="", encoder_family="stable_diffusion", compact=True, context_tokens=0, max_length=400, thinking=False, thinking_budget=0, video_length="", aspect_ratio="", helper=None, **sampling):
+def _chat_reply(conversation, message, *, stop, notes="", prompts=None, comments=(), engine_model="", on_event=None, rules=None, self_edit=False, speed=None, encoder_file="", compact=True, context_tokens=0, max_length=400, thinking=False, thinking_budget=0, video_length="", aspect_ratio="", helper=None, **sampling):
     """One live answer in a conversation, from the encoder the person picked. -> {"ok", "reply", "status"}. The exchange joins the conversation."""
     key = str(conversation or "").strip()
     editing, editor, text_mode, actions = False, None, False, None
     if not key:
         return {"ok": False, "reply": "", "status": "no conversation"}
-    engine_model = "" if use_comfy else (str(engine_model or "").strip() or (f"comfy:{encoder_file}" if encoder_file else ""))
+    engine_model = str(engine_model or "").strip() or (f"comfy:{encoder_file}" if encoder_file else "")
     speed = speed or {}
     if engine_model:
         try:
-            ENGINE.serve(engine_model, speed.get("precision", "auto"))
+            ENGINE.serve(engine_model, speed.get("precision", "auto"), check=stop.check)
+        except Interrupted:
+            raise
         except Exception as e:                                      # noqa: BLE001
-            if not encoder_file:
-                return {"ok": False, "reply": "", "status": f"could not load the engine model {engine_model}: {e}"}
-            engine_model = ""                                       # an older project's encoder: ComfyUI's own loader reads it
+            return {"ok": False, "reply": "", "status": f"could not load the model {encoder_file or engine_model}: {e}"}
         else:
             clip = EngineClip(ENGINE, on_event, live="chat", cache=speed.get("prefix_cache", True), lookup=speed.get("lookup_tokens", 0), compiled=speed.get("compile_decode", False))
             if helper and on_event:                                  # the helper acts on the project: each call is asked of the person
                 from . import engine as eng, helper as hp
                 template = getattr(ENGINE.tok, "chat_template", "") or ""
-                actions = hp.Actions(helper.get("scenes"), on_event, settings=helper.get("settings") or (), variables=helper.get("variables") or (), shortcuts=helper.get("shortcuts") or (), inputs=helper.get("inputs") or (), presets=helper.get("presets") or (), actions=helper.get("actions") or (), rules_given=helper.get("rules") or None, chat_log=lambda n: _chat_log(helper, n))
+                actions = hp.Actions(helper.get("scenes"), on_event, settings=helper.get("settings") or (), variables=helper.get("variables") or (), shortcuts=helper.get("shortcuts") or (), inputs=helper.get("inputs") or (), actions=helper.get("actions") or (), rules_given=helper.get("rules") or None, chat_log=lambda n: _chat_log(helper, n), negative=helper.get("negative") is not False, stopped=stop.is_set)
                 if "tools" in template and eng.dialect_for(ENGINE.tok.get_vocab(), template).call_open:
                     clip.tools, clip.handler = hp.tools(bool(helper.get("rules")), hp.intent(message)), actions
                 else:                                                # no tool calls: it writes TOOL blocks in its answer and the app runs them
@@ -135,28 +142,27 @@ def _chat_reply(conversation, message, *, stop, notes="", prompts=None, comments
                     clip.tools, clip.handler = rl.tools(), editor
                 else:
                     on_event({"kind": "status", "text": "this model has no tool calls: it proposes a rule change in its answer instead"})
-    if not engine_model:
-        if not encoder_file:
-            return {"ok": False, "reply": "", "status": "pick a model in Composer > Enhance: the pipeline's own encoder cannot chat"}
-        try:
-            clip = _own_encoder(encoder_file, encoder_family)
-        except Exception as e:                                      # noqa: BLE001
-            return {"ok": False, "reply": "", "status": f"could not load the encoder {encoder_file}: {e}"}
+    else:
+        return {"ok": False, "reply": "", "status": "pick a model in Composer > Enhance: the pipeline's own encoder cannot chat"}
     state = CONVOS.setdefault(key, {"summary": "", "turns": collections.deque(maxlen=en.CONVO_KEEP), "seen": set()})
     CONVOS.move_to_end(key)
     sheet = __import__(__package__ + ".rules", fromlist=["sheet"]).sheet(rules) if editing else ""
     macros = en.macro_values(state["turns"], state["summary"], comments, notes, "", "", message, rules=sheet, length=video_length, aspect=aspect_ratio)
-    used, window, note, did = fit(clip, state, len(en.pick(prompts, "chat_prompt")) + len(en.pick(prompts, "notes_prompt")) + len(str(message)), max_length, compact, context_tokens, prompts, macros, helper=bool(helper))
+    if helper:
+        from .helper import system_text
+    told = lambda: system_text(helper.get("sheet"), helper.get("rules"), text_mode, prompts, macros) if helper else ""    # noqa: E731 -- asked anew each time: the model may turn out to write blocks
+    fixed = len(told() or en.pick(prompts, "chat_prompt")) + len(en.pick(prompts, "notes_prompt")) + len(str(notes or "")) + len(str(message)) + (len(json.dumps(clip.tools)) if clip.tools else 0)
+    used, window, note, did = fit(clip, state, fixed, max_length, compact, context_tokens, prompts, macros, helper=bool(helper))
     if did:
         macros = en.macro_values(state["turns"], state["summary"], comments, notes, "", "", message, rules=sheet, length=video_length, aspect=aspect_ratio)      # the shortened turns are in the notes now
-    keep = en.CONVO_KEEP if compact else en.CONVO_TURNS
-    hp_rule = __import__(__package__ + ".helper", fromlist=["x"]).HELPER_RULE.replace("[[PROJECT_SHEET]]", str((helper or {}).get("sheet") or "(empty)") + _chat_memory(helper, notes)).replace("[[TOOL_LIST]]", __import__(__package__ + ".helper", fromlist=["x"]).tool_list(bool(helper.get("rules")))) + (__import__(__package__ + ".helper", fromlist=["x"]).text_rule(bool(helper.get("rules"))) if text_mode else "") + (__import__(__package__ + ".helper", fromlist=["x"]).rules_note(helper.get("rules")) if helper and helper.get("rules") else "") if helper else ""
     def ask(text):
         stop.check()
         out = _ask(text)
         stop.check()                                                  # the writing was cut short by the Stop: what it wrote so far is not an answer
+        if helper and not out[0] and out[1].startswith("generation failed"):
+            raise Failed(out[1])                                      # the model broke: no further round is asked, and nothing may read as done
         return out
-    _ask = lambda text: en.converse(clip, text, convo={"summary": state["summary"], "turns": list(state["turns"]), "keep": keep}, notes=notes, prompts=prompts, macros=macros, system_extra=hp_rule if helper else (en.pick(prompts, "edit_prompt") if clip.tools else en.EDIT_TEXT_RULE) if editing else "",
+    _ask = lambda text: en.converse(clip, text, convo={"summary": state["summary"], "turns": list(state["turns"])}, notes=notes, prompts=prompts, macros=macros, helper_text=told(), system_extra=en.pick(prompts, "edit_prompt" if clip.tools else "edit_text_prompt") if editing else "",
                                            max_length=max_length, thinking=thinking, **sampling)
     reply, status, add, drop, thought = ask(message)
     if helper and text_mode and actions is not None:
@@ -178,7 +184,6 @@ def _chat_reply(conversation, message, *, stop, notes="", prompts=None, comments
             if not clip.handler.calls and (not nudged or hp.announced(reply)):
                 # the model has tool calls on paper but does not use them: it is asked again in text mode, writing TOOL blocks that the app runs
                 clip.tools, text_mode, actions = None, True, clip.handler
-                hp_rule += hp.text_rule(bool(helper.get("rules")))
                 reply, status, add, drop, thought = hp.run_text_calls(ask, actions, message, state, ask(message))
     if helper and actions is not None and not getattr(actions, "plan", None) and __import__(__package__ + ".helper", fromlist=["x"]).several(message):
         hp = __import__(__package__ + ".helper", fromlist=["x"])
@@ -254,6 +259,8 @@ def _chat_reply(conversation, message, *, stop, notes="", prompts=None, comments
         reply, status = "Done. The changes it asked for were handled above.", "ok"
     if helper and not reply and actions is not None and getattr(actions, "calls", 0) and not getattr(actions, "changes", 0):          # it only looked: say so instead of "nothing"
         reply, status = "I looked, but changed nothing.", "ok"
+    if clip.tools and clip.unfinished:                                # as in text mode: never "Done." while something it asked for was not run
+        reply = f"{reply or ''}\n\n(Stopped after {clip.MAX_TOOL_ROUNDS} rounds of changes, with more still asked for: that part was not done. Ask again to continue.)".strip()
     if editing and editor is not None and reply:                      # a change written into the answer (a model that does not call the tool): the same approval as a call
         from . import rules as rl
         reply, written = rl.parse_edits(reply)
@@ -271,6 +278,10 @@ def _chat_reply(conversation, message, *, stop, notes="", prompts=None, comments
     while len(CONVOS) > MAX_CONVOS:
         CONVOS.popitem(last=False)
     return {"ok": ok, "reply": reply, "status": status + note, "remember": add, "forget": drop, "compacted": did}
+
+
+class Failed(Exception):
+    """The language model broke while it worked on a Helper request."""
 
 
 class Interrupted(Exception):
@@ -320,6 +331,12 @@ def clear_chat(conversation) -> bool:
     return had
 
 
+def _unanswered(key, message, why):
+    """Keep a request that has no answer in its conversation: the next one may lean on it."""
+    state = CONVOS.setdefault(key, {"summary": "", "turns": collections.deque(maxlen=en.CONVO_KEEP), "seen": set()})
+    state["turns"].append({"request": str(message).strip(), "reply": why, "kind": "chat"})
+
+
 def chat_reply(conversation, message, *, on_event=None, **kw):
     """One chat or helper request. A new request of a conversation that is still working stops that one first and then runs, so the model
     reads what it was asked before and the new message together; the stopped request stays in the conversation as unanswered."""
@@ -341,18 +358,17 @@ def chat_reply(conversation, message, *, on_event=None, **kw):
         try:
             return _chat_reply(conversation, message, stop=stop, on_event=tap if on_event else None, **kw)
         except Interrupted:
-            state = CONVOS.setdefault(key, {"summary": "", "turns": collections.deque(maxlen=en.CONVO_KEEP), "seen": set()})
-            state["turns"].append({"request": str(message).strip(), "reply": "(the user stopped this request before it was answered)", "kind": "chat"})
+            if kw.get("helper"):                                    # a message of the Chat tab goes back to its box, so the model is not told of it either
+                _unanswered(key, message, "(the user stopped this request before it was answered)")
             return {"ok": False, "reply": "", "status": "stopped", "stopped": True, "remember": [], "forget": [], "compacted": False}
+        except Failed as exc:
+            log.warning("FunUI Prompt enhancer", f"a Helper request was not finished: {exc}")
+            _unanswered(key, message, f"(this request ended before it was answered: {exc})")
+            return {"ok": False, "reply": "", "status": str(exc), "remember": [], "forget": [], "compacted": False}
         finally:
             eng.ASKING.stop = None
             eng.ASKING.budget = 0
             stop.done = True
-
-
-def _chat_memory(helper, notes) -> str:
-    """What the helper is given besides the project: the user's standing notes. It never sees the Chat tab conversation."""
-    return ("\n\nNOTES (the user's standing instructions):\n" + str(notes).strip()) if str(notes or "").strip() else ""
 
 
 def _chat_log(helper, n=6) -> str:
@@ -361,7 +377,7 @@ def _chat_log(helper, n=6) -> str:
     if not chat or not (chat["turns"] or chat["summary"]):
         return ""
     turns = "\n".join((f"User: {t['request']}\n" if t.get("kind") == "chat" else "") + f"Model: {t['reply']}" for t in list(chat["turns"])[-n:])      # the person's rewrite prompts are not part of what is shown
-    return ((("Condensed earlier part of the conversation: " + chat["summary"] + "\n") if chat["summary"] else "") + turns)[-6000:]
+    return (("Condensed earlier part of the conversation: " + chat["summary"] + "\n") if chat["summary"] else "") + turns
 
 
 _LAST_CHAT_ID = [max([int(r.get("chat_id") or 0) for r in RUNS] or [0])]       # after a restart the numbers go on above the saved ones
@@ -381,10 +397,11 @@ def _log(entry):
 
 def _briefed(clip, masked, conversation="", **given) -> str:
     """The question the model has before it rewrites, put to the person, and their answers as a note for the request ("" when there is none).
-    Each thing is asked once for a while: what was asked lately goes to the model, and a question that comes up again is answered from before."""
+    Each thing is asked once: what was asked in this conversation, or without one lately about this very prompt, goes to the model, and a question
+    that comes up again is answered from before."""
     from . import briefing
     run = _prompt_id()
-    before = briefing.asked(conversation)
+    before = briefing.asked(conversation, masked)
     new = []                                                        # what this request asked and was answered (a conversation keeps the rest in its history)
     try:
         question = en.briefing_question(clip, masked, earlier=before, **given)
@@ -396,11 +413,11 @@ def _briefed(clip, masked, conversation="", **given) -> str:
         send = SEND
         if send:
             new_answer = briefing.ask(question, run, send, _stop_if_interrupted)
-            briefing.remember(question, new_answer, conversation)
+            briefing.remember(question, new_answer, conversation, masked)
             if conversation:
                 new = [(question, new_answer)]
     # in a conversation the earlier answers are already in its history (they went in with the request they belong to): only what this request asked is new
-    notes = new if conversation else briefing.asked(conversation)
+    notes = new if conversation else briefing.asked(about=masked)
     return "\n".join(f'You asked the person: "{q}"\nTheir answer: {a}' for q, a in notes if a)
 
 
@@ -408,61 +425,50 @@ def _prompt_id():
     return str(JOB() or "")
 
 
-_SECONDS = re.compile(r"([\d.]+)\s*seconds?", re.I)
-
-
-def prepare(text, settings, video_length=""):
-    """Whatever wrote into the prompt before this module ran (Shot camera sits ahead of it) is already in `text`."""
-    return text
-
-
 def enhance_prompt(text, enabled=False, engine_model="", instructions="", max_length=0, greedy=False,
             temperature=0.7, top_p=0.92, top_k=50, min_p=0.05, repetition_penalty=1.3,
-            presence_penalty=0.0, seed=0, thinking=False, thinking_comments=True, thinking_chat=True, thinking_helper=True, helper_max_length=0, helper_temperature=0.3, thinking_budget=0, encoder_file="", encoder_family="stable_diffusion", image=None, image_2=None, image_3=None, image_4=None, use_image=True, shortcuts="",
+            presence_penalty=0.0, seed=0, thinking=False, thinking_comments=True, thinking_chat=True, thinking_helper=True, helper_max_length=0, helper_temperature=0.3, thinking_budget=0, encoder_file="", image=None, markup=True, use_image=True, shortcuts="",
             lorebooks="", reference_intro="", name_entries=True, chat="", style="default", scope="whole", last_frame=False, pass_rating=False, comment_button=False, notes="", video_length="", aspect_ratio="", rating_prefix="", rating_scene="", rating_line="", to_chat=False, conversation="", scene="", compact=True, context_tokens=0, head="", tail="",
-            chat_prompt="", notes_prompt="", compact_prompt="", revision_prompt="", conversation_prompt="", turns_prompt="", marks_prompt="", fixed_prompt="", edit_prompt="", self_edit=False, refine_passes=0, refine_prompt="", precision="auto", prefix_cache=True, lookup_tokens=0, compile_decode=False, briefing=False, use_comfy=False, settings=None, clip=None):
+            chat_prompt="", notes_prompt="", compact_prompt="", conversation_prompt="", turns_prompt="", marks_prompt="", fixed_prompt="", edit_prompt="", self_edit=False, refine_passes=0, refine_prompt="", request_prompt="", briefing_prompt="", edit_text_prompt="", helper_prompt="", helper_text_prompt="", helper_compact_prompt="", precision="auto", prefix_cache=True, lookup_tokens=0, compile_decode=False, briefing=False, settings=None, clip=None, kind="video"):
+    """`image`: the pictures of the run, one or a list. `markup`: whether (word:1.5) and [a|b] mean something in this run; without it they are plain text."""
     from . import engine as _eng
     _eng.ASKING.budget = max(int(thinking_budget or 0), 0)
+    owner = str(conversation or "").split(":")[0]      # the project: its own tabs show this run, another project's do not
+    record = lambda entry: _log({**entry, "project": owner})      # noqa: E731
     if not enabled:
         # still the final prompt, and the Composer's Enhance tab shows what was encoded either way
-        _log({"prompt_id": _prompt_id(), "status": "off: the prompt ran as typed", "before": text, "after": text,
+        record({"prompt_id": _prompt_id(), "status": "off: the prompt ran as typed", "before": text, "after": text,
                      "thinking": "", "sent": "", "ok": True})
         return (text, "off")
-    prompts = {"chat_prompt": chat_prompt, "notes_prompt": notes_prompt, "compact_prompt": compact_prompt, "revision_prompt": revision_prompt,
-               "conversation_prompt": conversation_prompt, "turns_prompt": turns_prompt, "marks_prompt": marks_prompt, "fixed_prompt": fixed_prompt, "edit_prompt": edit_prompt, "refine_prompt": refine_prompt}
-    text = prepare(str(text or ""), settings, video_length)
+    prompts = {"chat_prompt": chat_prompt, "notes_prompt": notes_prompt, "compact_prompt": compact_prompt,
+               "conversation_prompt": conversation_prompt, "turns_prompt": turns_prompt, "marks_prompt": marks_prompt, "fixed_prompt": fixed_prompt, "edit_prompt": edit_prompt, "refine_prompt": refine_prompt,
+               "request_prompt": request_prompt, "briefing_prompt": briefing_prompt}
+    text = str(text or "")
     pre = post = ""
     body = text
     if scope == "own":              # only what sits between the global prefix and postfix goes to the model
-        pre, post = str(head or "").strip(), str(tail or "").strip()
-        if (pre and not text.startswith(pre)) or (post and not text.endswith(post)) or len(pre) + len(post) > len(text):
+        pre, post = _around(text, str(head or "").strip(), str(tail or "").strip())
+        if pre is None:
             log.warning("FunUI Prompt enhancer", "the global prefix/postfix could not be found in the prompt; the original prompt is used")
-            _log({"prompt_id": _prompt_id(), "status": "the prefix/postfix could not be found in the prompt; prompt unchanged",
+            record({"prompt_id": _prompt_id(), "status": "the prefix/postfix could not be found in the prompt; prompt unchanged",
                          "before": text, "after": text, "thinking": "", "sent": "", "ok": False})
             return (text, "prefix/postfix not found")
-        body = text[len(pre):len(text) - len(post)].strip()
-    engine_model = "" if use_comfy else (str(engine_model or "").strip() or (f"comfy:{encoder_file}" if encoder_file else ""))          # a file picked from ComfyUI's list runs on the engine
+        body = text.strip()[len(pre):].strip()
+        body = body[:len(body) - len(post)].strip()
+    engine_model = str(engine_model or "").strip() or (f"comfy:{encoder_file}" if encoder_file else "")          # a file picked from the backend's list runs on the engine
     if engine_model:
         try:
-            ENGINE.serve(engine_model, precision)
+            ENGINE.serve(engine_model, precision, check=_stop_if_interrupted)
             clip = EngineClip(ENGINE, live="rewrite", cache=prefix_cache, lookup=lookup_tokens, compiled=compile_decode)
         except Exception as e:                                  # noqa: BLE001 -- the prompt must still go through
-            if not encoder_file:
-                log.warning("FunUI Prompt enhancer", f"could not load the engine model {engine_model}: {e}; the original prompt is used")
-                _log({"prompt_id": _prompt_id(), "status": f"could not load the engine model {engine_model}: {e}", "before": text,
-                      "after": text, "thinking": "", "sent": "", "ok": False})
-                return (text, "engine failed")
-            engine_model = ""                                   # the encoder file is read by _own_encoder below
-    if not engine_model and encoder_file:
-        try:
-            clip = _own_encoder(encoder_file, encoder_family)
-        except Exception as e:                                  # noqa: BLE001 -- the prompt must still go through
-            log.warning("FunUI Prompt enhancer", f"could not load {encoder_file}: {e}; the original prompt is used")
-            _log({"prompt_id": _prompt_id(), "status": f"could not load the encoder {encoder_file}: {e}", "before": text,
+            _stop_if_interrupted()                              # a stopped job is not a model that failed
+            picked = encoder_file or engine_model
+            log.warning("FunUI Prompt enhancer", f"could not load the model {picked}: {e}; the original prompt is used")
+            record({"prompt_id": _prompt_id(), "status": f"could not load the model {picked}: {e}", "before": text,
                   "after": text, "thinking": "", "sent": "", "ok": False})
-            return (text, "encoder failed")
+            return (text, "engine failed")
     if clip is None:
-        _log({"prompt_id": _prompt_id(), "status": "no model is picked", "before": text, "after": text, "thinking": "", "sent": "", "ok": False})
+        record({"prompt_id": _prompt_id(), "status": "no model is picked", "before": text, "after": text, "thinking": "", "sent": "", "ok": False})
         return (text, "no model")
     lines = lambda s: [x for x in str(s or "").splitlines() if x.strip()]    # noqa: E731
     sent = LOCAL if isinstance(LOCAL, dict) and LOCAL.get("sent") else {}       # the person's computer sent its own shortcuts and files with the run
@@ -475,49 +481,54 @@ def enhance_prompt(text, enabled=False, engine_model="", instructions="", max_le
     if not isinstance(rounds, list):
         rounds = []
     key = str(conversation or "").strip() if to_chat else ""
-    reference_text = en.reference(body, groups, reference_intro, names=name_entries is not False)
-    masked, marks = mask_markup(body)
-    system = str(instructions or "").strip() or en.STYLES.get(style, en.SYSTEM_PROMPT)
+    if not key:                                                   # comments and ratings are about earlier rewrites: without the conversation the model gets this request alone
+        rounds, pass_rating, rating_line = [], False, ""
+    masked, marks = mask_markup(body) if markup else (body, [])
+    built = en.styles(kind)
+    system = str(instructions or "").strip() or built.get(style, built["default"])
     if marks:
         system += "\n\n" + en.pick(prompts, "marks_prompt")
     if pre or post:               # the model never sees them in the text it rewrites, so it is told they are there
         system += "\n\n" + en.pick(prompts, "fixed_prompt")
-    asked = "\n".join(x for x in (body, rating_line if pass_rating else "") if x)      # what the person wrote, with the rating line that went with it
+    asked = body                                                  # what the person wrote: the rating line is recorded on its own ("rating"), never glued to the request
     history, compacted, context, did = "", "", None, False
     state = CONVOS.get(key) if key else None
     scene = str(scene or "").strip()
-    # In a conversation every comment is part of it, in order: the ones it has not seen yet go in with this request (and so into
-    # its turn), and the next request does not repeat them. Outside one, the comments are the Chat tab's labelled block.
+    # Every comment is part of the conversation, in order: the ones it has not seen yet go in with this request (and so into
+    # its turn), and the next request does not repeat them.
     fresh = []
     if key:
         seen = state["seen"] if state else set()
         fresh = [(f"{i}:{r.get('id') or r['comment']}", str(r["comment"]).strip()) for i, r in enumerate(rounds)
                  if isinstance(r, dict) and str(r.get("comment") or "").strip() and f"{i}:{r.get('id') or r['comment']}" not in seen]
     macros = en.macro_values(state["turns"] if state else (), state["summary"] if state else "", [r.get("comment") for r in rounds if isinstance(r, dict)], notes, body, rating_line if pass_rating else "", prefix=pre, postfix=post, length=video_length, aspect=aspect_ratio)
+    if pass_rating and "[[" in rating_line:                       # the words in front of the rating are the person's: a macro in them is filled in like in any other prompt
+        rating_line = macros["RATING"] = en.expand_macros(rating_line, macros)
+    reference_text = en.reference(body, groups, en.expand_macros(reference_intro, macros), names=name_entries is not False)
     feedback = ("Feedback on your earlier rewrite, apply it:\n" + "\n".join("- " + c for _, c in fresh)) if fresh else ""
     # With earlier turns to show, the rating goes with the model's answer it is about (in the history), not beside this request.
     attach = bool(key and state and any(t.get("kind") != "chat" and (not rating_scene or str(t.get("scene") or "") == str(rating_scene)) for t in state["turns"]))
     pending = rating_line if pass_rating and attach else ""
-    note_text = "\n".join(x for x in (feedback, rating_line if pass_rating and not attach else "") if x)
+    alone = rating_line if pass_rating and not attach else ""
+    answer = ""
     if key:
-        keep = en.CONVO_KEEP if compact else en.CONVO_TURNS
-        fixed = len(system) + len(masked) + len(reference_text) + len(note_text)
+        fixed = len(system) + len(masked) + len(reference_text) + len(feedback) + len(alone)
         used, window, compacted, did = fit(clip, state, fixed, max_length, compact, context_tokens, prompts, macros)
         if did:
             macros = en.macro_values(state["turns"], state["summary"], [r.get("comment") for r in rounds if isinstance(r, dict)], notes, body, rating_line if pass_rating else "", prefix=pre, postfix=post, length=video_length, aspect=aspect_ratio)
         if state:
-            history = en.convo_block(state["turns"], state["summary"], keep, pending, rating_scene)
-            if pending and not any(t.get("kind") != "chat" for t in state["turns"]):       # its answer was just folded into the summary: the rating still goes in
-                history = history.replace("NEW REQUEST:\n", pending + "\n\nNEW REQUEST:\n") if history else history
+            if pending and not en.rating_shown(state["turns"], rating_scene):       # its answer was folded into the summary: the rating still goes in
+                alone, pending = pending, ""
+            history = en.convo_block(state["turns"], state["summary"], pending, rating_scene)
         context = {"used": used, "window": window, "compact": bool(compact)}
     if briefing:
-        note_text = "\n".join(x for x in (note_text, _briefed(clip, masked, key, system=system, reference_text=reference_text, notes=notes, seed=seed)) if x)
+        answer = _briefed(clip, masked, key, system=en.expand_macros(system, macros), reference_text=reference_text, notes=notes, prompts=prompts, macros=macros, seed=seed)
     out, status, info = en.enhance(
         clip, masked, system=system,
-        reference_text=reference_text, chat="" if key else en.chat_block(rounds), style=style,
-        note=note_text, notes=notes, prompts=prompts, macros=macros, refine=refine_passes,
-        history=history, convo={"summary": state["summary"], "turns": list(state["turns"]), "keep": keep, "pending_rating": pending, "pending_scene": rating_scene if pending else ""} if state else None,
-        seed=seed, image=_pictures(image, image_2, image_3, image_4) if use_image else None, thinking=(bool(thinking_comments) if fresh or (pass_rating and rating_line) or any(isinstance(r, dict) and str(r.get("comment") or "").strip() for r in rounds) else bool(thinking)), max_length=max_length,
+        reference_text=reference_text, style=style,
+        feedback=feedback, answer=answer, rating=alone, notes=notes, prompts=prompts, macros=macros, refine=refine_passes,
+        history=history, convo={"summary": state["summary"], "turns": list(state["turns"]), "pending_rating": pending, "pending_scene": rating_scene if pending else ""} if state else None,
+        seed=seed, image=image if use_image else None, thinking=(bool(thinking_comments) if fresh or any(isinstance(r, dict) and str(r.get("comment") or "").strip() for r in rounds) else bool(thinking)), max_length=max_length,
         temperature=temperature, top_p=top_p, top_k=top_k, min_p=min_p,
         repetition_penalty=repetition_penalty, presence_penalty=presence_penalty,
         do_sample=not greedy)
@@ -529,7 +540,7 @@ def enhance_prompt(text, enabled=False, engine_model="", instructions="", max_le
             status = "the model changed the weights / [a|b] marks in the prompt; prompt unchanged"
         else:
             final = " ".join(x for x in (pre, back, post) if x)
-            info.update(before=text, after=final, asked=asked, answered=back)      # asked/answered: what the model was given and said, without the global prefix and postfix
+            info.update(before=text, after=final, asked=asked, answered=back, **({"rating": rating_line} if pass_rating and rating_line else {}))      # asked/answered: what the model was given and said, without the global prefix and postfix
             out = final
     if not info["ok"]:
         # The prompt went through UNCHANGED and the person must know why.
@@ -543,9 +554,9 @@ def enhance_prompt(text, enabled=False, engine_model="", instructions="", max_le
             log.once("enhancer:turn-cap", log.WARNING, "FunUI Prompt enhancer", f"the conversation holds its latest {turns.maxlen} turns; the oldest ones are dropped. Reset the chat to start a new conversation.")
         kept["seen"].update(k for k, _ in fresh)
         CONVOS.move_to_end(key)
-        turns.append({"request": "\n".join(x for x in (body, note_text) if x), "reply": info.get("answered") or out,
+        turns.append({"request": "\n".join(x for x in (alone, feedback, body, answer) if x), "reply": info.get("answered") or out,
                       "prompt": body, "feedback": [c for _, c in fresh], "rating": rating_line if pass_rating else "", **({"rated_scene": str(rating_scene)} if pass_rating and rating_line and rating_scene else {}), **({"scene": scene} if scene else {})})
         while len(CONVOS) > MAX_CONVOS:
             CONVOS.popitem(last=False)
-    _log({"prompt_id": _prompt_id(), "status": status + compacted, "conversation": key, "context": context, "compacted": did, "summary": state["summary"] if (did and state) else "", **info})
+    record({"prompt_id": _prompt_id(), "status": status + compacted, "conversation": key, "context": context, "compacted": did, "summary": state["summary"] if (did and state) else "", **info})
     return (out, status)

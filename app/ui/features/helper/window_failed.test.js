@@ -7,7 +7,7 @@ test("a good result with model-typed words that look like a failure is not a fai
 });
 
 test("each failure text of a change is a failure", () => {
-  for (const bad of ["Not done: x (it failed)", "no such scene", "unknown change", "that action is not available now", "that scene cannot be cut there", "the Story was not changed", "Story not changed: boom",
+  for (const bad of ["Not done: x (it failed)", "no such scene", "unknown change", "that action is not available now", "that scene cannot be cut there", "the global prompt was not changed", "Global prompt not changed: boom",
     "Cut words not saved: boom", "Shortcut not saved: boom", "Not changed: Could not save: net", "Changed 1 of 3 shortcuts, then: boom"]) assert.equal(actionFailed(bad), true, bad);
 });
 

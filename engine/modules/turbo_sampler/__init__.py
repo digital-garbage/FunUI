@@ -1,6 +1,6 @@
 """Turbo sampler: a step rule made for few-step turbo runs, aware of Two stages, for any step count.
 
-Ported from v5. Replaces the chosen sampler for the run (one model call per step, no extra cost) with a flow step that has these dials:
+Replaces the chosen sampler for the run (one model call per step, no extra cost) with a flow step that has these dials:
 fresh noise per step (the next point is `(1 - s) * picture + s * noise`; the noise is the model's own implied noise blended with
 fresh noise by `eta`, 0 = plain Euler, 1 = a full re-draw as in consistency sampling; `eta` runs from "Noise at the start" to
 "Noise at the end" across the WHOLE schedule, so it means the same for 3+2 steps, 4+4 or a run without Two stages), second order late
@@ -38,6 +38,6 @@ SETTINGS = {
                      "hint": "How much the late steps lean on the step before. 0 = off. It fades in over the run. Strong values can distort the picture.",
                      "when": {"enabled": True, "keep_sampler": False}},
     "polish": {"type": "float", "default": 0.25, "min": 0.0, "max": 0.6, "step": 0.01, "label": "Polish step sigma", "ui": "slider",
-               "hint": "0: off. Otherwise adds one extra full-size polish pass from this noise level. From about 0.4 the sound is redrawn too.",
+               "hint": "0: off. Otherwise adds one extra polish pass at the size the last stage draws, from this noise level. The sound is redrawn too, more with higher values.",
                "when": {"enabled": True}},
 }

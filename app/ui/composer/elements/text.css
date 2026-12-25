@@ -9,6 +9,7 @@
 .cx-t-lg { font-size: var(--fs-2); line-height: var(--lh-2); }
 .cx-t-md { font-size: var(--fs-3); line-height: var(--lh-3); }
 .cx-t-sm { font-size: var(--fs-4); line-height: var(--lh-4); }
+.cx-t-lines { white-space: pre-line; overflow-wrap: anywhere; }          /* text that brings its own line breaks, and may hold a long command */
 .cx-t-xs { font-size: var(--fs-6); line-height: var(--lh-6); }
 
 .cx-hint { font-size: var(--fs-6); line-height: var(--lh-6); color: var(--muted); }
@@ -55,6 +56,7 @@
 .cx-bubble { display: flex; flex-direction: column; gap: var(--sp-2); max-inline-size: 85%; min-inline-size: 0; }
 .cx-bubble-you { align-self: flex-end; align-items: flex-end; }
 .cx-bubble-model { align-self: flex-start; align-items: flex-start; }
+.cx-bubble-top { display: flex; align-items: center; }
 .cx-bubble-who { font-size: var(--fs-7); line-height: var(--lh-7); color: var(--faint); padding: 0 var(--sp-5); }
 .cx-bubble-body {
   padding: var(--sp-4) var(--sp-6); border: var(--bw) solid var(--line); border-radius: var(--r-5);
@@ -63,3 +65,6 @@
 }
 .cx-bubble-you .cx-bubble-body { background: var(--accent-soft); border-color: var(--accent); border-end-end-radius: var(--r-2); }
 .cx-bubble-model .cx-bubble-body { background: var(--elev-2); border-end-start-radius: var(--r-2); }
+
+.cx-hint-busy { display: flex; align-items: center; gap: var(--sp-3); }
+.cx-hint-busy .cx-spinner { flex: none; }

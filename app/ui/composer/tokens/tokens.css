@@ -3,7 +3,7 @@
  * Theme is an attribute on <html>, stamped by shell/theme.js before first paint:
  *   data-theme      = "dark" | "light"   (what this file reads)
  *   data-theme-pref = "dark" | "light" | "auto"
- * "auto" is resolved in JS on purpose — a @media block cannot be shared across
+ * "auto" is resolved in JS on purpose - a @media block cannot be shared across
  * both selectors, so the palette would be written twice and drift.
  */
 
@@ -19,7 +19,7 @@
   --fs-d1: 56px;  --lh-d1: 1;
   --fs-d2: 40px;  --lh-d2: 1;
   --fs-d3: 28px;  --lh-d3: 1.15;
-  /* text steps (Apple HIG macOS scale — 76% of v4's sizes already sat here) */
+  /* text steps (Apple HIG macOS scale - 76% of v4's sizes already sat here) */
   --fs-1: 22px;   --lh-1: 26px;
   --fs-2: 17px;   --lh-2: 22px;
   --fs-3: 15px;   --lh-3: 20px;
@@ -77,6 +77,9 @@
      its widest OPTION, so one row holding a list of checkpoint filenames was
      264px wide among four that were 140. */
   --control-col: 180px;
+  --control-num: 104px;         /* a number beside its label in an inset group: six digits and the arrows */
+  --notice-w: 380px;            /* the corner card for alerts, errors and installs */
+  --inset-min-w: 340px;          /* an inset group in a pop-up has no width of its own (its rows are a size container): this is its floor */
 
   /* ── responsive system ───────────────────────────────────────────────
      Breakpoints. A custom property cannot sit in a @media query, so these are
@@ -85,7 +88,7 @@
        compact <=  900px   side zones shrink to their floor
      Everything below the first breakpoint is built to wrap, never to clip. */
   --win-margin: var(--sp-7);          /* the room a window or popover keeps from the viewport edge */
-  --lane-gutter-w: 56px;              /* timeline: label column */
+  --lane-gutter-w: 64px;              /* timeline: label column */
   --lane-h-video: 96px;  --lane-h-audio: 44px;  --lane-h-overlay: 40px;
 
   /* ── component sizes ─────────────────────────────────────────────────
@@ -99,19 +102,22 @@
   --tick-w: 9px;  --tick-h: 5px;       /* the check mark */
   --ctl-icon-xs: 11px;  --ctl-h-chip: 22px;  --ctl-h-menu: 26px;
   --thumb-size: 14px;                  /* slider thumb */
+  --press-rest: transparent;          /* a pressable button has no fill at rest: only its edge is tinted, in either theme */
+  --press-edge: color-mix(in srgb, var(--text) 16%, transparent);
+  --icon-stroke: 1.6;                  /* the line weight of every icon (unitless: an SVG stroke width) */
   --toggle-w: 34px;                    /* switch track; its knob is --sp-7 */
-  --slider-min-w: 80px;  --list-control-w: 92px;  --wheel-item-w: 70px;  --skeleton-w: 90px;
-  --tile-col: 190px;  --tile-min-h: 84px;  --cell-default: 96px;
+  --slider-min-w: 80px;  --list-control-w: 92px;  --skeleton-w: 90px;
+  --tile-col: 190px;  --tile-min-w: 132px;  --tile-min-h: 84px;  --cell-default: 96px;
   --cell-glyph-min: 18px;  --cell-glyph-max: 34px;
   --field-min-w: 220px;  --menu-min-w: 180px;  --note-max-w: 260px;  --split-pane-min: 260px;
-  --dialog-w: 420px;  --popover-max-w: 480px;  --drawer-min-w: 268px;  --drawer-max-w: 360px;
-  --settings-rail-w: 232px;  --modal-h: 660px;  --settings-h: 680px;
+  --dialog-w: 420px;  --popover-max-w: 480px;  --popover-wide-w: 520px;  --popover-narrow-w: 280px;  --drawer-min-w: 268px;  --drawer-max-w: 360px;
+  --settings-rail-w: 232px;  --modal-h: 660px;  --modal-steps-h: 312px;  --settings-h: 680px;
   --window-field-max-h: 200px;  --listbox-max-h: 200px;  --textarea-max-h: 240px;  --split-min-h: 120px;
 }
 
 /* ── dark: the cutting-room palette (default) ─────────────────────────── */
 /* Scoped to any [data-theme] element, not just :root, so a pane can render the
- * other theme in place — the catalogue shows both side by side that way. */
+ * other theme in place - the catalogue shows both side by side that way. */
 :root,
 [data-theme="dark"] {
   color-scheme: dark;
@@ -155,11 +161,6 @@
   --shadow-ink: rgba(0, 0, 0, .85);
   --backdrop: rgba(6, 5, 4, .66);
 
-  /* Film grain. `overlay` over a dark surface lifts it slightly and breaks up
-     the flatness of a large area of one colour, which is most of this app. */
-  --grain-opacity: .035;
-  --grain-blend: overlay;
-
   /* A filled accent control, at rest and under the pointer.
      Dark's accent is amber carrying near-black text: it can go as bright as it
      likes, so the button sits at the accent and LIGHTENS when pressed towards.
@@ -192,7 +193,7 @@
   --accent-hi:   #4a8fd9;
   --accent-text: #1f57a0;
   --on-status:   #ffffff;
-  --on-teal:     #05231f;
+  --on-teal:     #ffffff;
   --accent-solid-hover: #1f57a0;
   --accent-lo:   #1f57a0;
   --accent-soft: rgba(47, 127, 212, .13);
@@ -212,11 +213,6 @@
   --shadow-ink: rgba(24, 34, 48, .30);
   --backdrop: rgba(24, 34, 48, .34);
 
-  /* The same grain over a light surface with `overlay` reads as dirt, so light
-     multiplies a much fainter one. v4 landed on the same two numbers. */
-  --grain-opacity: .015;
-  --grain-blend: multiply;
-
   /* Light's accent carries WHITE text, which caps how bright the fill can be:
      past the accent itself the label starts disappearing into it. So the button
      sits AT the accent -- brighter than the accent-to-accent-lo fade it used to
@@ -230,12 +226,12 @@
 }
 
 /* Derived values, written once so both themes get them for free. color-mix
- * percentages come from a fixed set: 12 / 22 / 30 / 45 / 60 / 80 — v4 had float
+ * percentages come from a fixed set: 12 / 22 / 30 / 45 / 60 / 80 - v4 had float
  * artefacts like 64.7%.
  *
  * The selector must include [data-theme], not just :root. A custom property's
  * var()s are substituted where the property is DECLARED and inherited already
- * resolved — so if these lived on :root alone, a scoped [data-theme="light"]
+ * resolved - so if these lived on :root alone, a scoped [data-theme="light"]
  * subtree would inherit the root theme's accent and shadow. Declaring them here
  * too makes each themed element re-derive them from its own palette. */
 :root,
@@ -278,7 +274,7 @@
 }
 
 /* One guard covers the whole app, because every duration is a token.
- * v4 had 40 unguarded transitions — unguarded precisely because the durations
+ * v4 had 40 unguarded transitions - unguarded precisely because the durations
  * were hardcoded at each site. */
 @media (prefers-reduced-motion: reduce) {
   :root { --dur-1: 0ms; --dur-2: 0ms; --dur-3: 0ms; }

@@ -1,10 +1,13 @@
-// "⏱ Sampler": the pipeline's steps, sampler and scheduler (the inputs its preset marks as sampling) and Engine ▸ Sampling's
+// "Sampler": the pipeline's steps, sampler and scheduler (the inputs its preset marks as sampling) and Engine ▸ Sampling's
 // settings, one click away in a thin window over the timeline. Same pipeline and values tree as those pages, so they cannot
 // disagree. Absent when the pipeline marks no sampling input and no module has a sampling setting.
+import { deleteKind, tasteKey } from "../../shell/rating_keys.js";
 import { offer } from "../../shell/actions.js";
 import { composer as c } from "../../composer/composer.js";
-import { settingRow, whenSatisfied } from "../settings/field.js";
+import { seedMode, settingRow, settingsShown, stepsNote } from "../settings/field.js";
+import { familyOf } from "../../shell/frame_grid.js";
 import { widgetControl } from "../settings/models.js";
+import { foldMemory } from "../../shell/folds.js";
 
 export default {
   id: "sampler",
@@ -12,15 +15,17 @@ export default {
   needs: ["pipeline", "dom"],
   setup({ host, app }) {
     const ps = app.pipeline;
-    let pop = null, specs = {}, unreadable = false;
+    let pop = null, specs = {}, specsOf = "", unreadable = false;
+    const memory = foldMemory(() => (app.project && app.project.project && app.project.project.id ? `sampler:${app.project.project.id}` : null));          // open sections are remembered per project
     const folds = {};               // which module sections are open, kept across redraws
     const latest = {};              // per input, the value whose save is still on its way: newer than the slot
     const sampling = () => { const ok = ps.usefulness(); return ps.activeModules().filter((m) => (m.category || "") === "sampling" && Object.keys(m.settings || {}).length && ok(m)); };
     const marked = () => (ps.slots() || []).flatMap((slot) => (slot.roles || []).filter((r) => r.at === "generation.sampling" && r.input && !Array.isArray((slot.inputs || {})[r.input])).map((role) => ({ slot, role })));
     const seeds = () => (ps.slots() || []).flatMap((slot) => (slot.roles || []).filter((r) => r.at === "generation.seed" && r.input).map((role) => ({ slot, role })));
     const describe = async () => {
+      if (familyOf(ps.slots()) !== specsOf) { specsOf = familyOf(ps.slots()); specs = {}; }
       const missing = [...new Set([...marked(), ...seeds()].map(({ slot }) => slot.node))].filter((n) => !(n in specs));
-      if (missing.length) try { Object.assign(specs, (await app.api.describeNodes(missing)).nodes || {}); unreadable = false; } catch { unreadable = true; }   // asked again on the next change
+      if (missing.length) try { Object.assign(specs, (await app.api.describeNodes(missing, false, specsOf)).nodes || {}); unreadable = false; } catch { unreadable = true; }   // asked again on the next change
     };
     const setter = ({ slot, role }) => async (v) => {            // compared with the newest value: the one drawn may be several saves old
       const key = `${slot.id}.${role.input}`;
@@ -37,11 +42,11 @@ export default {
         draw();
       }
     };
-    const inputRow = ({ slot, role }) => {
+    const inputRow = ({ slot, role }, under = false) => {
       const w = ((specs[slot.node] || {}).widgets || []).find((x) => x.name === role.input);
       if (!w) return null;
       const set = setter({ slot, role });
-      return c.settingsRow.default({ label: role.label || w.name, hint: w.tooltip || "", control: widgetControl({ ...w, name: role.label || w.name }, (slot.inputs || {})[role.input] ?? w.default, set) });
+      return c.settingsRow.default({ under, label: role.label || w.name, hint: w.tooltip || "", control: widgetControl({ ...w, name: role.label || w.name }, (slot.inputs || {})[role.input] ?? w.default, set) });
     };
     // Seed: fresh every Generate (the default), or the seed node's own number, so the same settings give the same clip.
     const seedRows = () => {
@@ -49,19 +54,29 @@ export default {
       if (!list.length || !p || !p.project) return [];
       const fresh = p.pref("random_seed", true) !== false, last = app.lastRun && app.lastRun.seed;
       const keep = () => { p.setPref("random_seed", false); Promise.all(list.map((x) => setter(x)(last))).then(draw); };
-      return [c.toggle.default({ label: "New seed every Generate", hint: fresh ? "Each Generate picks a random seed; the number on the seed node is not used." : "Every Generate uses the Seed below: same settings, same clip. Takes ×N still use fresh seeds.",
-        checked: fresh, onChange: (v) => { p.setPref("random_seed", v); draw(); } }),
-        ...(fresh ? [] : list.map(inputRow)),
-        ...(Number.isInteger(last) ? [c.settingsRow.default({ label: "Last seed used", hint: "The seed of the last clip generated.", control: c.button.sm({ label: `Keep ${last}`, tone: "ghost", title: "Use this seed from now on", onClick: keep }) })] : [])];
+      // A new fixed seed: a random number inside what the seed input accepts, kept from now on so the clip can be repeated.
+      const randomize = () => {
+        p.setPref("random_seed", false);
+        const w = ((specs[list[0].slot.node] || {}).widgets || []).find((y) => y.name === list[0].role.input) || {};
+        const lo = Number.isFinite(w.min) ? w.min : 0, hi = Math.min(Number.isFinite(w.max) ? w.max : 2 ** 31 - 1, Number.MAX_SAFE_INTEGER);
+        const seed = lo + Math.floor(Math.random() * (hi - lo + 1));          // one number for every seed input
+        Promise.all(list.map((x) => setter(x)(seed))).then(draw);
+      };
+      const dice = c.button.sm({ label: "Randomize", tone: "ghost", title: "Pick a new random seed and keep it, so the clip can be repeated", onClick: randomize });
+      const used = Number.isInteger(last);
+      const tools = c.toolbar.default({ items: [c.button.sm({ label: "Use last", tone: "ghost", disabled: !used, title: used ? `Use ${last} from now on` : "Nothing was generated since the page was opened", onClick: keep }), dice] });
+      return [seedMode(p, draw),
+        ...(fresh ? [] : list.map((x) => inputRow(x, true))),
+        c.settingsRow.default({ under: true, label: "Pick a seed", hint: used ? `The seed of the last clip generated: ${last}.` : "Randomize picks a new one and keeps it. After a clip is made, Use last takes the seed of that clip.", control: tools })];
     };
-    const button = c.button.sm({ label: "⏱ Sampler", tone: "neutral", title: "Steps, sampler, scheduler and sampling settings: one click, no modal.", onClick: () => (pop ? pop.close() : open()) });
+    const button = c.button.sm({ icon: "gauge", label: "Sampler", tone: "neutral", title: "Steps, sampler, scheduler and sampling settings: one click, no modal.", onClick: () => (pop ? pop.close() : open()) });
     button.node.hidden = true;
     button.node.dataset.row = "sampler";        // the Composer button keeps this one right before itself
     host.append(button.node);
 
     const body = c.region.stack({ gap: "md" });
     const draw = () => {
-      if (ps.loading()) return body.set([c.hint.default({ text: "Loading…" })]);
+      if (ps.loading()) return body.set([c.hint.busy({ text: "Loading…" })]);
       if (ps.loadError()) return body.set([c.banner.warn({ text: `Could not load: ${ps.loadError()}` })]);
       const mods = sampling(), values = ps.currentValues();
       const change = async (id, name, value) => {
@@ -72,12 +87,25 @@ export default {
         draw();
     };
       const rows = [...marked().map(inputRow), ...seedRows()];
-      const unread = marked().length && !rows.some(Boolean) && (unreadable || marked().every(({ slot }) => slot.node in specs)) ? [c.hint.default({ text: "Steps, sampler and scheduler could not be read from the sampler node: change them in Settings ▸ Models & Pipeline." })] : [];
-      // Steps, sampler, scheduler and seed stay on top; each sampling module folds into its own section.
+      const unread = marked().length && !rows.some(Boolean) && (unreadable || marked().every(({ slot }) => slot.node in specs)) ? [c.hint.default({ text: "Steps, sampler and scheduler could not be read from the pipeline: change them in Settings ▸ Models & Pipeline." })] : [];
+      // Steps, sampler, scheduler and seed stay pinned on top; each sampling module is one folded line saying whether it is on.
       const on = (m) => (values[m.id] || {}).enabled === true;
-      const group = (m) => c.collapsible.default({ label: `${m.title || m.id}${on(m) ? " (on)" : ""}`, open: Boolean(folds[m.id]), onToggle: (o) => { folds[m.id] = o; },
-        body: c.region.stack({ gap: "xs", children: Object.entries(m.settings).filter(([, spec]) => whenSatisfied(values, m.id, spec.when)).map(([name, spec]) => settingRow(m.id, name, spec, values, change)) }) });
-      body.set([...unread, ...rows, ...mods.map(group)].filter(Boolean));
+      const moduleRows = (m) => {
+        const controls = settingsShown(values, m.id, m.settings)
+          .map(([name, spec]) => settingRow(m.id, name, spec, values, change));
+        if (m.kind) {
+          const title = m.title || m.id, key = tasteKey(ps);
+          controls.push(c.toolbar.default({ label: `${title} ratings`, items: [c.button.sm({ icon: "trash", label: "Delete stored ratings", tone: "danger",
+            title: `Forgets what ${title} learned under the Taste key “${key}”`,
+            onClick: async () => { if (await deleteKind(app, key, m.kind, title)) c.toast.info({ text: `${title} will start fresh under “${key}”.` }); } })] }));
+        }
+        return controls;
+      };
+      const group = (m) => c.inset.fold({ label: m.title || m.id, summary: on(m) ? "on" : "off", on: on(m), open: Boolean(memory.get(m.id) ?? folds[m.id]), onToggle: (o) => { folds[m.id] = o; memory.set(m.id, o); },
+        rows: moduleRows(m) });
+      const pinned = [stepsNote(ps), ...rows].filter(Boolean);
+      body.set([...unread, pinned.length ? c.inset.group({ rows: pinned }) : null,
+        mods.length ? c.label.section({ text: "Features" }) : null, ...mods.map(group)].filter(Boolean));
     };
     const typing = () => app.dom.typingIn(body.node);
     const off = ps.subscribe(() => { if (pop && !typing()) describe().then(draw); });
@@ -87,10 +115,11 @@ export default {
 
     function open() {
       draw();
+      if (ps.reloadModules) ps.reloadModules().then((ok) => { if (ok && pop) draw(); });          // the files a setting picks from (an adapter) are asked of the backend now
       pop = c.popover.anchored({ anchor: button, body, side: "top", align: "end", onClose: () => { pop = null; } });
       describe().then(() => { if (pop) draw(); });
     }
-    const offered = offer(app, { id: "sampler", label: "Sampler", icon: "⏱", run: () => { if (!button.node.hidden) (pop ? pop.close() : open()); } });
+    const offered = offer(app, { id: "sampler", hint: "Opens the window with steps, sampler and seed.", label: "Sampler", icon: "gauge", run: () => { if (!button.node.hidden) (pop ? pop.close() : open()); } });
     return () => { off(); offShow(); offered(); if (pop) pop.close(); button.node.remove(); };
   },
 };

@@ -134,11 +134,8 @@ def _say(text: str) -> None:
 
 
 def record(level: str, source: str, message: str) -> dict:
-    # Imported here rather than at module level: `run` starts a run by clearing
-    # what this module holds, so a top-level import would be circular.
-    from . import run as run_mod
     entry = {"at": time.time(), "level": level, "source": source,
-             "message": message, "run": run_mod.current()}
+             "message": message, "run": None}
     _records.append(entry)
     _keep(entry)
     _say(_paint(level, line(level, source, message)))
@@ -205,6 +202,16 @@ def history(level: Optional[str] = None, limit: int = HISTORY,
              if (level is None or r["level"] == level)
              and (run is None or r.get("run") == run)]
     return items[-limit:]
+
+
+def forget() -> None:
+    """The Log starts empty again, here and on disk."""
+    _records.clear()
+    try:
+        if _path().is_file():
+            _path().write_text("", encoding="utf-8")
+    except OSError:
+        pass
 
 
 def _reset() -> None:

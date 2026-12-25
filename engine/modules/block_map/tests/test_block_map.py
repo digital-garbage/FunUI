@@ -34,9 +34,17 @@ def tiny_h3(blocks=6):
     return model
 
 
-def sample_once(model, steps=5, **settings):
+@pytest.fixture
+def mine(tmp_path, monkeypatch):
+    """This computer's side: the folder the maps and the switch are kept in."""
+    from engine.modules.block_map import client
+    monkeypatch.setattr(client, "folder", lambda: tmp_path / "mine" / "block_map")
+    return client
+
+
+def sample_once(model, steps=5, learned=None, **settings):
     hooks = RunHooks()
-    run = ModuleRun("block_map", settings, hooks, None, model=model)
+    run = ModuleRun("block_map", settings, hooks, None, model=model, learned=learned or {}, captures={})
     server.sample(run)
     cond = H3Conditioning(torch.randn(1, 4, 48, generator=torch.Generator().manual_seed(1)), torch.tensor([1, 1, 1, 1]))
     shapes = [torch.Size([1, 8, 3, 6, 6]), torch.Size([1, 6, 2, 5])]
@@ -47,25 +55,32 @@ def sample_once(model, steps=5, **settings):
     return hooks, run, video
 
 
-def test_with_no_map_and_the_switch_off_a_run_is_unchanged():
+def hand_back(mine, run):
+    from client import learning
+    mine.received("job", {name: learning.decode_array(entry) for name, entry in (run.captures.get("block_map") or {}).items()})
+
+
+def test_with_no_map_and_the_switch_off_a_run_is_unchanged(mine):
     model = tiny_h3()
     plain = sample_once(model, follow=False)[2]
-    hooks, run, video = sample_once(model)
-    assert torch.equal(plain, video) and hooks.state.block_map is None and not measure.enabled()
+    hooks, run, video = sample_once(model, learned=mine.prepare(None)[0])
+    assert torch.equal(plain, video) and hooks.state.block_map is None and not mine.enabled()
 
 
-def test_a_profile_run_saves_a_map_and_turns_the_switch_off_and_the_next_run_follows_it():
+def test_a_profile_run_hands_back_a_map_that_is_saved_here_and_the_next_run_follows_it(mine):
     model = tiny_h3(blocks=6)
-    measure.set_enabled(True)
+    mine.set_enabled(True)
     plain = sample_once(model, follow=False)[2]
-    hooks, run, video = sample_once(model, steps=6)
-    assert not measure.enabled(), "one profile per switch"
+    hooks, run, video = sample_once(model, steps=6, learned=mine.prepare(None)[0])
+    assert mine.maps() == {}, "the backend writes nothing: the map is handed back"
+    hand_back(mine, run)
+    assert not mine.enabled(), "one profile per switch"
     assert torch.equal(video, plain) or video.shape == plain.shape
-    data = measure.load(6)
+    data = mine.load(6)
     assert data and data["blocks"] == 6 and data["groups"] == [[0, 5], [5, 6]] and set(data) >= {"attention", "residual", "points"}
     assert all(c is not None for row in data["attention"]["leverage"] for c in row)
     assert not hooks.state.probing
-    hooks2, run2, video2 = sample_once(model)
+    hooks2, run2, video2 = sample_once(model, learned=mine.prepare(None)[0])
     assert any("following the saved map" in n for n in run2.notes)
     view = hooks2.state.block_map
     assert view is not None
@@ -74,25 +89,26 @@ def test_a_profile_run_saves_a_map_and_turns_the_switch_off_and_the_next_run_fol
     assert torch.equal(video2, plain), "following the map changes nothing by itself: a feature reads it"
 
 
-def test_a_profile_never_changes_the_picture_of_the_run_it_rides_on():
+def test_a_profile_never_changes_the_picture_of_the_run_it_rides_on(mine):
     model = tiny_h3(blocks=6)
     plain = sample_once(model, follow=False)[2]
-    measure.set_enabled(True)
-    assert torch.allclose(sample_once(model)[2], plain, atol=1e-6)
+    mine.set_enabled(True)
+    assert torch.allclose(sample_once(model, learned=mine.prepare(None)[0])[2], plain, atol=1e-6)
 
 
-def test_the_routes_switch_status_clear_and_export():
+def test_the_screens_switch_status_clear_and_export_are_answered_here(mine):
+    from client import blockmap_routes
     async def go():
-        mount, rows = server.routes()
-        assert mount == "block_map"
         app = web.Application()
-        for method, path, handler in rows:
-            app.router.add_route(method, "/api/m/block_map" + path, handler)
+        table = web.RouteTableDef()
+        blockmap_routes.register(table, "")
+        app.add_routes(table)
         async with TestClient(TestServer(app)) as c:
             assert (await (await c.get("/api/m/block_map/status")).json())["enabled"] is False
             assert (await (await c.post("/api/m/block_map/enabled", json={"enabled": True})).json())["enabled"] is True
-            assert measure.enabled()
-            measure.save({"blocks": 6, "groups": [[0, 5], [5, 6]], "points": [0.1, 0.45, 0.8]})
+            assert mine.enabled()
+            mine.folder().mkdir(parents=True)
+            (mine.folder() / "6_blocks.json").write_text('{"blocks": 6, "groups": [[0, 5], [5, 6]], "points": [0.1, 0.45, 0.8]}')
             assert (await (await c.get("/api/m/block_map/status")).json())["maps"] == ["6_blocks.json"]
             assert (await c.get("/api/m/block_map/export/6")).status == 200 and (await c.get("/api/m/block_map/export/7")).status == 404
             assert (await (await c.post("/api/m/block_map/clear", json={})).json())["maps"] == []

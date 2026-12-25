@@ -22,14 +22,16 @@ def _meta_state(tensors: Dict[str, dict]):
 
 def fits(path: Path, kind: str) -> Optional[List[str]]:
     """["family:part", ...] this file can fill, [] when it is none of the known models' parts, None when it cannot be told."""
+    from . import weights
     try:
-        from . import weights
         tensors, meta = weights.header(path)
         names = set(tensors)
         if kind == "checkpoint":
             sd15 = ("model.diffusion_model.input_blocks.0.0.weight" in names and "first_stage_model.decoder.conv_in.weight" in names
                     and any(n.startswith("cond_stage_model.") for n in names))
             return ["sd15:denoiser"] if sd15 else []
+        if kind == "corrector":
+            return ["h3:corrector"] if "h3_corrector" in (meta or {}) else []
         if kind == "text_encoder":
             return [f"{f}:text_encoder" for f in H3_FAMILIES] if "model.embed_tokens.weight" in names else []
         if kind == "vae":
@@ -37,12 +39,18 @@ def fits(path: Path, kind: str) -> Optional[List[str]]:
             from engine.models.h3.vae import is_h3_vae_state_dict
             if AUDIO_VAE_SIGNATURE_KEY in names:
                 return ["h3:audio_vae"]
-            return [f"{f}:video_vae" for f in H3_FAMILIES] if is_h3_vae_state_dict(names) else []
+            if not is_h3_vae_state_dict(names):
+                return []
+            last = tensors.get("decoder.proj_out.weight")                  # a decoder of single pictures paints one frame, the video ones a group
+            return ["h3_image:video_vae"] if last and int(last["shape"][0]) == 768 else ["h3:video_vae"]
         if kind == "denoiser":
             from engine.models.h3 import dit
             cfg = dit.config_from_state_dict(_meta_state(tensors), meta)
             image = cfg.get("image_model") if cfg else None
             return {"minimax_h3": ["h3:denoiser"], "minimax_h3_image": ["h3_image:denoiser"]}.get(image, [])
+    except weights.UnfinishedFile as exc:              # still downloading, or a broken copy: offered once it is whole
+        log.info("%s", exc)
+        return []
     except Exception as exc:  # noqa: BLE001 -- not telling is allowed, refusing a good file is not
         log.info("could not identify %s: %s", Path(path).name, exc)
     return None

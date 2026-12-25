@@ -1,7 +1,6 @@
 """Module settings: what a valid declaration looks like, and checking live values against it.
 
-Moved from v5's `core/schema.py` unchanged in meaning, so every setting a v5
-module declares means the same in v6. One difference: this file logs nothing.
+Every setting a module declares means what its declaration says. This file logs nothing:
 `check_values` returns its notes, and the caller decides where they are said.
 """
 
@@ -14,13 +13,13 @@ TYPES = frozenset({"bool", "int", "float", "enum", "text", "multiline", "path", 
 
 # A "model" setting picks one model file of a kind the server lists. Its value is the file's sha256, or "" for none,
 # so a frozen job names the exact file whatever it is called on the server.
-MODEL_KINDS = frozenset({"checkpoint", "denoiser", "text_encoder", "vae", "lora", "upscaler", "corrector", "pi_adapter", "ptd_adapter", "veda_predictor"})
+MODEL_KINDS = frozenset({"checkpoint", "denoiser", "text_encoder", "vae", "lora", "upscaler", "corrector", "pi_adapter", "ptd_adapter", "veda_predictor", "spark_adapter"})
 
 NUMERIC = frozenset({"int", "float"})
 
 # Which renderers each type allows, first being the default.
 UI_HINTS: Dict[str, List[str]] = {
-    "bool": ["checkboxRow", "toggle"],
+    "bool": ["checkboxRow", "toggle", "toggleButton"],
     "int": ["number", "slider", "stepper", "macroSlider"],
     "float": ["number", "slider", "stepper", "macroSlider"],
     "enum": ["select", "segmented", "radioGroup", "filterList", "wheel"],
@@ -46,7 +45,7 @@ SCALARS = (str, int, float, bool)
 # Content the UI renders as text. Anything non-scalar here would have to be
 # interpreted to be displayed, and interpreting module-supplied content is the
 # one thing the kit will not do.
-TEXT_KEYS = ("label", "hint", "unit", "placeholder")
+TEXT_KEYS = ("label", "hint", "unit", "placeholder", "on_label", "off_label")
 
 
 def _require_text(value: Any, where: str) -> None:
@@ -93,9 +92,16 @@ def validate_setting(key: str, spec: Any, siblings: Dict[str, dict]) -> dict:
             raise SchemaError(f"{where} picks a model file and must say which kind: one of {', '.join(sorted(MODEL_KINDS))}.")
         if spec["default"] != "":
             raise SchemaError(f"{where} picks a model file; its default must be \"\" (none), since no file is on every server.")
+        if "fits" in spec and (not isinstance(spec["fits"], str) or ":" not in spec["fits"]):
+            raise SchemaError(f"{where}: fits names the model and the part the file must be made for, such as h3:video_vae.")
+        if "optional" in spec and not isinstance(spec["optional"], bool):
+            raise SchemaError(f"{where}: optional must be true or false.")
     else:
         if not isinstance(spec["default"], str):
             raise SchemaError(f"{where} is a {kind} but its default is not a string.")
+
+    if "required" in spec and (kind not in ("text", "path") or not isinstance(spec["required"], str) or not spec["required"]):
+        raise SchemaError(f"{where}: required is, for a text or a path, the sentence said when it is empty.")
 
     if "when" in spec:
         _validate_when(spec["when"], where, siblings, key)
@@ -194,18 +200,12 @@ def _validate_when(when: Any, where: str, siblings: Dict[str, dict], key: str) -
                     raise SchemaError(f"{where}'s when value {value!r} for {other!r} is not one of its options.")
 
 
-def check_values(module_id: str, settings: Dict[str, dict], values: Any,
-                 keep_bad: bool = False) -> Tuple[Dict[str, Any], List[str], List[str]]:
+def check_values(module_id: str, settings: Dict[str, dict], values: Any) -> Tuple[Dict[str, Any], List[str], List[str]]:
     """One module's live values, checked against its own declaration.
 
     Returns (values, problems, notes). Anything missing falls back to the declared
     default, so a partial payload is fine; anything WRONG is reported rather than
     coerced.
-
-    `keep_bad` is full control: the problem is still reported, but the value is
-    passed through instead of being replaced by the default. Reporting a
-    complaint and then quietly using the default would be the worst of both --
-    the user asked for 999 and would get 0.4 with a warning about 999.
 
     A key NO module declares is never kept, whatever the setting: nothing reads
     it, so keeping it cannot honour the request, only disguise the typo.
@@ -227,6 +227,9 @@ def check_values(module_id: str, settings: Dict[str, dict], values: Any,
             continue
         if isinstance(value, str):
             value = (declared.get("renamed_options") or {}).get(value, value)
+            if declared["type"] == "enum":
+                # A choice typed or saved as text for an option declared as a number ("2" for 2) is that option.
+                value = next((o["value"] for o in declared["options"] if not isinstance(o["value"], str) and str(o["value"]) == value), value)
         problem = _value_problem(declared, key, value, module_id)
         if problem and declared.get("keep_missing") and declared["type"] == "enum" and isinstance(value, str) and value:
             # The list is read from a folder or the media bin and the saved choice is gone from it: the module has its own
@@ -236,7 +239,7 @@ def check_values(module_id: str, settings: Dict[str, dict], values: Any,
             continue
         if problem and not _applies(declared, {**defaults(settings), **values}):
             continue                    # a setting that is hidden by another one's choice cannot act, so it cannot stop the run: its default stands
-        if problem and declared["type"] == "enum" and not keep_bad:
+        if problem and declared["type"] == "enum":
             # A saved choice that is no longer among the options (the option was removed or renamed) never stops a run:
             # the setting uses its default, and the Log says which value was replaced. Other wrong values (a typed
             # number out of range, the wrong kind of value) are still refused: those were asked for, not left behind.
@@ -244,8 +247,7 @@ def check_values(module_id: str, settings: Dict[str, dict], values: Any,
             continue
         if problem:
             problems.append(problem)
-            if not keep_bad:
-                continue
+            continue
         clean[key] = value
     return clean, problems, notes
 

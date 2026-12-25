@@ -4,21 +4,26 @@
 // needs a service the app lacks, names (`modules`) a backend module the server does not have, or throws in setup is hidden -- nothing of it reaches the screen.
 import { hostFor, offered } from "./mounts.js";
 
+const lacks = (hub, app) => (hub.modules || []).filter((id) => app.hasModule && !app.hasModule(id));
+
 function mountOne(hub, has, app) {
   const host = hostFor(hub.mount);
   if (!host) throw new Error(`no region offers "${hub.mount}" (offered: ${offered().join(", ")})`);
   const lacking = (hub.needs || []).filter((name) => !has(name));
   if (lacking.length) throw new Error(`needs ${lacking.join(", ")}`);
-  const gone = (hub.modules || []).filter((id) => app.hasModule && !app.hasModule(id));      // a button whose backend did not load would only fail when pressed
+  const gone = lacks(hub, app);              // a button whose backend did not load would only fail when pressed
   if (gone.length) throw new Error(`module ${gone.join(", ")} is not installed`);
   const before = [...host.childNodes];
   const heard = [];                         // what the feature subscribed to, so a failed one can be unsubscribed
   const mine = { ...app, on: (fn) => { const off = app.on(fn); heard.push(off); return off; } };
+  let put = [];
+  const clear = (nodes) => { nodes.forEach((n) => n.remove()); heard.forEach((off) => off()); };
   try {
-    return { id: hub.id, teardown: hub.setup({ host, app: mine }) };
+    const teardown = hub.setup({ host, app: mine });
+    put = [...host.childNodes].filter((n) => !before.includes(n));
+    return { id: hub.id, hub, teardown, remove: () => { try { if (typeof teardown === "function") teardown(); } finally { clear(put); } } };
   } catch (err) {                           // whatever it put on the page and listened to goes with it
-    [...host.childNodes].filter((n) => !before.includes(n)).forEach((n) => n.remove());
-    heard.forEach((off) => off());
+    clear([...host.childNodes].filter((n) => !before.includes(n)));
     throw err;
   }
 }
@@ -35,5 +40,13 @@ export async function loadFeatures(paths, { load = (path) => import(path), app =
       try { mounted.push(mountOne(hub, has, app)); } catch (err) { hide(hub?.id || path, err); }
     }
   }
-  return { mounted, hidden };
+  /** The module list came after the page was built: a feature whose module is absent goes, and everything else stays as it is. */
+  const recheck = () => {
+    for (const m of mounted.filter((x) => lacks(x.hub, app).length)) {
+      mounted.splice(mounted.indexOf(m), 1);
+      try { m.remove(); } catch (err) { console.warn(err); }
+      hide(m.id, new Error(`module ${lacks(m.hub, app).join(", ")} is not installed`));
+    }
+  };
+  return { mounted, hidden, recheck };
 }

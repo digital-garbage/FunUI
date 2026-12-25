@@ -1,17 +1,20 @@
 import test, { mock } from "node:test";
 import assert from "node:assert/strict";
 import { setupDom, teardownDom } from "../../composer/tests/_dom.js";
+import { _resetNotices } from "../../composer/elements/notice.js";
 import { createDom } from "../../shell/dom.js";
+import { split } from "../../shell/edits.js";
+import { stepTake } from "../../shell/takes.js";
 
 let hub;
 test.before(async () => { setupDom(); hub = (await import("./index.js")).default; });
-test.after(() => teardownDom());
+test.after(() => { _resetNotices(); teardownDom(); });
 
 // A project with one rendered scene and the Upscale button on: pressing it runs one job with the model file or with RTX.
 function rig(model, upscaleJob) {
   const media = { filename: "a.mp4", subfolder: "", type: "output" };
   const doc = { id: "P", scenes: [{ id: "a", text: "x" }], scene_renders: { a: { media } }, editor_settings: { upscaleMode: "button", upscaleModel: model } };
-  const project = { project: doc, get scenes() { return doc.scenes; }, selected: doc.scenes[0], edit: (fn) => fn(doc), editFor: async (_id, fn) => fn(doc),
+  const project = { project: doc, get scenes() { return doc.scenes; }, selected: doc.scenes[0], edit: (fn) => fn(doc), addMadeTo: async (_id, fn) => fn(doc),
     pref: (k, d) => (doc.editor_settings[k] ?? d), setPref() {}, onChange: () => () => {}, subscribe: () => () => {} };
   const has = new Set();
   const app = { dom: createDom(), project, selection: { focus: "a", ids: ["a"] }, has, api: { upscaleModels: async () => ({ models: [model], rtx: null }), upscale: async () => ({ job_id: "j" }), upscaleJob: upscaleJob, stopJob() {} },
@@ -34,45 +37,116 @@ test("the upscale-model flag is up while a model job runs and down after it, als
   assert.deepEqual(seen, [true, false]);
 });
 
-// "Always": a render that appears while ComfyUI is generating is tried again every 15 s, for the same project and render only.
-function always(refused) {
-  const first = { filename: "a.mp4", subfolder: "", type: "output" };
-  const doc = { id: "P", scenes: [{ id: "a" }, { id: "b" }], scene_renders: { a: { media: first } }, editor_settings: { upscaleMode: "always", upscaleModel: "4x.safetensors" } };
-  const project = { project: doc, get scenes() { return doc.scenes; }, selected: null, edit: (fn) => fn(doc), editFor: async (_id, fn) => fn(doc),
-    pref: (k, d) => (doc.editor_settings[k] ?? d), setPref() {}, };
-  let calls = 0, listener = () => {};
-  const api = { upscaleModels: async () => ({ models: ["4x.safetensors"], rtx: null }), upscale: async () => { calls += 1; throw new Error(refused); }, upscaleJob: async () => ({}), stopJob() {} };
-  const app = { dom: createDom(), project, selection: { focus: null, ids: [] }, has: new Set(), api, editorSettings: [], on: (fn) => { listener = fn; return () => {}; }, openSettings() {} };
-  hub.setup({ host: document.createElement("div"), app });
-  const render = (id, name) => { doc.scene_renders = { ...doc.scene_renders, [id]: { media: { filename: name, subfolder: "", type: "output" } } }; listener(); };
-  return { doc, render, calls: () => calls };
-}
-const flush = async () => { for (let i = 0; i < 6; i += 1) await Promise.resolve(); };
-const BUSY = "ComfyUI is generating right now.";
 
-test("Always tries a render again after a running generation, for as long as it is the same render", async () => {
-  mock.timers.enable({ apis: ["setTimeout"] });
-  try {
-    const { render, calls } = always(BUSY);
-    render("b", "b.mp4"); await flush();
-    assert.equal(calls(), 1);
-    mock.timers.tick(15000); await flush();
-    assert.equal(calls(), 2, "tried again");
-    for (let i = 0; i < 600; i += 1) { mock.timers.tick(15000); await flush(); }
-    assert.equal(calls(), 481, "one first try and 480 more, then it gives up");
-  } finally { mock.timers.reset(); }
+test("with RTX, a change of width leaves the other fields where they are, a change of quality shows its own rows", async () => {
+  const { app } = rig("", async () => ({}));
+  const kept = { upscaleMode: "button", upscaleEngine: "rtx", upscaleRtx: { resize: "size" } };
+  Object.assign(app.project, { pref: (k, d) => kept[k] ?? d, setPref: (k, v) => { kept[k] = v; } });
+  app.api.upscaleModels = async () => ({ models: [], rtx: { qualities: ["high"] }, rtx_offered: true });
+  const page = app.editorSettings[0]();
+  document.body.append(page.node);
+  await new Promise((r) => setTimeout(r, 10));
+  const field = (name) => page.node.querySelector(`input[aria-label="${name}"]`), height = field("Height");
+  assert.ok(height);
+  field("Width").value = "1280"; field("Width").dispatchEvent(new window.Event("change", { bubbles: true }));
+  assert.equal(kept.upscaleRtx.width, 1280);
+  assert.equal(field("Height"), height, "the next field is still the same one");
+  page.node.remove();
 });
 
-test("Always does not try again when the render was replaced, the mode was switched off or another project is open", async () => {
-  for (const change of [(d) => { d.scene_renders = { a: d.scene_renders.a }; }, (d) => { d.editor_settings.upscaleMode = "never"; }, (d) => { d.id = "Q"; }]) {
-    mock.timers.enable({ apis: ["setTimeout"] });
-    try {
-      const { doc, render, calls } = always(BUSY);
-      render("b", "b.mp4"); await flush();
-      assert.equal(calls(), 1);
-      change(doc);
-      mock.timers.tick(15000); await flush();
-      assert.equal(calls(), 1);
-    } finally { mock.timers.reset(); }
-  }
+test("an upscale of a take that is not on the clip any more says so, instead of naming the clip", async () => {
+  let release;
+  const { app, host } = rig("4x.safetensors", () => new Promise((r) => { release = r; })), doc = app.project.project;
+  doc.scene_variants = { a: [{ media: doc.scene_renders.a.media }, { media: { filename: "b.mp4", subfolder: "", type: "output" } }] };
+  host.querySelector("button").click();
+  await new Promise((r) => setTimeout(r, 1300));
+  doc.scene_renders.a = { media: doc.scene_variants.a[1].media };                  // another take was picked meanwhile
+  release({ state: "done", media: { filename: "a_big.mp4", subfolder: "", type: "output" } });
+  await new Promise((r) => setTimeout(r, 100));
+  assert.match(document.body.textContent, /the larger video is in Takes/);
+  assert.equal(doc.scene_renders.a.media.filename, "b.mp4");
+});
+
+test("the settings page says why RTX cannot run, or that the backend does not answer", async () => {
+  const page = async (answer) => {
+    const { app } = rig("m");
+    app.project.project.editor_settings.upscaleEngine = "rtx";
+    app.api.upscaleModels = async () => answer;
+    const made = app.editorSettings.map((f) => (typeof f === "function" ? f : f.build)()).at(-1);
+    await new Promise((r) => setTimeout(r, 0));
+    return made.node.textContent;
+  };
+  assert.match(await page({ models: [], rtx: null, rtx_offered: true, why: "This server has no NVIDIA card." }), /has no NVIDIA card/);
+  assert.match(await page({ models: [], rtx: null, rtx_offered: false, why: "" }), /does not answer/);
+});
+
+/** The hub on "Always", with the files it was asked to upscale. */
+function always(doc) {
+  const asked = [], heard = [];
+  const project = { project: doc, get scenes() { return doc.scenes; }, selected: doc.scenes[0], edit: (fn) => fn(doc), addMadeTo: async (_id, fn) => fn(doc), pref: (k, d) => doc.editor_settings[k] ?? d, setPref() {} };
+  const app = { dom: createDom(), project, selection: { focus: "a", ids: ["a"] }, has: new Set(), editorSettings: [], openSettings() {}, on: (fn) => { heard.push(fn); return () => {}; },
+    api: { upscaleModels: async () => ({ models: ["m"], rtx: null }), upscale: async (media) => { asked.push(media.filename); return { job_id: "j" }; }, upscaleJob: () => new Promise(() => {}), stopJob() {} } };
+  hub.setup({ host: document.createElement("div"), app });
+  return { asked, open: (pr) => { project.project = pr; }, change: async () => { heard.forEach((f) => f("change")); await new Promise((r) => setTimeout(r, 10)); } };
+}
+
+test("Always upscales a finished render, not a clip that was split or a take stepped back to", async () => {
+  const file = (filename) => ({ filename, subfolder: "", type: "temp" });
+  const doc = { id: "P", frame_rate: 24, num_frames_per_scene: 97, editor_settings: { upscaleMode: "always", upscaleModel: "m" }, scenes: [{ id: "a", text: "x" }],
+    scene_renders: { a: { media: file("t2.mp4"), promptId: "p2" } }, scene_variants: { a: [{ media: file("t1.mp4"), promptId: "p1" }, { media: file("t2.mp4"), promptId: "p2" }] } };
+  const { asked, change } = always(doc);
+  await change();
+  split(doc, "a", 49, { step: 8, base: 1 });
+  await change();
+  stepTake(doc, doc.scenes[0], -1);
+  await change();
+  assert.deepEqual(asked, []);
+  doc.scene_renders.a = { media: file("new.mp4"), promptId: "p3" };
+  doc.scene_variants.a.push({ media: file("new.mp4"), promptId: "p3" });
+  await change(); await change();
+  assert.deepEqual(asked, ["new.mp4"]);
+});
+
+test("Always also upscales a render that finished while another project was open, once, and nothing the project had before", async () => {
+  const file = (filename) => ({ media: { filename, subfolder: "", type: "temp" } });
+  const make = (id, name) => ({ id, frame_rate: 24, num_frames_per_scene: 97, editor_settings: { upscaleMode: "always", upscaleModel: "m" }, scenes: [{ id: "a", text: "x" }], scene_renders: { a: file(name) }, scene_variants: { a: [file(name)] } });
+  const first = make("P", "old.mp4"), other = make("Q", "else.mp4");
+  const { asked, change, open } = always(first);
+  await change();
+  open(other); await change();
+  first.scene_renders.a = file("late.mp4"); first.scene_variants.a.push(file("late.mp4"));          // the run of P ends now
+  await change();
+  assert.deepEqual(asked, []);
+  open(structuredClone(first)); await change(); await change();
+  assert.deepEqual(asked, ["late.mp4"]);
+  open(null); await change(); open(other); await change(); open(first); await change();
+  assert.deepEqual(asked, ["late.mp4"]);
+});
+
+test("an upscale from before a reload is waited for and goes on its clip", async () => {
+  const was = { filename: "a.mp4", subfolder: "", type: "output" }, out = { filename: "a_up.mp4", subfolder: "funui_upscaled", type: "temp" };
+  const doc = { id: "P", scenes: [{ id: "a", text: "x" }], scene_renders: { a: { media: was } }, editor_settings: {} }, told = [], ids = [];
+  const project = { project: null, pref: (k, d) => d, addMadeTo: async (id, fn) => { ids.push(id); return fn(doc); } };
+  let changed;
+  const app = { dom: createDom(), project, selection: { focus: "a", ids: ["a"] }, has: new Set(), editorSettings: [], on: (fn) => { changed = fn; return () => {}; }, openSettings() {},
+    api: { toolJobsLeft: async (tool) => [{ job_id: "j", media: was, project_id: "P", tool }], toolJobTold: async (id) => told.push(id), upscaleJob: async () => ({ state: "done", media: out }), stopJob() {} } };
+  hub.setup({ host: document.createElement("div"), app });
+  assert.deepEqual(ids, []);
+  project.project = { id: "Q", scenes: [] };                     // another project is open: the result still goes to its own
+  changed(); changed();
+  await new Promise((r) => setTimeout(r, 1300));
+  assert.deepEqual([ids, told, doc.scene_renders.a.media.filename], [["P"], ["j"], "a_up.mp4"]);
+});
+
+test("with several clips picked, the button upscales each of their videos once", async () => {
+  const { app, host } = rig("4x.safetensors", () => new Promise(() => {})), doc = app.project.project;
+  const asked = [];
+  doc.scene_renders.a = { media: { filename: "one.mp4", subfolder: "", type: "output" } };
+  doc.scenes.push({ id: "b", text: "y" }, { id: "c", text: "no render" });
+  doc.scene_renders.b = { media: { filename: "two.mp4", subfolder: "", type: "output" } };
+  app.api.upscale = async (media) => { asked.push(media.filename); return { job_id: media.filename }; };
+  app.selection.ids = ["a", "b", "c"];
+  host.querySelector("button").click();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(asked, ["one.mp4", "two.mp4"]);
 });

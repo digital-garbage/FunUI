@@ -34,10 +34,10 @@ test("a dark last frame, a failed extraction and a missing predecessor each say 
   assert.deepEqual((await broken({ project: p, scene: p.scenes[0], slots })).notes || [], []);       // the first clip has nothing to continue from: silent
 });
 
-const make2 = (values, api) => { const app = { api, pipeline: { currentValues: () => ({ continuity: values }) }, inputHooks: [], mediaMenu: [], project: { project: null, edit: () => true } }; hub.setup({ app }); return app.inputHooks[0]; };
+const make2 = (values, api, other = {}) => { const app = { api, pipeline: { currentValues: () => ({ continuity: values, ...other }) }, inputHooks: [], mediaMenu: [], project: { project: null, edit: () => true } }; hub.setup({ app }); return app.inputHooks[0]; };
 
 test("the end of the clip before goes on as a video with its sound and/or a sound, sized in frames, as the right kinds", async () => {
-  const { kinds, sounds } = await import("../../shell/bin.js");
+  const { kinds } = await import("../../shell/bin.js");
   const asked = [];
   const tail = async (pid, body) => { asked.push(body); return { video_id: "v1", audio_id: "a1", sound: true, notes: ["The file as generated is gone."] }; };
   const hook = make2({ carry: false, tail_video: true, tail_audio: true, tail_frames: 37 }, { tail, lastFrame: async () => assert.fail("the last picture is off") });
@@ -45,7 +45,7 @@ test("the end of the clip before goes on as a video with its sound and/or a soun
   const out = await hook({ project: p, scene: p.scenes[1], slots });
   assert.deepEqual(out.references, ["v1", "a1"]);
   assert.deepEqual([asked[0].frames, asked[0].video, asked[0].audio, asked[0].scene_id], [37, true, true, "a"]);
-  assert.deepEqual([kinds.get("v1"), kinds.get("a1"), sounds.has("v1")], ["video", "audio", true]);
+  assert.deepEqual([kinds.get("v1"), kinds.get("a1")], ["video", "audio"]);
   assert.match(out.notes[0], /as generated/);
 });
 
@@ -63,4 +63,43 @@ test("with nothing ticked and the picture off nothing is asked", async () => {
   const hook = make2({ carry: false }, { tail: async () => assert.fail("no"), lastFrame: async () => assert.fail("no") });
   const p = project();
   assert.deepEqual(await hook({ project: p, scene: p.scenes[1], slots }), { references: [], notes: [] });
+});
+
+test("motion uses its own input and only requests previous sound when both switches are on", async () => {
+  const motionSlots = [...slots, { id: "settings", roles: [{ at: "assets.motion_context", input: "motion_context" }] }];
+  const p = project(), calls = [], settings = { carry: false, motion_sound: true };
+  const hook = make2(settings, { tail: async (_, body) => {
+    calls.push(body);
+    return { video_id: "motion-video", audio_id: body.audio ? "motion-audio" : null };
+  } });
+  const run = () => hook({ project: p, scene: p.scenes[1], slots: motionSlots });
+  assert.equal((await run()).inputs, undefined);
+  assert.equal(calls.length, 0);
+  settings.motion = true;
+  assert.deepEqual((await run()).inputs.settings, { motion_context: "motion-video", motion_sound: "motion-audio" });
+  assert.deepEqual([calls[0].frames, calls[0].at_fps, calls[0].mute_video, calls[0].audio], [17, 24, true, true]);
+  settings.motion_sound = false;
+  const picture = await run();
+  assert.deepEqual(picture.inputs.settings, { motion_context: "motion-video", motion_sound: "" });
+  assert.deepEqual(picture.references, []);
+  assert.equal(calls[1].audio, false);
+});
+
+test("Plain Streaming takes the project motion overlap unless its chunks do not continue the motion", async () => {
+  const motionSlots = [...slots, { id: "settings", roles: [{ at: "assets.motion_context", input: "motion_context" }] }];
+  const p = project(), streaming = { enabled: true, mode: "plain" };
+  const calls = [];
+  const hook = make2({ carry: false, motion: true, motion_sound: true }, { tail: async (_, body) => {
+    calls.push(body);
+    return { video_id: "video", audio_id: "audio" };
+  } }, { streaming });
+  const run = () => hook({ project: p, scene: p.scenes[1], slots: motionSlots });
+
+  streaming.motion_continuity = false;
+  assert.equal((await run()).inputs, undefined);
+  delete streaming.motion_continuity;
+  assert.deepEqual((await run()).inputs.settings, { motion_context: "video", motion_sound: "audio" });
+  streaming.mode = "mix";
+  assert.equal((await run()).inputs, undefined);
+  assert.equal(calls.length, 1);
 });

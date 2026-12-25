@@ -34,3 +34,21 @@ def test_softening_goes_the_other_way_and_zero_adds_nothing():
     run.added.clear()
     server.sample(run)
     assert not run.added
+
+
+def test_a_spread_wider_than_the_picture_still_works():
+    import torch
+    from engine.modules.sharpen.server import unsharp
+    x = torch.rand(1, 4, 8, 12)
+    assert unsharp(x, 31, 0.4).shape == x.shape
+
+
+def test_the_sd15_network_takes_every_size_the_screens_offer(monkeypatch):
+    import torch
+    from engine.models.sd15 import unet
+    monkeypatch.setattr(unet, "CH", 32)
+    monkeypatch.setattr(unet, "TIME", 64)
+    net = unet.UNet().eval()
+    for h, w in ((8, 8), (12, 20), (9, 15)):              # 64x64, 96x160, 72x120 pixels
+        with torch.no_grad():
+            assert net(torch.rand(1, 4, h, w), torch.tensor([10.0]), torch.rand(1, 3, 768)).shape == (1, 4, h, w)

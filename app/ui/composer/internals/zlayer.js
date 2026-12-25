@@ -12,7 +12,8 @@
 
 // Order is the contract; the numbers are derived. Autocomplete sits ABOVE modal
 // on purpose: it opens from a field that is often inside one. A modal sits above
-// every floating window: nothing behind it may be used until it is closed.
+// every floating window: nothing behind it may be used until it is closed. The corner notices sit below a modal, so they never cover its
+// buttons, and above the floating windows; a short note given while a window is open lifts them to "toast" until it is gone (notice.js).
 export const LADDER = [
   "local",
   "dropline",
@@ -21,6 +22,7 @@ export const LADDER = [
   "backdrop",
   "wizard",
   "floatingWindow",
+  "notices",
   "modal",
   "popover",
   "toast",

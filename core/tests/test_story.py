@@ -26,17 +26,25 @@ def test_longest_marker_wins_and_spaces_are_flexible():
     assert story.split("a scene   cut b cut c", ["cut", "scene cut"]) == ["a", "b", "c"]
 
 
+def test_line_breaks_do_not_split_or_join_the_words_of_a_marker():
+    assert story.split("a\n\nb\nqcut\nc", ["qcut"]) == ["a\n\nb", "c"]
+    for line_break in ("\n", "\r\n", "\u0085", "\u2028", "\u2029"):
+        text = f"a next{line_break}shot b"
+        assert story.split(text, ["next shot"]) == [text]
+
+
 def test_custom_markers_persist_and_join_uses_the_first():
     story.save_markers(["Cut", "cut", " next  shot "])
     assert story.markers() == ["Cut", "next shot"]
     assert story.join(["a", "b"]) == "a\nCut\nb"
 
 
-def test_empty_marker_list_is_refused_and_keeps_the_old_one():
-    story.save_markers(["zap"])
-    with pytest.raises(ValueError):
-        story.save_markers(["  ", 5 and ""])
-    assert story.markers() == ["zap"]
+def test_empty_marker_list_does_not_split_and_persists():
+    story.save_markers([])
+    assert story.markers() == []
+    assert story.join(["a", "b"]) == "a"
+    assert story.split("a\n\nb") == ["a\n\nb"]
+    assert story.split("a qcut b") == ["a qcut b"]
 
 
 def test_unreadable_store_falls_back_to_default():
@@ -46,5 +54,4 @@ def test_unreadable_store_falls_back_to_default():
 
 def test_non_string_markers_are_ignored():
     assert story.save_markers([None, 5, "cut"]) == ["cut"]
-    with pytest.raises(ValueError):
-        story.save_markers([None, 5])
+    assert story.save_markers([None, 5]) == []

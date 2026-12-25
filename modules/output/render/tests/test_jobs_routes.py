@@ -58,6 +58,53 @@ def test_render_is_a_job_that_ends_with_a_playable_file(comfy, server):
     assert probe(comfy.temp / job["media"]["filename"])[0] == pytest.approx(2.0, abs=0.2)
 
 
+@needs_ffmpeg
+def test_the_sound_alone_goes_to_the_media_bin_as_a_sound(comfy, server):
+    make_clip(comfy.output / "a.mp4", 1.0)
+    proj = projects.save(projects.Project(width=160, height=120))
+    queued = call(server, "POST", f"{BASE}/projects/{proj.id}/render", {"clips": [clip(), clip()], "sound_only": True})[1]
+    job = finish(server, f"{BASE}/projects/{proj.id}/render", queued["job_id"])
+    assert job["state"] == "done" and job["media"]["filename"].endswith(".m4a")
+    kept = job["kept"]
+    assert kept["kind"] == "audio" and re.fullmatch(r"[0-9a-f]{12}\.m4a", kept["name"])
+    assert [(m["id"], m["export"]) for m in media.listing()] == [(kept["id"], True)], "kept by the job, without a page that waits for it"
+
+
+@needs_ffmpeg
+def test_a_page_loaded_again_finds_the_render_that_still_runs(comfy, server, monkeypatch):
+    import threading
+    from modules.output.render import stitch
+    go = threading.Event()
+
+    def slow(*_a):
+        go.wait(20)
+        raise stitch.RenderError("enough")
+    monkeypatch.setattr(stitch, "render", slow)
+    proj, other = projects.save(projects.Project()), projects.save(projects.Project())
+    path = f"{BASE}/projects/{proj.id}/render"
+    assert call(server, "GET", path) == (200, {"job_id": None})
+    job = call(server, "POST", path, {"clips": [clip()]})[1]["job_id"]
+    assert call(server, "GET", path)[1] == {"job_id": job}
+    assert call(server, "GET", f"{BASE}/projects/{other.id}/render")[1] == {"job_id": None}
+    go.set()
+    assert finish(server, path, job)["detail"] == "enough"
+    assert call(server, "GET", path)[1] == {"job_id": None}
+
+
+def test_a_render_that_does_not_fit_the_media_bin_says_where_it_is(comfy, server, monkeypatch):
+    from modules.output.render import stitch
+    (comfy.temp / "done.mp4").write_bytes(b"video")
+    monkeypatch.setattr(stitch, "render", lambda *_a: {"media": {"filename": "done.mp4", "subfolder": "", "type": "temp"}, "warnings": []})
+
+    def full(*_a, **_k):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(media, "save_upload", full)
+    proj = projects.save(projects.Project())
+    queued = call(server, "POST", f"{BASE}/projects/{proj.id}/render", {"clips": [clip()]})[1]
+    job = finish(server, f"{BASE}/projects/{proj.id}/render", queued["job_id"])
+    assert job["state"] == "error" and "No space left on device" in job["detail"] and "done.mp4" in job["detail"]
+
+
 def test_a_render_that_cannot_be_made_ends_in_an_error_with_a_sentence(comfy, server):
     proj = projects.save(projects.Project())
     status, queued = call(server, "POST", f"{BASE}/projects/{proj.id}/render", {"clips": [clip("gone.mp4")]})
@@ -81,13 +128,9 @@ def test_unknown_project_and_unknown_job_are_404(comfy, server):
 
 
 @needs_ffmpeg
-def test_export_one_clip_answers_directly_and_several_as_a_job(comfy, server):
+def test_clips_are_exported_as_one_job(comfy, server):
     make_clip(comfy.output / "a.mp4", 2.0)
     proj = projects.save(projects.Project())
-    status, out = call(server, "POST", f"{BASE}/projects/{proj.id}/export-clip",
-                       {"clip": {"filename": "a.mp4", "in": 0.5, "dur": 1.0}})
-    assert status == 200 and probe(comfy.temp / out["media"]["filename"])[0] == pytest.approx(1.0, abs=0.15)
-    assert call(server, "POST", f"{BASE}/projects/{proj.id}/export-clip", {"clip": {}})[0] == 400
     status, queued = call(server, "POST", f"{BASE}/projects/{proj.id}/export-clips",
                           {"clips": [{"filename": "a.mp4", "in": 0, "dur": 1.0}, {"filename": "a.mp4", "in": 1, "dur": 1.0}]})
     job = finish(server, f"{BASE}/projects/{proj.id}/export-clips", queued["job_id"])
@@ -104,6 +147,7 @@ def test_a_clip_imports_into_the_media_library_trimmed_and_named(comfy, server):
     assert probe(media.path_for(out["media"]["id"]))[0] == pytest.approx(1.0, abs=0.15)
     status, whole = call(server, "POST", f"{BASE}/import-clip", {"clip": {"filename": "a.mp4"}})
     assert status == 200 and media.path_for(whole["media"]["id"]).read_bytes() == (comfy.output / "a.mp4").read_bytes()
+    assert whole["media"]["export"] is True and [m["export"] for m in media.listing()] == [True, True], "kept with the finished work"
     assert re.fullmatch(r"[0-9a-f]{12}\.mp4", whole["media"]["name"]), "no name given: a hash like every saved render, not the project's name"
     again = call(server, "POST", f"{BASE}/import-clip", {"clip": {"filename": "a.mp4"}})[1]
     assert again["media"]["name"] == whole["media"]["name"]
@@ -111,6 +155,16 @@ def test_a_clip_imports_into_the_media_library_trimmed_and_named(comfy, server):
     assert call(server, "POST", f"{BASE}/import-clip", {"clip": {}})[0] == 400
     status, body = call(server, "POST", f"{BASE}/import-clip", {"clip": {"filename": "gone.mp4"}})
     assert status == 400 and "not on disk" in body["detail"]
+
+
+def test_a_full_disk_is_said_when_the_render_goes_to_the_media_bin(comfy, server, monkeypatch):
+    (comfy.output / "a.mp4").write_bytes(b"video")
+
+    def full(*_a, **_k):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(media, "save_upload", full)
+    status, body = call(server, "POST", f"{BASE}/import-clip", {"clip": {"filename": "a.mp4"}})
+    assert status == 507 and "No space left on device" in body["detail"] and "a.mp4" in body["detail"]
 
 
 def test_the_effects_and_seams_the_timeline_offers(server):
@@ -174,7 +228,7 @@ def test_a_running_job_asked_to_stop_ends_stopped_and_stays_pollable(monkeypatch
         return job
 
     job = asyncio.run(go())
-    assert jobs.get(job) == {"state": "stopped"}              # a poll finds it: no 404, so no "ComfyUI restarted"
+    assert jobs.get(job) == {"state": "stopped"}              # a poll finds it: no 404
     assert jobs.stop(job) is False and jobs.stop("nope") is False
 
 
@@ -327,51 +381,3 @@ def test_a_stop_before_the_lock_is_even_tried_ends_the_exclusive_job_at_once():
     assert now == "stopped" or last == "stopped"
 
 
-def test_upscale_with_a_model_file_is_refused_while_comfyui_is_busy_and_rtx_is_not(server, monkeypatch):
-    from modules.output.render import upscale, rtx
-    monkeypatch.setattr(upscale, "comfy_busy", lambda: True)
-    media_ref = {"filename": "x.mp4", "subfolder": "", "type": "output"}
-    status, body = call(server, "POST", f"{BASE}/upscale", {"media": media_ref, "model": "4x.safetensors"})
-    assert status == 400 and "ComfyUI is generating" in json.dumps(body)
-    monkeypatch.setattr(upscale, "run", lambda *a, **k: {"media": media_ref})
-    status, body = call(server, "POST", f"{BASE}/upscale", {"media": media_ref, "model": rtx.NAME})
-    assert status == 200 and body.get("job_id")                       # RTX uses no ComfyUI model memory: it may run beside a generation
-
-
-def test_upscale_job_with_a_model_file_stops_if_comfyui_got_busy_after_the_route(monkeypatch):
-    from modules.output.render import upscale, rtx
-    monkeypatch.setattr(upscale, "comfy_busy", lambda: True)
-    import pytest
-    with pytest.raises(RuntimeError, match="ComfyUI is generating"):
-        upscale.run({"filename": "x.mp4"}, "4x.safetensors")
-
-
-def test_rtx_upscale_job_runs_while_comfyui_is_busy(monkeypatch, tmp_path):
-    from modules.output.render import upscale, rtx
-    monkeypatch.setattr(upscale, "comfy_busy", lambda: True)
-    import pytest
-    # the busy check is passed (RTX); the run then stops on the missing file, not on the busy message
-    with pytest.raises(RuntimeError) as e:
-        upscale.run({"filename": "missing.mp4"}, rtx.NAME)
-    assert "ComfyUI is generating" not in str(e.value)
-
-
-def test_upscale_busy_is_true_only_while_a_model_job_is_queued_or_running(server, monkeypatch):
-    from modules.output.render import upscale, rtx
-    monkeypatch.setattr(upscale, "comfy_busy", lambda: False)
-    assert call(server, "GET", f"{BASE}/upscale_busy")[1] == {"busy": False}
-    import threading
-    gate = threading.Event()
-    monkeypatch.setattr(upscale, "run", lambda *a, **k: (gate.wait(5), {"media": {}})[1])
-    media_ref = {"filename": "x.mp4", "subfolder": "", "type": "output"}
-    call(server, "POST", f"{BASE}/upscale", {"media": media_ref, "model": "4x.safetensors"})
-    assert call(server, "GET", f"{BASE}/upscale_busy")[1] == {"busy": True}
-    gate.set()
-    import time
-    for _ in range(50):
-        if call(server, "GET", f"{BASE}/upscale_busy")[1] == {"busy": False}:
-            break
-        time.sleep(0.1)
-    assert call(server, "GET", f"{BASE}/upscale_busy")[1] == {"busy": False}
-    call(server, "POST", f"{BASE}/upscale", {"media": media_ref, "model": rtx.NAME})
-    assert call(server, "GET", f"{BASE}/upscale_busy")[1] == {"busy": False}      # RTX uses no ComfyUI model memory

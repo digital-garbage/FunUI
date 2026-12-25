@@ -1,5 +1,6 @@
 // Renders the fixture modules through the real shell.
 
+import "../composer/composer.js";          // the elements the good module's panel is built from
 import { mountAll } from "../shell/panels.js";
 import { offer, _reset as resetMounts } from "../shell/mounts.js";
 import { _reset as resetValues, all as allValues } from "../shell/values.js";
@@ -57,7 +58,7 @@ async function render(theme) {
   for (const { id, why } of hidden) {
     const source = BROKEN.find((b) => b.spec.id === id);
     table.append(el("code", "cat-name", id));
-    table.append(el("span", "cat-why", source ? source.why : "—"));
+    table.append(el("span", "cat-why", source ? source.why : " - "));
     table.append(el("span", "cat-caught", why));
   }
   ledger.append(table);

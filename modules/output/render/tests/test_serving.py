@@ -104,7 +104,38 @@ def test_a_non_video_file_is_served_as_it_is(comfy, server):
     assert (status, headers["Content-Type"], body) == (200, "image/png", b"\x89PNG")
 
 
-# --- preview segments ---------------------------------------------------------------
+# --- what the monitor plays -----------------------------------------------------------
+
+
+@needs_ffmpeg
+def test_the_monitor_plays_a_render_as_it_is_and_encodes_only_what_browsers_cannot_play(comfy, server, monkeypatch):
+    calls, real = [], files.trim
+    monkeypatch.setattr(files, "trim", lambda *a, **k: (calls.append(a), real(*a, **k))[1])
+    make_clip(comfy.output / "a.mp4", 2.0)
+    files.remux_faststart(str(comfy.output / "a.mp4"), str(comfy.output / "front.mp4"))
+    assert get(server, f"{BASE}/result?filename=front.mp4&play=1")[2] == (comfy.output / "front.mp4").read_bytes(), "the file itself"
+    moov_at_end(comfy.output / "end.mp4", 2.0)
+    status, headers, body = get(server, f"{BASE}/result?filename=end.mp4&play=1&v=r1")
+    assert status == 200 and headers["Cache-Control"] == "private, max-age=3600" and not calls, "its index is moved, nothing is encoded"
+    for name, args in (("mpeg4.mp4", ["-c:v", "mpeg4"]), ("deep.mp4", ["-c:v", "libx264", "-pix_fmt", "yuv444p"])):
+        files.run([files.ffmpeg(), "-y", "-i", str(comfy.output / "a.mp4"), *args, str(comfy.output / name)])
+        calls.clear()
+        status, _h, body = get(server, f"{BASE}/result?filename={name}&play=1")
+        assert status == 200 and get(server, f"{BASE}/result?filename={name}&play=1")[2] == body and len(calls) == 1, "made once"
+        (comfy.root / name).write_bytes(body)
+        assert files.plays_in_browsers(str(comfy.root / name), files.signature(str(comfy.root / name)))
+        assert probe(comfy.root / name)[0] == pytest.approx(2.0, abs=0.1), "the whole of it, whatever part a clip shows"
+        assert get(server, f"{BASE}/result?filename={name}")[2] != body, "a download is the render as it was saved"
+
+
+@needs_ffmpeg
+def test_the_monitor_waits_for_a_file_still_being_written(comfy, server):
+    full = moov_at_end(comfy.output / "full.mp4").read_bytes()
+    (comfy.output / "partial.mp4").write_bytes(full[:len(full) // 3])
+    assert get(server, f"{BASE}/result?filename=partial.mp4&play=1")[0] == 503
+
+
+# --- clips that play backwards --------------------------------------------------------
 
 
 def _project(comfy, **scene):
@@ -143,14 +174,10 @@ def test_a_ghost_has_no_scene_so_the_window_comes_from_the_query(comfy, server):
 
 
 @needs_ffmpeg
-def test_reverse_is_part_of_the_segments_identity_and_a_long_one_is_refused(comfy, server):
+def test_a_long_reversed_clip_is_refused(comfy, server):
     make_clip(comfy.output / "a.mp4", 2.0)
-    proj = _project(comfy, source_dur=1.0)
-    fwd = get(server, f"{BASE}/projects/{proj.id}/preview-segment/s1")[2]
-    rev = get(server, f"{BASE}/projects/{proj.id}/preview-segment/s1?rev=1")[2]
-    assert fwd != rev
     long = _project(comfy, source_dur=90.0)
-    status, _h, body = get(server, f"{BASE}/projects/{long.id}/preview-segment/s1?rev=1")
+    status, _h, body = get(server, f"{BASE}/projects/{long.id}/preview-segment/s1")
     assert status == 400 and b"every frame in memory" in body
 
 
@@ -247,6 +274,9 @@ def test_last_frame_route_saves_a_picture_to_the_temp_folder_once_and_flags_a_fa
     projects.save(dark)
     assert _post(server, f"{BASE}/projects/{dark.id}/last-frame", {"scene_id": "s1"})[1]["dark"] is True
     assert _post(server, f"{BASE}/projects/{dark.id}/last-frame", {"scene_id": "nope"})[0] == 404
+    fresh = {"scene_id": "not_saved_yet", "render": {"media": {"filename": "a.mp4", "subfolder": "", "type": "output"}, "inSec": 0}}
+    assert _post(server, f"{BASE}/projects/{proj.id}/last-frame", {**fresh, "dur": 2.0})[0] == 200          # the page is ahead of the saved project
+    assert _post(server, f"{BASE}/projects/{proj.id}/last-frame", fresh)[0] == 404                          # without its length there is nothing to go by
     assert _post(server, f"{BASE}/projects/{dark.id}/last-frame", {})[0] == 400
     middle = _post(server, f"{BASE}/projects/{proj.id}/last-frame", {"scene_id": "s1", "at": 0.5})
     assert middle[0] == 200 and media.path_for(middle[1]["media_id"]) and middle[1]["media_id"] != a["media_id"]      # its own picture, not the last one
@@ -263,8 +293,9 @@ def test_a_poster_is_a_small_still_made_once_and_a_missing_file_is_a_404(comfy, 
     assert get(server, f"{BASE}/poster?filename=../secret.mp4")[0] == 404
 
 
-def test_carry_log_route_records_the_slot_in_the_log_and_refuses_junk(comfy, server):
-    from core import log, media
+def test_carry_log_route_records_the_slot_in_the_log_and_refuses_junk(comfy, server, monkeypatch):
+    from core import log, log_policy, media
+    monkeypatch.setattr(log_policy, "xverbose", True)
     proj = _project(comfy, frames=50, frames_mode="timeline")
     entry = media.save_scratch("last_frame_s1.png", b"\x89PNG\r\n\x1a\n", comfy.temp)
     log._reset()
@@ -273,23 +304,6 @@ def test_carry_log_route_records_the_slot_in_the_log_and_refuses_junk(comfy, ser
     assert any("reference 3" in r["message"] and entry["id"] in r["message"] for r in log.history())
     for bad in ({"scene_id": "s2", "media_id": "nope", "reference": 3}, {"scene_id": "s2", "media_id": entry["id"], "reference": 0}, {"media_id": entry["id"], "reference": 1}):
         assert _post(server, f"{BASE}/projects/{proj.id}/carry-log", bad)[0] == 400
-
-
-@needs_ffmpeg
-def test_last_frame_takes_the_lossless_copy_when_the_clip_ends_with_the_render(comfy, server):
-    from PIL import Image
-    from core import media
-    make_clip(comfy.output / "a.mp4", 2.5)
-    proj = _project(comfy, frames=50, frames_mode="timeline")         # 0.5 s + 2 s: ends where the 2.5 s render does
-    Image.new("RGB", (32, 24), (200, 40, 40)).save(comfy.temp / "funui_last_a.png")
-    serving._frames.clear()
-    status, a = _post(server, f"{BASE}/projects/{proj.id}/last-frame", {"scene_id": "s1"})
-    assert status == 200 and a["dark"] is False
-    assert Image.open(media.path_for(a["media_id"])).convert("RGB").getpixel((3, 3)) == (200, 40, 40)           # the kept picture, not an extraction from the video
-    short = _project(comfy, frames=25, frames_mode="timeline")         # trimmed short of the render's end: that picture is not its last
-    serving._frames.clear()
-    b = _post(server, f"{BASE}/projects/{short.id}/last-frame", {"scene_id": "s1"})[1]
-    assert Image.open(media.path_for(b["media_id"])).convert("RGB").getpixel((3, 3)) != (200, 40, 40)
 
 
 @needs_ffmpeg
@@ -320,22 +334,6 @@ def test_an_address_that_names_the_run_may_be_kept_by_the_browser(comfy, server)
     proj = _project(comfy, source_in=0.5, frames=50, frames_mode="timeline")
     assert get(server, f"{BASE}/projects/{proj.id}/preview-segment/s1?v=run1")[1]["Cache-Control"] == "private, max-age=3600"
     assert get(server, f"{BASE}/poster?filename=a.mp4&type=output&v=run1")[1]["Cache-Control"] == "private, max-age=86400"
-
-
-@needs_ffmpeg
-def test_a_kept_last_picture_older_than_its_video_belongs_to_an_earlier_video_and_is_not_used(comfy, server):
-    import os
-    from PIL import Image
-    from core import media
-    Image.new("RGB", (32, 24), (200, 40, 40)).save(comfy.temp / "funui_last_a.png")
-    make_clip(comfy.output / "a.mp4", 2.5)
-    old = os.path.getmtime(comfy.output / "a.mp4") - 3600
-    os.utime(comfy.temp / "funui_last_a.png", (old, old))             # kept an hour before this video was written
-    proj = _project(comfy, frames=50, frames_mode="timeline")
-    serving._frames.clear()
-    status, got = _post(server, f"{BASE}/projects/{proj.id}/last-frame", {"scene_id": "s1"})
-    assert status == 200
-    assert Image.open(media.path_for(got["media_id"])).convert("RGB").getpixel((3, 3)) != (200, 40, 40)
 
 
 def test_renders_whose_files_are_gone_are_named_and_nothing_is_concluded_without_comfyui(comfy, server, monkeypatch):
@@ -369,3 +367,48 @@ def test_a_picture_that_cannot_be_turned_into_a_clip_leaves_nothing_behind_and_n
             files.still_clip(str(pic), 1.0)
     assert len(calls) == 2 and max(calls) <= 130, "each try runs again, with a time limit"
     assert not [f for f in tmp_path.iterdir() if f.name.startswith("funui_still_")]
+
+
+def test_a_bin_video_is_named_by_its_id_and_window():
+    from modules.output.render import serving
+    assert serving.bin_clip({"bin": "abc", "dur": "2", "src_in": "1.5"}) == {"bin_media_ref": "abc", "filename": "abc", "subfolder": "", "type": "bin", "in": 1.5, "dur": 2.0}
+    assert serving.bin_clip({"bin": "abc"}) is None and serving.bin_clip({"dur": "2"}) is None
+
+
+@needs_ffmpeg
+def test_a_bin_video_no_browser_plays_is_served_as_a_copy_that_does(comfy, server, tmp_path, monkeypatch):
+    from core import config, media
+    monkeypatch.setattr(config, "MEDIA_DIR", tmp_path / "media")
+    out = tmp_path / "cam.avi"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=duration=1:size=64x48:rate=25", "-c:v", "mpeg4", str(out)], check=True)
+    mid = media.save_upload("cam.avi", out.read_bytes())["id"]
+    status, headers, body = get(server, f"{BASE}/result?bin={mid}&play=1")
+    assert status == 200 and headers["Content-Type"] == "video/mp4" and body[4:8] == b"ftyp"
+    copy = tmp_path / "copy.mp4"
+    copy.write_bytes(body)
+    assert files.plays_in_browsers(str(copy), files.signature(str(copy))) and abs(files.duration(str(copy)) - 1) < 0.1
+    for gone in ("0123456789ab", "../../x"):
+        assert get(server, f"{BASE}/result?bin={gone}&play=1")[0] == 404
+
+
+def test_a_failed_ffmpeg_leaves_no_half_made_file_and_never_takes_the_source(tmp_path, monkeypatch):
+    src, out = tmp_path / "in.mp4", tmp_path / "out.jpg"
+    src.write_bytes(b"film")
+
+    def broken(cmd, **kw):
+        out.write_bytes(b"")
+        return subprocess.CompletedProcess(cmd, 1, "", "No space left on device")
+    monkeypatch.setattr(files.subprocess, "run", broken)
+    monkeypatch.setattr(files, "_damaged", lambda cmd: "")
+    with pytest.raises(files.ClipError, match=f"disk that holds {tmp_path} is full .No space left"):
+        files.run(["ffmpeg", "-y", "-i", str(src), str(out)])
+    assert not out.exists()
+    with pytest.raises(files.ClipError):
+        files.run(["ffmpeg", "-y", "-i", str(src)])
+    assert src.exists()
+    monkeypatch.setattr(files, "duration", lambda p: 1.0)
+    monkeypatch.setattr(files, "ffmpeg", lambda: "ffmpeg")
+    monkeypatch.setattr(files.subprocess, "run", lambda cmd, **kw: (out.write_bytes(b""), subprocess.CompletedProcess(cmd, 0, "", ""))[1])
+    with pytest.raises(files.ClipError, match="no picture"):
+        files.poster(str(src), str(out))
+    assert not out.exists(), "an empty still is never served as the finished one"

@@ -1,9 +1,4 @@
-WARNING = "full control is ON: nothing is being refused or guarded, and any consequences of these settings are yours"
-
-
-def is_on(manifest) -> bool:
-    """Whether this job asked for full control (the one place that decides what "on" means)."""
-    return bool(((manifest or {}).get("settings") or {}).get("full_control", {}).get("enabled", False))
+WARNING = "full control is ON: settings that look wrong are not stopped or guarded, and any consequences of them are yours. A size the model cannot take is still refused"
 
 
 def load(run) -> None:

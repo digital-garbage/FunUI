@@ -1,10 +1,10 @@
-// The menubar: File, Edit, View, Help. What is not built yet is listed and greyed ("soon"), so the bar reads as v4's.
+// The menubar: File, Edit, View, Help.
 import { composer as c } from "../../composer/composer.js";
 import { list, remove } from "../../shell/project.js";
 import { segments } from "../../shell/scenes.js";
+import { shownClip } from "../../shell/selection.js";
 import * as edits from "../../shell/edits.js";
 
-const soon = (label, hint = "soon") => ({ id: "-", label, hint, disabled: true });
 const sceneIds = (p) => segments(p).filter((s) => s.kind === "scene").map((s) => s.id);
 
 export default {
@@ -21,6 +21,7 @@ export default {
       const win = c.modal.generic({ title, size: "sm", body: c.dropzone.default({ label: "Drop or choose a file", hint, accept, multiple,
         onFiles: async (files) => { win.close("done"); try { await onFiles(files); } catch (err) { c.toast.warn({ text: err.message }); } } }) });
     };
+    const onTrack = () => Boolean(app.timelineSelection && (app.timelineSelection.audio || app.timelineSelection.overlay));       // a lane is picked, so no clip is shown as picked
     const actions = {
       save: async () => {
         await p.flush();
@@ -29,7 +30,7 @@ export default {
       },
       load: () => choose("Load project file", "a FunUI project .json", ".json,application/json", false, async ([file]) => {
         let data; try { data = JSON.parse(await file.text()); } catch { throw new Error("That is not a project file."); }
-        await p.importProject(data);
+        await p.importProject(data, (text) => c.toast.warn({ text }));
       }),
       import: () => choose("Import media", "images, clips, audio", undefined, true, async (files) => {
         const r = await app.api.uploadMedia(files);
@@ -39,15 +40,18 @@ export default {
       new: async () => { const name = await ask("New project", "Untitled"); if (name) await p.newProject(name.trim() || "Untitled"); },
       delete: async () => {
         const open = p.project;
-        if (!(await c.modal.dialogue({ title: "Delete project", message: `Delete "${open.name}" for good?`, tone: "danger", confirmLabel: "Delete" }).result)) return;
+        if (!(await c.modal.dialogue({ title: "Delete project", message: `Delete "${open.name}" for good?${app.runner?.holds?.(open.id) ? " It is generating right now: that is stopped too." : ""}`, tone: "danger", confirmLabel: "Delete" }).result)) return;
+        if (app.runner?.holds?.(open.id)) app.runner.stop();
         await p.flush();
         const next = (await list()).find((r) => r.id !== open.id);     // asked before deleting, so a failure leaves the project alone
-        await remove(open.id);
+        if (!p.gone) await remove(open.id);
+        if (app.toWindows) app.toWindows(open.id);
+        if (p.project === open) p.dropEdits();
         if (next) await p.open(next.id); else await p.newProject("Untitled");
       },
       stopBackend: async () => {
         const ok = await c.modal.dialogue({ title: "Stop backend", tone: "danger", confirmLabel: "Stop",
-          message: "Shut the backend down? Generating stops until it is started again (funui-backend, or open FunUI again). Projects and media stay." }).result;
+          message: "Shut the backend down? Generating stops until it is started again (funui-backend, or open FunUI again). Projects and media stay. Results this computer has already are deleted on the backend." }).result;
         if (!ok) return;
         const done = () => c.toast.info({ text: "The backend is stopped. Settings ▸ Backend connects one again." });
         try { await app.api.backendStop(false); return done(); }
@@ -60,9 +64,15 @@ export default {
         }
       },
       quit: async () => {
+        const phase = app.generate && app.generate.state && app.generate.state().phase, going = phase === "queued" || phase === "running";
+        const training = await app.api.trainRun(1e9).then((r) => r.state === "training", () => false);
         if (!(await c.modal.dialogue({ title: "Quit FunUI", confirmLabel: "Quit",
-          message: "Close FunUI? Your project is saved first. A backend FunUI started itself stops with it; one that was already running keeps running." }).result)) return;
+          message: "Close FunUI? Your project is saved first. A backend FunUI started itself stops with it; one that was already running keeps running."
+            + (going ? " A run is still going: it is lost if FunUI started the backend." : "")
+            + (training ? " A LoRA training is going on: if FunUI started the backend, it is paused first and can be carried on later." : "") }).result)) return;
         await p.flush();
+        if (p.unsaved && !(await c.modal.dialogue({ title: "Not saved", tone: "danger", confirmLabel: "Quit without saving",
+          message: "The project could not be saved. Quitting now loses the changes since the last save." }).result)) return;
         const r = await app.api.quit();
         c.overlay.blocking({ message: r && r.backend_stays
           ? "FunUI is closed. The backend keeps running. You can close this tab; type funui in a terminal to open it again."
@@ -70,29 +80,36 @@ export default {
       },
       undo: () => p.undo(), redo: () => p.redo(),
       add: () => { const sc = p.edit((pr) => edits.addScene(pr)); if (sc) p.select(sc.id); },
-      del: () => sel.ids.forEach((id) => p.edit((pr) => edits.removeScene(pr, id))),
+      del: () => { const ids = [...sel.ids]; p.edit((pr) => ids.map((id) => edits.removeScene(pr, id)).some(Boolean)); },
       left: () => move(-1), right: () => move(1),
       refresh: () => app.say("preview.refresh"),
       wizard: () => app.say("wizard.open"),
       tour: () => app.say("tour.start"), faq: () => app.say("tour.faq"), exit: () => app.say("tour.stop"),
       reset: () => app.resetLayout(),
       welcome: () => app.say("welcome.open"),
-      exclude: () => { const sc = p.selected; if (sc) p.setScene(sc.id, "excluded", !sc.excluded); },
+      exclude: () => {                       // all that are picked, as Delete: left out while one of them is still in, else taken back
+        if (!shownClip(app)) return;
+        const ids = new Set(sel.ids), out = p.project.scenes.some((s) => ids.has(s.id) && !s.excluded);
+        p.edit((pr) => { pr.scenes.forEach((s) => { if (ids.has(s.id)) s.excluded = out; }); return true; });
+      },
     };
     const menus = {
-      File: async () => {
-        const recent = await list().catch(() => []);
-        const live = await Promise.resolve().then(() => app.api.backend()).then((b) => b.phase === "connected").catch(() => false);
-        return [{ id: "new", label: "New Project" }, ...(app.has.has("wizard") ? [{ id: "wizard", label: "Project Setup Wizard…" }] : []), { separator: true },
-          { heading: "Open recent" }, ...(recent.length ? recent.slice(0, 8).map((r) => ({ id: `open:${r.id}`, label: r.name })) : [{ id: "-", label: "No projects", disabled: true }]),
-          { separator: true }, { id: "save", label: "Save Project File…", hint: "⬇", disabled: !p.project }, { id: "load", label: "Load Project File…" }, { separator: true }, { id: "import", label: "Import Media…" },
+      // Opens at once: what has to be asked for (the project list, whether a backend is connected) turns until its answer is there.
+      File: (update) => {
+        let recent = null, live = null;
+        const rows = () => [{ id: "new", label: "New Project" }, ...(app.has.has("wizard") ? [{ id: "wizard", label: "Project Setup Wizard…" }] : []), { separator: true },
+          { heading: "Open recent" }, ...(!recent ? [{ id: "-", label: "Reading the list…", busy: true }] : recent.length ? recent.slice(0, 8).map((r) => ({ id: `open:${r.id}`, label: r.name })) : [{ id: "-", label: "No projects", disabled: true }]),
+          { separator: true }, { id: "save", label: "Save Project File…", hint: "Download", disabled: !p.project }, { id: "load", label: "Load Project File…" }, { separator: true }, { id: "import", label: "Import Media…" },
           { id: "delete", label: "Delete Current Project", danger: true, disabled: !p.project },
-          { separator: true }, { id: "stopBackend", label: "Stop Backend", disabled: !live }, { id: "quit", label: "Quit FunUI" }];
+          { separator: true }, { id: "stopBackend", label: "Stop Backend", disabled: live === false, busy: live === null }, { id: "quit", label: "Quit FunUI" }];
+        Promise.resolve().then(() => list()).catch(() => []).then((found) => { recent = found; update(rows()); });
+        Promise.resolve().then(() => app.api.backend()).then((b) => b.phase === "connected").catch(() => false).then((found) => { live = found; update(rows()); });
+        return rows();
       },
-      Edit: () => [{ id: "undo", label: "Undo", hint: "⌘Z", disabled: !p.canUndo }, { id: "redo", label: "Redo", hint: "⇧⌘Z", disabled: !p.canRedo }, { separator: true },
-        { id: "add", label: "Add Scene", disabled: !p.project }, { id: "del", label: sel.ids.length > 1 ? `Delete ${sel.ids.length} Scenes` : "Delete Scene", disabled: !sel.ids.length }, { separator: true },
-        { id: "left", label: "Move Clip Left", hint: "earlier", disabled: !sel.focus }, { id: "right", label: "Move Clip Right", hint: "later", disabled: !sel.focus }, { separator: true },
-        { id: "exclude", label: "Toggle Exclude", disabled: !sel.focus }],
+      Edit: () => { const sc = shownClip(app), order = p.project ? sceneIds(p.project) : [], at = sc ? order.indexOf(sc.id) : -1, none = sc ? undefined : "Pick a clip on the timeline first."; return [{ id: "undo", label: "Undo", hint: app.dom.mac ? "⌘Z" : "Ctrl+Z", disabled: !p.canUndo }, { id: "redo", label: "Redo", hint: app.dom.mac ? "⇧⌘Z" : "Ctrl+Shift+Z", disabled: !p.canRedo }, { separator: true },
+        { id: "add", label: "Add Scene", disabled: !p.project }, { id: "del", label: sel.ids.length > 1 ? `Delete ${sel.ids.length} Scenes` : "Delete Scene", disabled: !sel.ids.length || onTrack() }, { separator: true },
+        { id: "left", label: "Move Clip Left", hint: "earlier", disabled: at < 1, title: none || (at < 1 ? "It is the first clip already." : undefined) }, { id: "right", label: "Move Clip Right", hint: "later", disabled: at < 0 || at === order.length - 1, title: none || (at === order.length - 1 ? "It is the last clip already." : undefined) }, { separator: true },
+        { id: "exclude", label: sel.ids.length > 1 ? `Toggle Exclude of ${sel.ids.length} Scenes` : "Toggle Exclude", disabled: !sc, title: none }]; },
       View: () => [{ id: "refresh", label: "Refresh Preview" }, { id: "reset", label: "Reset Layout" }],
       Help: () => {
         const running = app.has.has("tour.running");
@@ -105,16 +122,12 @@ export default {
     // A second click on the same menu closes it. Its own button counts as "inside" the open menu for outside-click
     // dismissal, so without this the click opened a second menu on top of the first.
     for (const [label, items] of Object.entries(menus)) {
-      let menu = null, busy = false;
-      const button = c.button.menu({ label, tone: "ghost", onClick: async () => {
+      let menu = null;
+      const button = c.button.menu({ label, tone: "ghost", onClick: () => {
         if (menu) return menu.close("toggle");
-        if (busy) return;
-        busy = true;
-        try {
-          const handle = c.menu.dropdown({ anchor: button, items: await items(), onClose: () => { if (menu === handle) menu = null; },
-            onPick: (id) => Promise.resolve(pick(id)).catch((err) => c.toast.warn({ text: err.message })) });
-          menu = handle;
-        } finally { busy = false; }
+        const handle = c.menu.dropdown({ anchor: button, items: items((next) => { if (menu === handle) handle.setItems(next); }), onClose: () => { if (menu === handle) menu = null; },
+          onPick: (id) => Promise.resolve(pick(id)).catch((err) => c.toast.warn({ text: err.message })) });
+        menu = handle;
       } });
       host.append(button.node);
     }

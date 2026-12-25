@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { place } from "../internals/anchor.js";
+import { place, roomFor } from "../internals/anchor.js";
 
 const VIEW = { width: 1000, height: 800 };
 const mid = { x: 400, y: 400, width: 100, height: 24 };
@@ -109,4 +109,11 @@ test("results are integers", () => {
   const r = at(mid, { align: "center" });
   assert.equal(Number.isInteger(r.x), true);
   assert.equal(Number.isInteger(r.y), true);
+});
+
+test("a float may be as tall as the larger room above or below what it points at, or as the window beside it", () => {
+  const edge = { ...mid, y: 10 };
+  assert.equal(roomFor(edge, VIEW), 800 - 34 - 6 - 8);
+  assert.equal(roomFor({ ...mid, y: 600 }, VIEW), 600 - 6 - 8);
+  assert.equal(roomFor(mid, VIEW, { side: "right" }), 800 - 16);
 });

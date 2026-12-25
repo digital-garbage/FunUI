@@ -45,3 +45,17 @@ def test_video_only_keeps_text_and_sound_rows_single_pass():
     assert not torch.allclose(full, video) and not run.notes[-1].startswith("could not")
     with pytest.raises(ValueError):
         generate({"blocks": "40-50"})
+
+
+def test_reading_a_finished_chunk_again_is_not_a_step_to_repeat():
+    hooks, calls = RunHooks(), []
+    run = ModuleRun("block_repeat", {"blocks": "1", "times": 2}, hooks, None, model=tiny_h3(blocks=3))
+    server.sample(run)
+    hooks.state.steps = 1
+    block = hooks.wrap_block(1, lambda x: (calls.append(1), x)[1])
+    hooks.state.reading = True
+    block(torch.zeros(2, 4))
+    assert len(calls) == 1
+    hooks.state.reading = False
+    block(torch.zeros(2, 4))
+    assert len(calls) == 1 + 3

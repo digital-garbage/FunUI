@@ -1,6 +1,6 @@
 """LoHa, LoKr and OFT: the maths of the three adapter kinds beyond a plain low-rank pair, shared by training and by generation.
 
-Each works on a linear layer. LoHa and LoKr add a weight change to the layer's output (x times the change); OFT turns the layer's output
+Each works on a linear or a convolution layer. LoHa and LoKr add a weight change to the layer's output (x times the change); OFT turns the layer's output
 channels block by block with an orthogonal matrix. Names and shapes follow LyCORIS and ComfyUI's weight adapters (GPL-3, ComfyUI authors).
 """
 
@@ -63,10 +63,11 @@ def oft_rotate(y, r, bias=None):
 
 
 class Weighted:
-    """An addition to a layer from a full weight change that is built on first use and kept per device and type."""
+    """An addition to a layer from a full weight change that is built on first use and kept per device and type.
+    `conv` is the layer itself when it is a convolution: the change is then a kernel run with that layer's stride and padding."""
 
-    def __init__(self, build, scale: float = 1.0):
-        self.build, self.scale, self.cache = build, scale, {}
+    def __init__(self, build, scale: float = 1.0, conv=None):
+        self.build, self.scale, self.conv, self.cache = build, scale, conv, {}
 
     def apply(self, x, out):
         key = (out.device, out.dtype)
@@ -74,7 +75,12 @@ class Weighted:
         if w is None:
             self.cache.clear()
             w = self.cache[key] = self.build().to(device=out.device, dtype=out.dtype)
-        return out + F.linear(x.to(out.dtype), w) * self.scale
+        if self.conv is None:
+            return out + F.linear(x.to(out.dtype), w) * self.scale
+        c = self.conv
+        run = (F.conv1d, F.conv2d, F.conv3d)[len(c.kernel_size) - 1]
+        w = w.reshape(c.out_channels, c.in_channels // c.groups, *c.kernel_size)
+        return out + run(x.to(out.dtype), w, stride=c.stride, padding=c.padding, dilation=c.dilation, groups=c.groups) * self.scale
 
 
 class Rotation:
@@ -82,8 +88,8 @@ class Rotation:
 
     needs_bias = True
 
-    def __init__(self, blocks, constraint: float = 0.0, strength: float = 1.0):
-        self.blocks, self.constraint, self.strength, self.cache = blocks, constraint, strength, {}
+    def __init__(self, blocks, constraint: float = 0.0, strength: float = 1.0, conv=None):
+        self.blocks, self.constraint, self.strength, self.conv, self.cache = blocks, constraint, strength, conv, {}
 
     def matrix(self, device, dtype):
         key = (device, dtype)
@@ -97,4 +103,7 @@ class Rotation:
         return r
 
     def apply(self, x, out, bias=None):
-        return oft_rotate(out, self.matrix(out.device, out.dtype), bias)
+        r = self.matrix(out.device, out.dtype)
+        if self.conv is None:
+            return oft_rotate(out, r, bias)
+        return oft_rotate(out.movedim(1, -1), r, bias).movedim(-1, 1)          # a convolution keeps its channels second

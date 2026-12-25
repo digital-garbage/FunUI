@@ -5,17 +5,17 @@ import { createDom } from "../../shell/dom.js";
 
 let hub;
 test.before(async () => { setupDom(); hub = (await import("./index.js")).default; });
-test.after(() => teardownDom());
+test.after(async () => { (await import("../../composer/elements/notice.js"))._resetNotices(); teardownDom(); });
 
-const rig = (phase, extra = {}) => {
+const rig = (phase, extra = {}, api = {}) => {
   const handlers = {};
   const doc = { id: "P", num_frames_per_scene: 97, frame_rate: 25, scenes: [{ id: "a", text: "x" }, { id: "b", gen_unit_id: "a", cut_offset_frames: 49 }] };
   const g = { DONE: "done", FAILED: "failed", CANCELLED: "cancelled", run: { state: { phase, images: [{ filename: "a.mp4" }] } },
     state() { return this.run.state; }, on: (k, fn) => { handlers[k] = fn; }, subscribe: () => () => {}, cancel() {},
     waitForTerminal: () => Object.assign(Promise.resolve("done"), { cancel() {} }), ...extra };
   const project = { project: doc, get scenes() { return doc.scenes; }, selected: null,
-    edit: (fn) => fn(doc), editFor: async (_id, fn) => fn(doc), pref: (k, d) => ((doc.editor_settings || {})[k] ?? d) };
-  const app = { dom: createDom(), project, selection: { ids: [] }, lastRun: { n: 0 }, runner: {}, pipeline: { slots: () => [{ id: "s", roles: [{ at: "generation.seed", input: "seed" }], inputs: {} }] }, generate: g, api: { newTasteGeneration: () => Promise.resolve({}) }, on: () => () => {} };
+    edit: (fn) => fn(doc), addMade: (fn) => fn(doc), addMadeTo: async (_id, fn) => fn(doc), pref: (k, d) => ((doc.editor_settings || {})[k] ?? d) };
+  const app = { dom: createDom(), project, selection: { ids: [] }, lastRun: { n: 0 }, runner: {}, pipeline: { slots: () => [{ id: "s", roles: [{ at: "generation.seed", input: "seed" }], inputs: {} }] }, generate: g, api: { newTasteGeneration: () => Promise.resolve({}), ...api }, on: () => () => {} };
   const host = document.createElement("div");
   hub.setup({ host, app });
   return { handlers, doc, host, app };
@@ -27,6 +27,32 @@ test("a run that finished before the page reloaded lands on every clip of its un
   await new Promise((r) => setTimeout(r, 0));
   assert.equal(doc.scene_renders.a.media.filename, "a.mp4");
   assert.ok(doc.scene_renders.b.inSec > 0, "the cut half plays from its cut");
+});
+
+test("a training preview found after a reload is put on no clip", async () => {
+  for (const phase of ["done", "running"]) {
+    const { handlers, doc } = rig(phase);
+    doc.scene_renders = { a: { media: { filename: "liked.mp4" } } };
+    handlers.adopt({ sceneId: "a", projectId: "P", made: { preview: true } });
+    await new Promise((r) => setTimeout(r, 0));
+    assert.deepEqual([doc.scene_renders.a.media.filename, doc.scene_variants], ["liked.mp4", undefined]);
+  }
+});
+
+test("a run from before the reload goes to its own project while another one is open", async () => {
+  let look = null;
+  const { handlers, app } = rig("running", { subscribe: (fn) => { look = fn; return () => {}; } });
+  const other = { id: "Q", frame_rate: 25, scenes: [{ id: "z", text: "y" }] };
+  const asked = [];
+  app.project.addMadeTo = async (id, fn) => { asked.push(id); return fn(other); };
+  handlers.adopt({ sceneId: "z", projectId: "Q" });
+  assert.deepEqual(asked, []);
+  app.generate.run.state.phase = "done";
+  look(app.generate.run.state);
+  look(app.generate.run.state);
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(asked, ["Q"]);
+  assert.equal(other.scene_renders.z.media.filename, "a.mp4");
 });
 
 test("a queue the backend refuses is said in the refusal's own words, not thrown", async () => {
@@ -143,12 +169,37 @@ test("an edit still on its way when Generate is clicked (the Story box splitting
   assert.deepEqual(seen, ["typed last"]);
 });
 
-test("a run that fails while running says which node and the backend's own reason", async () => {
+test("a run that fails while running says which module and the backend's own reason", async () => {
   const { app } = rig("idle", { generate: async () => true, waitForTerminal: () => Object.assign(Promise.resolve("failed"), { cancel() {} }) });
-  app.generate.run.state.error = { node: "SaveVideo", message: "Saving image outside the output folder is not allowed." };
+  app.generate.run.state.error = { module: "two_stage", message: "Saving image outside the output folder is not allowed." };
+  await app.runner.units(["a"]);
+  const note = () => document.querySelector(".cx-notice-danger");
+  assert.match(note().textContent, /^Scene 1: generation failed in two_stageSaving image outside the output folder/);
+  await new Promise((r) => setTimeout(r, 3400));
+  assert.ok(note(), "it stays when the short notes have gone");
+  app.generate.run.state.error = null;
+  app.generate.waitForTerminal = () => Object.assign(Promise.resolve("cancelled"), { cancel() {} });
+  await app.runner.units(["a"]);
+  assert.equal(note(), null, "the next run takes it away");
+});
+
+test("a streamed run that fails late puts the finished part on the scene, and a part that sits out from now on is named", async () => {
+  const { app, doc } = rig("idle", { generate: async () => true, waitForTerminal: () => Object.assign(Promise.resolve("failed"), { cancel() {} }) });
+  app.generate.run.state.error = { module: "two_stage", held: true, message: "KeyError" };
+  app.generate.run.state.images = [{ filename: "part.mp4" }];
   const before = document.body.textContent;
   await app.runner.units(["a"]);
-  assert.match(document.body.textContent.replace(before, ""), /failed in SaveVideo: Saving image outside the output folder/);
+  const said = document.body.textContent.replace(before, "");
+  assert.equal(doc.scene_renders.a.media.filename, "part.mp4");
+  assert.match(said, /finished before the failure is on the scene/);
+  assert.match(said, /two_stage sits out from now on/);
+});
+
+test("a streamed run from before the reload that failed still brings its finished part", async () => {
+  const { handlers, doc } = rig("failed");
+  handlers.adopt({ sceneId: "a", projectId: "P" });
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(doc.scene_renders.a.media.filename, "a.mp4");
 });
 
 test("a project that already has a run in the backend's queue (another tab) is not queued again, and the click says why", async () => {
@@ -176,15 +227,15 @@ test("a refusal said while a shot is being queued names the scene", async () => 
   doc.scenes.push({ id: "c", text: "y" });
   const before = document.body.textContent;
   await app.runner.units(["c"]);
-  assert.match(document.body.textContent.replace(before, ""), /Scene 3: Length is 5000/);
+  assert.match(document.body.textContent.replace(before, ""), /Scene 3 was not startedLength is 5000/, "in the card that stays until it is closed");
 });
 
 test("a scene removed while it was being made: the result is not dropped in silence, it says where the file is", async () => {
   const { app, doc } = rig("idle", { generate: async () => { doc.scenes.splice(0, 2); return true; } });
-  app.project.editFor = async (_id, fn) => fn(doc);
+  app.project.addMadeTo = async (_id, fn) => fn(doc);
   const before = document.body.textContent;
   await app.runner.units(["a"]);
-  assert.match(document.body.textContent.replace(before, ""), /was removed while it was being made.*a\.mp4/);
+  assert.match(document.body.textContent.replace(before, ""), /was removed while it was being made.*Undo.*Generated & Output Files/);
 });
 
 test("a picture no longer in the media bin is dropped from the scene before the run, and said, instead of failing in the backend", async () => {
@@ -211,49 +262,91 @@ test("with New seed every Generate off, the seed node's own number runs, and the
   assert.notEqual(sent[1].s.seed, undefined, "the default draws a fresh one");
 });
 
-test("Quick A/B runs the picked scene with every enhancement off and the last run's seed, then puts the enhancements back", async () => {
+test("Quick A/B runs the picked scene with every enhancement off and the seed its clip was made with; the next Generate has them again", async () => {
   const sent = [];
-  let off = false;
-  const { app, doc } = rig("idle", { generate: async ({ inputs }) => { sent.push({ inputs, off }); return true; } });
-  app.pipeline.allOff = () => off;
-  app.pipeline.setAllOff = async (on) => { off = on; };
+  const { app, doc } = rig("idle", { generate: async ({ inputs, slots }) => { sent.push({ inputs, off: slots[0].off }); return true; } });
+  app.pipeline.plainRun = (slots) => slots.map((s) => ({ ...s, off: true }));
   app.selection.ids = ["a"];
   await app.runner.quickAB();
   assert.equal(sent.length, 0, "no earlier run, nothing to compare with");
-  assert.match(document.body.textContent, /generate once first/);
-  app.lastRun.seed = 1234;
+  assert.match(document.body.textContent, /generate the scene once first/);
+  app.lastRun.seed = 99;                                      // another scene ran after this one
+  doc.scene_renders = { a: { media: { filename: "old.mp4" }, promptId: "p0", seed: 1234 } };
   doc.editor_settings = {};                                   // the default: a fresh seed every Generate, which Quick A/B must override
   await app.runner.quickAB();
   assert.equal(sent.length, 1);
-  assert.equal(sent[0].off, true, "enhancements were off while the run was queued");
+  assert.equal(sent[0].off, true, "enhancements are off in what the run gets");
   assert.equal(sent[0].inputs.s.seed, 1234);
-  assert.equal(off, false, "and are on again afterwards");
   assert.equal(app.lastRun.seed, 1234);
   await app.runner.units(["a"], 1);
   assert.notEqual(sent[1].inputs.s.seed, 1234, "the next ordinary Generate is fresh again");
-  off = true;                                                 // already plain: stays plain
+  assert.equal(sent[1].off, undefined);
+});
+
+test("Quick A/B compares with the clip as the model made it, and says so; without that one it says what was done to the clip", async () => {
+  const { app, doc } = rig("idle", { generate: async () => { doc.scene_renders = { a: { media: { filename: "new.mp4", type: "output" }, promptId: "p1", seed: 5 } }; return true; } });
+  app.pipeline.plainRun = (slots) => slots;
+  app.selection.ids = ["a"];
+  const larger = { filename: "old_up.mp4", subfolder: "funui_upscaled", type: "output" };
+  const shown = () => [...document.querySelectorAll("video")].map((v) => v.src || v.getAttribute("src") || "").join(" ");
+  const close = () => document.querySelectorAll(".cx-modal").forEach((n) => [...n.querySelectorAll("button")].find((b) => /Close/.test(b.getAttribute("aria-label") || b.textContent)).click());
+  doc.scene_renders = { a: { media: larger, promptId: "p0", seed: 5 } };
+  doc.scene_variants = { a: [{ media: { filename: "old_raw.mp4", type: "output" }, promptId: "p0" }, { media: larger, promptId: "p0" }] };
   await app.runner.quickAB();
-  assert.equal(off, true);
+  assert.match(document.body.textContent, /as the model made them/);
+  assert.match(shown(), /old_raw/);
+  close();
+  await new Promise((r) => setTimeout(r, 400));
+  doc.scene_renders = { a: { media: larger, promptId: "p0", seed: 5 } };
+  doc.scene_variants = { a: [{ media: larger, promptId: "p0" }] };
+  await app.runner.quickAB();
+  assert.match(document.body.textContent, /was upscaled or interpolated afterwards and the new one was not/);
+  close();
+});
+
+test("Quick A/B sends the words its clip was made with, not a new draw; a text changed since is expanded anew", async () => {
+  const sent = [];
+  const { app, doc } = rig("idle", { generate: async ({ inputs, made }) => { sent.push(made.expandedText); return true; } });
+  app.pipeline.slots = () => [{ id: "s", roles: [{ at: "generation.seed", input: "seed" }], inputs: {} }, { id: "p", roles: [{ at: "generation.prompt", input: "text" }], inputs: {} }];
+  app.pipeline.plainRun = (slots) => slots;
+  app.selection.ids = ["a"];
+  const text = doc.scenes[0].text || "";
+  doc.scene_renders = { a: { media: { filename: "old.mp4" }, promptId: "p0", seed: 5, text, expandedText: "the drawn words" } };
+  await app.runner.quickAB();
+  doc.scene_renders = { a: { media: { filename: "old.mp4" }, promptId: "p0", seed: 5, text: "other text", expandedText: "the drawn words" } };
+  await app.runner.quickAB();
+  assert.equal(sent[0], "the drawn words");
+  assert.notEqual(sent[1], "the drawn words");
+});
+
+test("Quick A/B says so when the prompt changed after the earlier clip was made", async () => {
+  const { showCompare } = await import("./compare.js");
+  const said = (changed) => { const win = showCompare({ pairs: [{ before: { filename: "a.mp4" }, after: { filename: "b.mp4" }, seed: 1, changed }], back() {} }); const text = win.node.textContent; win.close("done"); return text; };
+  assert.match(said(false), /only the enhancements differ/);
+  assert.match(said(true), /the prompt or the length was changed.*not only the enhancements/);
 });
 
 test("Quick A/B ends with the clip from before and the new clip, labelled, side by side", async () => {
   let n = 0;
   const { app, doc } = rig("idle", { generate: async () => true });
   Object.defineProperty(app.generate.run.state, "images", { get: () => [{ filename: `new${++n}.mp4` }] });
-  app.pipeline.allOff = () => false;
-  app.pipeline.setAllOff = async () => {};
+  app.pipeline.plainRun = (slots) => slots;
   app.selection.ids = ["a"];
-  app.lastRun.seed = 5;
-  doc.scene_renders = { a: { media: { filename: "old.mp4" }, promptId: "p0" } };
+  doc.scene_renders = { a: { media: { filename: "old.mp4" }, promptId: "p0", seed: 5 } };
   app.generate.run.state.promptId = "p1";
   await app.runner.quickAB();
-  const vids = [...document.querySelectorAll(".cx-modal video")].map((v) => v.getAttribute("src"));
+  const dialog = [...document.querySelectorAll(".cx-modal")].pop();
+  const vids = [...dialog.querySelectorAll("video")].map((v) => v.getAttribute("src"));
   assert.equal(vids.length, 2);
   assert.match(vids[0], /filename=old\.mp4/);
   assert.match(vids[1], /filename=new\d\.mp4/);
-  const text = document.querySelector(".cx-modal").textContent;
+  const text = dialog.textContent;
   assert.match(text, /Before/);
   assert.match(text, /After: enhancements off, seed 5/);
+  assert.match(doc.scene_renders.a.media.filename, /^new/);
+  [...dialog.querySelectorAll("button")].find((b) => b.textContent.includes("Put the earlier clip back")).click();
+  assert.equal(doc.scene_renders.a.media.filename, "old.mp4");
+  assert.equal(doc.scene_renders.a.seed, 5);
 });
 
 test("Generate does not start while an upscale model is running, and starts again after", async () => {
@@ -280,6 +373,84 @@ test("the Training preview waits for an upscale model too, and the server's word
   app.api.upscaleBusy = async () => ({ busy: false });
   await app.runner.units(["a"], 1);
   assert.equal(queued, 1);
+});
+
+test("the Training preview tries the LoRA on the LoRA module, and says where to turn it on when it is missing", async () => {
+  const { app } = rig("idle", { generate: async () => true });
+  app.has = new Set();
+  app.api.upscaleBusy = async () => ({ busy: false });
+  const r = await app.runner.preview({ lora: "x.safetensors" });
+  assert.match(r.error || "", /LoRA module is not in this pipeline|no scene|Open a project/);
+  assert.doesNotMatch(r.error || "", /loader/i);
+});
+
+test("the Training preview uses the new project length without changing the saved LoRA selection", async () => {
+  const requests = [];
+  const { app, doc } = rig("idle", { generate: async (req) => { requests.push(req); return true; } });
+  doc.scenes = [{ id: "a", text: "Fixture", frames_mode: "project" }];
+  const slots = [
+    { id: "size", inputs: { length: 97 }, roles: [{ at: "project.video", drives: "frames", input: "length" }] },
+    { id: "module.lora", module: "lora", inputs: { file_1: "original.safetensors" } },
+  ];
+  app.pipeline.slots = () => slots;
+  for (const length of [97, 129]) {
+    doc.num_frames_per_scene = length;
+    const result = await app.runner.preview({ lora: "training-preview.safetensors" });
+    assert.equal(result.image?.filename, "a.mp4");
+    assert.equal(requests.at(-1).inputs.size.length, length);
+    assert.equal(requests.at(-1).slots[1].inputs.file_1, "training-preview.safetensors");
+  }
+  assert.equal(slots[1].inputs.file_1, "original.safetensors");
+});
+
+test("the Training preview runs with the LoRA module on, tells when it is queued and is dropped when no longer wanted", async () => {
+  const requests = [];
+  let cancelled = 0, queued = 0;
+  const { app, doc } = rig("idle", { generate: async (req) => { requests.push(req); return true; }, cancel: () => { cancelled += 1; } });
+  doc.scenes = [{ id: "a", text: "Fixture", frames_mode: "project" }];
+  app.pipeline.slots = () => [{ id: "module.lora", module: "lora", inputs: {} }, { id: "s", roles: [{ at: "generation.seed", input: "seed" }], inputs: {} }];
+  app.pipeline.keepOn = (slots, id) => slots.map((s) => ({ ...s, on: id }));
+  await app.runner.preview({ lora: "a.safetensors", seed: 77, onQueued: () => { queued += 1; } });
+  assert.equal(requests[0].slots[0].on, "lora");
+  assert.equal(queued, 1);
+  assert.equal(requests[0].inputs.s.seed, 77);
+  const stopped = await app.runner.preview({ lora: "a.safetensors", wanted: () => false });
+  assert.match(stopped.error, /stopped/);
+  assert.equal(requests.length, 1);
+  assert.equal(cancelled, 0);
+});
+
+test("the guided tour follows Generate when the queued state replaces its button", async (t) => {
+  const { default: tour } = await import("../tour/index.js");
+  let redraw, startTour;
+  const { app, host } = rig("idle", { subscribe: (fn) => { redraw = fn; return () => {}; } });
+  app.has = new Set();
+  app.on = (fn) => { startTour = fn; return () => {}; };
+  document.body.append(host);
+  t.mock.method(window.HTMLElement.prototype, "getBoundingClientRect", () => ({
+    x: 0, y: 0, width: 100, height: 24, top: 0, left: 0, right: 100, bottom: 24,
+  }));
+  const observer = globalThis.MutationObserver, raf = globalThis.requestAnimationFrame;
+  globalThis.MutationObserver = window.MutationObserver;
+  globalThis.requestAnimationFrame = window.requestAnimationFrame.bind(window);
+  const stop = tour.setup({ app });
+  try {
+    startTour("tour.start");
+    let first = document.querySelector(".cx-popover");
+    if (!/Generate · |· Generate/.test(first?.textContent || "")) { [...first.querySelectorAll("button")].find((b) => b.textContent === "Next").click(); first = document.querySelector(".cx-popover"); }
+    assert.match(first?.textContent || "", /Generate/);
+    app.generate.run.state.phase = "queued";
+    redraw();
+    assert.match(host.querySelector("#funui-generate").textContent, /Queued/);
+    for (let i = 0; i < 10 && first.isConnected; i++) await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(first.isConnected, false);
+    assert.match(document.querySelector(".cx-popover")?.textContent || "", /Generate/);
+  } finally {
+    stop();
+    host.remove();
+    globalThis.MutationObserver = observer;
+    globalThis.requestAnimationFrame = raf;
+  }
 });
 
 test("the next shot waits while an upscale model runs", async () => {
@@ -336,4 +507,316 @@ test("a project opened while the backend's queue is being asked about is not run
   app.api.projectQueued = async () => { app.project.project = { ...doc, id: "Other" }; return false; };
   await app.runner.units(["a"], 1);
   assert.equal(queued, 0);
+});
+
+test("Generate reports video processing while an Upscale or Interpolate runs, and comes back when it ends", async () => {
+  const { waitJob } = await import("../../shell/renders.js");
+  const { host } = rig("idle");
+  const go = () => host.querySelector("button");
+  assert.match(go().textContent, /Generate/);
+  assert.equal(go().disabled, false);
+  let state = "running";
+  const job = waitJob(async () => ({ state, media: { filename: "up.mp4" } }), "job-1", () => new Promise((r) => setTimeout(r, 5)));
+  await new Promise((r) => setTimeout(r, 20));
+  assert.match(go().textContent, /Processing…/);
+  assert.equal(go().disabled, true);
+  state = "done";
+  await job;
+  await new Promise((r) => setTimeout(r, 20));
+  assert.match(go().textContent, /Generate/);
+  assert.doesNotMatch(go().textContent, /Generating/);
+  assert.equal(go().disabled, false);
+});
+
+test("after a page reload Generate reports the video processing still running", async () => {
+  const { host } = rig("idle", {}, { toolJobs: async () => ({ running: ["j1"] }) });
+  const go = () => host.querySelector("button");
+  await new Promise((r) => setTimeout(r, 20));
+  assert.match(go().textContent, /Processing…/);
+  assert.equal(go().disabled, true);
+});
+
+test("right click Generate offers generation of the selected scene", async () => {
+  const { host, app } = rig("idle");
+  app.selection.ids = ["a"];
+  // Redraw after changing the selection.
+  app.generate.run.state.phase = "queued";
+  app.generate.run.state.phase = "idle";
+  host.querySelector("button").dispatchEvent(new window.MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+  assert.match(document.body.textContent, /Generate selected/);
+});
+
+test("disconnected generation offers backend settings", async () => {
+  const { app } = rig("idle", {}, { backend: async () => ({ phase: "none" }) });
+  let page;
+  app.openSettings = (id) => { page = id; };
+  await app.runner.units(["a"]);
+  assert.match(document.body.textContent, /Connect a backend/);
+  [...document.querySelectorAll("button")].find((b) => b.textContent === "Open backend settings").click();
+  assert.equal(page, "remote");
+  (await import("../../composer/elements/notice.js"))._resetNotices();
+});
+
+test("a run reported lost that comes back with its result still lands on its scene", async () => {
+  let hear;
+  const { app, doc } = rig("idle", { DONE: "done", generate: async () => true, subscribe: (fn) => { hear = fn; return () => {}; },
+    waitForTerminal: () => Object.assign(Promise.resolve("failed"), { cancel() {} }) });
+  app.generate.run.state = { phase: "failed", promptId: "P1", images: [], error: { message: "The connected backend does not know this run" } };
+  await app.runner.units([doc.scenes[0].gen_unit_id || doc.scenes[0].id], 1);
+  hear({ phase: "running", promptId: "P1", images: [] });
+  hear({ phase: "done", promptId: "other", images: [{ filename: "stranger.mp4" }] });
+  assert.ok(!(doc.scene_renders || {})[doc.scenes[0].id]);
+  hear({ phase: "done", promptId: "P1", images: [{ filename: "back.mp4" }] });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(doc.scene_renders[doc.scenes[0].id].media.filename, "back.mp4");
+});
+
+test("a run found after a reload keeps the length, rate and prompt it was queued with", async () => {
+  const { handlers, doc } = rig("done");
+  doc.num_frames_per_scene = 193; doc.scenes[0].text = "edited since";
+  handlers.adopt({ sceneId: "a", projectId: "P", made: { frames: 97, rate: 24, text: "as queued", expandedText: "longer" } });
+  await new Promise((r) => setTimeout(r, 0));
+  const take = doc.scene_variants.a.at(-1);
+  assert.ok(Math.abs(take.secs - 97 / 24) < 1e-6, String(take.secs));
+  assert.deepEqual([take.text, take.expandedText], ["as queued", "longer"]);
+});
+
+test("a first or last frame deleted from the bin is let go before anything is made", async () => {
+  const sent = [];
+  const { app, doc } = rig("idle", { generate: async (x) => { sent.push(x); return true; } }, { media: async () => ({ media: [{ id: "here" }] }) });
+  Object.assign(doc.scenes[0], { first_frame: "gone", last_frame: "here" });
+  await app.runner.units(["a"]);
+  assert.deepEqual([doc.scenes[0].first_frame, doc.scenes[0].last_frame], [null, "here"]);
+  assert.equal(sent[0].made.text, "x");
+  assert.ok(sent[0].made.frames > 0);
+});
+
+test("the same request again adds no second take: the take it made is put on the clip with its rating, and that is said", async () => {
+  const { app, doc } = rig("idle", { generate: async () => true });
+  const take = (n, rating = "") => ({ media: { filename: `${n}.mp4` }, promptId: `p${n}`, rating });
+  doc.scene_variants = { a: [take("a", "10"), take("b"), take("c")] };
+  doc.scene_renders = { a: { media: { filename: "c.mp4" }, promptId: "pc" } };
+  doc.scenes[0].rating = "1";
+  app.generate.run.state.promptId = "pa";                    // the backend answers with the run that made a.mp4
+  await app.runner.units(["a"], 1);
+  assert.deepEqual(doc.scene_variants.a.map((t) => [t.media.filename, t.rating]), [["a.mp4", "10"], ["b.mp4", ""], ["c.mp4", "1"]]);
+  assert.equal(doc.scene_renders.a.media.filename, "a.mp4");
+  assert.equal(doc.scenes[0].rating, "10");
+  assert.match(document.body.textContent, /same as for Take 1/);
+});
+
+test("a note about the pipeline is said once per Generate, and the page listens to every kind of message", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { handlers } = rig("idle");
+  const source = readFileSync(new URL("../../shell/generate.js", import.meta.url), "utf8");
+  const kinds = [...source.matchAll(/(\w+): \[\]/g)].map((m) => m[1]);
+  assert.ok(kinds.includes("warn"));
+  assert.deepEqual(kinds.filter((k) => !handlers[k]), []);
+  handlers.warn("Sharpness sits out."); handlers.warn("Sharpness sits out."); handlers.warn(null);
+  assert.equal(document.body.textContent.split("Sharpness sits out.").length - 1, 1);
+});
+
+test("a result goes on the half that is left when the scene was split and its first half removed", async () => {
+  const { handlers, doc } = rig("done");
+  doc.scenes = [{ id: "b", gen_unit_id: "a", cut_offset_frames: 0 }];
+  handlers.adopt({ sceneId: "a", projectId: "P" });
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(doc.scene_renders.b.media.filename, "a.mp4");
+});
+
+test("after a split every change of a part's length still gives each part its own piece of the next video", async () => {
+  const { split, resize, trimLeft } = await import("../../shell/edits.js");
+  const { clipSpecs } = await import("../render/clips.js");
+  const grid = { step: 8, base: 1 }, made = [];
+  const { app, doc } = rig("idle", { generate: async (r) => { made.push(r.made); app.generate.run.state = { phase: "idle", images: [{ filename: `v${made.length}.mp4` }], promptId: `p${made.length}` }; return true; } });
+  app.pipeline.slots = () => [{ id: "s", roles: [{ at: "generation.seed", input: "seed" }], inputs: {} }];
+  Object.assign(doc, { frame_rate: 24, num_frames_per_scene: 121, scenes: [{ id: "a", text: "x" }] });
+  const part = (n) => doc.scenes[n];
+  const fits = async (label, during = () => {}) => {
+    const was = app.generate.generate;
+    app.generate.generate = async (r) => { const ok = await was(r); during(); return ok; };
+    await app.runner.units(["a"], 1);
+    app.generate.generate = was;
+    const { clips } = clipSpecs(doc), length = made.at(-1).frames / 24, near = (x, y, what) => assert.ok(Math.abs(x - y) < (clips.length + 0.5) / 24, `${label}: ${what}: ${x} and ${y}`);
+    let at = 0;
+    for (const k of clips) { near(k.in, at, "each part goes on where the one before it ends"); at += k.dur; }
+    return { at, length, near };
+  };
+  const whole = async (label) => { const { at, length, near } = await fits(label); near(at, length, "together they are the video"); };
+  await whole("one clip");
+  split(doc, "a", 57, grid);
+  await whole("split");
+  resize(doc, part(0).id, 1.4, grid);
+  await whole("first part shorter");
+  resize(doc, part(0).id, 4.5, grid);
+  await whole("first part longer than the cut was");
+  split(doc, part(0).id, 49, grid);
+  await whole("first part cut once more");
+  trimLeft(doc, part(1).id, 0.7, grid);
+  await whole("left edge of the middle part");
+  part(2).frames_mode = "project";
+  await whole("last part at the project's length");
+  assert.equal(doc.scenes.filter((s) => !(s.cut_offset_frames > 0)).length, 1, "one part owns the prompt");
+  // edited while the video is being made: it was asked for as it was
+  resize(doc, part(1).id, 3, grid);
+  const before = structuredClone(doc.scenes.map((s) => s.frames));
+  await app.runner.units(["a"], 1);
+  const at = clipSpecs(doc).clips.map((k) => k.in);
+  const again = structuredClone(at);
+  app.generate.generate = async (r) => { made.push(r.made); app.generate.run.state = { phase: "idle", images: [{ filename: "late.mp4" }], promptId: "late" }; resize(doc, part(0).id, 1, grid); return true; };
+  await app.runner.units(["a"], 1);
+  assert.deepEqual(clipSpecs(doc).clips.map((k) => k.in), again, before);
+  assert.deepEqual(Object.keys(made.at(-1).parts), doc.scenes.map((s) => s.id), "kept with the run for a page that is loaded again");
+});
+
+test("the page counts the scenes that still wait, and says so when it was loaded again before their turn", async () => {
+  const kept = new Map(), was = globalThis.sessionStorage, seen = [], turns = [];
+  Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, v), removeItem: (k) => kept.delete(k) } });
+  try {
+    const { app, doc } = rig("idle", { generate: async () => { seen.push([app.runner.waiting(), kept.size]); turns.push(app.runner.turn()); return true; } });
+    doc.scenes = [{ id: "a", text: "x" }, { id: "b", text: "y" }, { id: "c", text: "z" }];
+    await app.runner.units(["a", "b", "c"], 1);
+    assert.deepEqual(seen, [[2, 1], [1, 1], [0, 0]]);
+    assert.deepEqual([app.runner.waiting(), kept.size], [0, 0]);
+    assert.deepEqual([turns, app.runner.turn()], [[{ scene: 1, left: 2 }, { scene: 2, left: 1 }, { scene: 3, left: 0 }], null]);
+    kept.set("funui.generate-waiting", JSON.stringify({ pid: doc.id, units: ["b", "c"] }));
+    const made = [], back = rig("idle", { generate: async (r) => { made.push(r.sceneId); return true; } });
+    back.doc.id = doc.id;
+    back.doc.scenes = [{ id: "a", text: "x" }, { id: "b", text: "y" }, { id: "c", text: "z" }];
+    assert.match(document.body.textContent, /2 scenes were not started/);
+    assert.equal(kept.size, 0, "said once");
+    [...document.querySelectorAll("button")].find((b) => b.textContent === "Generate them").click();
+    await new Promise((r) => setTimeout(r, 60));
+    assert.deepEqual(made, ["b", "c"], "only the ones that were not made");
+    assert.doesNotMatch(document.body.textContent, /2 scenes were not started/);
+  } finally { Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: was }); }
+});
+
+test("scenes are made in the order the timeline plays them, and named by it", async () => {
+  const made = [], turns = [];
+  const { app, doc } = rig("idle", { generate: async (r) => { made.push(r.sceneId); turns.push(app.runner.turn().scene); return true; } });
+  doc.scenes = [{ id: "a", text: "x" }, { id: "b", text: "y" }, { id: "c", text: "z" }];
+  Object.assign(doc, { timeline_manually_ordered: true, timeline_order: ["a", "c", "b"] });
+  app.actions.find((x) => x.id === "generate-all").run();
+  await new Promise((r) => setTimeout(r, 80));
+  assert.deepEqual([made, turns], [["a", "c", "b"], [1, 2, 3]]);
+});
+
+test("a scene that fails says how many after it were not started; a stopped run says nothing of the kind", async () => {
+  const three = (end) => {
+    const r = rig("idle", { generate: async () => true, waitForTerminal: () => Object.assign(Promise.resolve(end), { cancel() {} }) });
+    r.doc.scenes = [{ id: "a", text: "x" }, { id: "b", text: "y" }, { id: "c", text: "z" }];
+    return r.app;
+  };
+  const app = three("failed");
+  app.generate.run.state.images = [];
+  app.generate.run.state.error = { message: "Out of memory." };
+  await app.runner.units(["a", "b", "c"]);
+  assert.match(document.querySelector(".cx-notice-danger").textContent, /The 2 scenes after it were not started\./);
+  document.querySelectorAll(".cx-toast").forEach((n) => n.remove());
+  await three("cancelled").runner.units(["a", "b", "c"]);
+  assert.doesNotMatch(document.body.textContent, /not started/);
+});
+
+test("nothing is made for a project that was deleted in another window", async () => {
+  let runs = 0;
+  const { app } = rig("idle", { generate: async () => { runs += 1; return true; } });
+  app.project.gone = true;
+  await app.runner.units(["a"]);
+  assert.equal(runs, 0);
+  assert.match(document.body.textContent, /deleted in another window/);
+});
+
+test("what is cut off a clip's start while its video is being made is cut off the new video too; an older trim is not", async () => {
+  const { split, slip, trimLeft } = await import("../../shell/edits.js");
+  const { clipSpecs } = await import("../render/clips.js");
+  const grid = { step: 8, base: 1 }, made = [];
+  let during = () => {};
+  const { app, doc } = rig("idle", { generate: async (r) => { made.push(r.made); app.generate.run.state = { phase: "idle", images: [{ filename: `v${made.length}.mp4` }], promptId: `p${made.length}` }; during(); return true; } });
+  app.pipeline.slots = () => [{ id: "s", roles: [{ at: "generation.seed", input: "seed" }], inputs: {} }];
+  const start = async () => { Object.assign(doc, { frame_rate: 24, num_frames_per_scene: 121, scenes: [{ id: "a", text: "x" }], scene_renders: {}, scene_variants: {} }); during = () => {}; await app.runner.units(["a"], 1); };
+  const near = (x, y, what) => assert.ok(Math.abs(x - y) < 0.06, `${what}: ${x} and ${y}`);
+  await start();
+  trimLeft(doc, "a", 1, grid);
+  const older = doc.scenes[0].source_in;
+  during = () => trimLeft(doc, "a", 1, grid);
+  await app.runner.units(["a"], 1);
+  near(doc.scenes[0].source_in, older, "only the second cut");
+  assert.deepEqual(made.at(-1).trims, { a: older }, "kept with the run for a page that is loaded again");
+  during = () => {};
+  await app.runner.units(["a"], 1);
+  assert.equal(doc.scenes[0].source_in, 0, "a trim from before the click is in the length that was asked for");
+  during = () => slip(doc, "a", 1);
+  await app.runner.units(["a"], 1);
+  near(doc.scenes[0].source_in, 0, "nothing is left to slide in a video of the clip's own length");
+  await start();
+  during = () => { trimLeft(doc, "a", 1, grid); split(doc, "a", 49, grid); };
+  await app.runner.units(["a"], 1);
+  const { clips } = clipSpecs(doc), cut = doc.scenes[0].source_in;
+  assert.ok(cut > 0.9);
+  near(clips[0].in, cut, "first part"); near(clips[1].in, clips[0].in + clips[0].dur, "second part goes on where the first ends");
+});
+
+test("scenes that wait while another project is opened are said at once, with the way back, and Stop that reaches nobody is said", async () => {
+  const { _resetNotices } = await import("../../composer/elements/notice.js");
+  _resetNotices();
+  let end, tell, sent = false, queued = 0;
+  const { app, doc } = rig("idle", { generate: async () => { queued += 1; app.generate.run.state.phase = "running"; return true; }, cancel: async () => sent, waitForTerminal: () => Object.assign(new Promise((r) => { end = r; }), { cancel() {} }) });
+  const host = document.createElement("div");
+  app.on = (fn) => { tell = fn; return () => {}; };
+  hub.setup({ host, app });
+  doc.name = "Harbour"; doc.scenes = [{ id: "a", text: "x" }, { id: "b", text: "y" }, { id: "c", text: "z" }];
+  const wait = () => new Promise((r) => setTimeout(r, 15));
+  const run = app.runner.units(["a", "b", "c"]);
+  await wait();
+  assert.equal(app.runner.holds("P"), true);
+  assert.equal(app.runner.elsewhere(), "");
+  app.project.project = { id: "Q", name: "Other", scenes: [] }; tell("open");
+  assert.equal(app.runner.elsewhere(), "Harbour");
+  const card = () => (document.querySelector(".cx-notices") || document.body).textContent;
+  assert.match(card(), /“Harbour” is still generating/);
+  assert.match(card(), /2 scenes wait/);
+  app.project.project = doc; tell("open");
+  assert.doesNotMatch(card(), /still generating/);
+  app.project.project = { id: "Q", name: "Other", scenes: [] }; tell("open");
+  end("done"); await run;
+  assert.equal(queued, 1);
+  assert.doesNotMatch(card(), /still generating/);
+  assert.match(card(), /“Harbour”: 2 scenes were not started/);
+  assert.equal(app.runner.holds("P"), false);
+
+  app.project.project = doc; app.generate.run.state.phase = "idle";
+  const again = app.runner.units(["a"]);
+  await wait();
+  [...host.querySelectorAll("button")].find((b) => /Stop/.test(b.textContent)).click();
+  await wait();
+  assert.match(document.body.textContent, /Stop did not reach the backend/);
+  end("cancelled"); await again;
+  _resetNotices();
+});
+
+test("Quick A/B of several scenes names each one, plays one sound and puts back one scene at a time; the same video twice is said", async () => {
+  const { app, doc } = rig("idle", { generate: async () => true });
+  doc.scenes = [{ id: "x", text: "" }, { id: "a", text: "x" }, { id: "b", text: "y" }];
+  let n = 0, same = false;
+  Object.defineProperty(app.generate.run.state, "images", { get: () => [{ filename: same ? "old_a.mp4" : `new${Math.floor(n++ / 3)}_${n}.mp4` }] });
+  app.pipeline.plainRun = (slots) => slots;
+  app.selection.ids = ["a", "b"];
+  doc.scene_renders = { a: { media: { filename: "old_a.mp4" }, promptId: "pa", seed: 5 }, b: { media: { filename: "old_b.mp4" }, promptId: "pb", seed: 6 } };
+  app.generate.run.state.promptId = "p1";
+  await app.runner.quickAB();
+  const dialog = [...document.querySelectorAll(".cx-modal")].pop(), button = (re) => [...dialog.querySelectorAll("button")].filter((b) => re.test(b.textContent));
+  assert.match(dialog.textContent, /Scene 2.*Scene 3/s);
+  const vids = [...dialog.querySelectorAll("video")];
+  vids.forEach((v) => { v.play = async () => { v.played_ = true; }; });
+  button(/^Play both$/)[0].click();
+  assert.deepEqual(vids.map((v) => [Boolean(v.played_), v.muted]).slice(0, 2), [[true, false], [true, true]]);
+  assert.equal(vids.some((v, i) => i > 1 && v.played_), false);
+  button(/^Put the earlier clip back$/)[1].click();
+  assert.deepEqual([doc.scene_renders.a.media.filename === "old_a.mp4", doc.scene_renders.b.media.filename], [false, "old_b.mp4"]);
+  button(/^Put all earlier clips back$/)[0].click();
+  assert.equal(doc.scene_renders.a.media.filename, "old_a.mp4");
+  same = true; app.selection.ids = ["a"]; app.generate.run.state.phase = "done"; app.generate.run.state.promptId = "p2";
+  await app.runner.quickAB();
+  assert.match(document.body.textContent, /the very same video/);
 });

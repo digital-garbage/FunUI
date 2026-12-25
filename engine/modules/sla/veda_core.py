@@ -346,7 +346,7 @@ def read_metadata(path):
 
 def load_bundle(path):
     """The predictor file, read strictly: every tensor must match its declared shape. Projections are held in bf16 on the
-    host and follow q's device at call time, so the predictor does not pin VRAM while ComfyUI offloads the model."""
+    host and follow q's device at call time, so the predictor does not pin VRAM while the model is offloaded."""
     from safetensors import safe_open
     meta, name = read_metadata(path), os.path.basename(path)
     try:
@@ -447,7 +447,10 @@ def attention(q, k, v, layer, spec, plan, bundle, budgets, attend, cache, stats,
             pk = bundle.proj_k[layer] = pk.pin_memory()
         except RuntimeError:
             pass
-    pq, pk = pq.to(dev, non_blocking=True), pk.to(dev, non_blocking=True)
+    held = bundle.__dict__.setdefault("_on_card", {})          # the predictor of a layer is copied to the card once per run, not at every call
+    if (layer, str(dev)) not in held:
+        held[(layer, str(dev))] = (pq.to(dev, non_blocking=True), pk.to(dev, non_blocking=True))
+    pq, pk = held[(layer, str(dev))]
     for shape, group in head_groups(plan, layer, dev):
         key = (spec, shape, tile_refs, str(dev))
         if key not in cache:

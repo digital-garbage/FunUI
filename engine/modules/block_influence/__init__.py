@@ -19,6 +19,7 @@ SIDE = "both"
 STATION = "sample"
 MOUNT = "generation.sampling"
 CATEGORY = "system"
+FAMILY = "Block"
 STATUS = "experimental"
 REQUIRES = ["video_stream"]
 HOOKS = ["block", "step_after"]

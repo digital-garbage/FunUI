@@ -1,8 +1,7 @@
-"""Sharpness: win back fine detail late in the run, with any sampler.
+"""Sharpen the video prediction during sampling, with no extra model calls.
 
-Ported from v5. Each step's prediction of the finished picture is pushed away from the previous step's,
-which keeps the detail the smoothing steps wear off. No extra model call: one picture-sized subtraction per
-step, only in the chosen last part of the run. Only the picture is touched, never the sound.
+Classic extrapolates the previous sharpened prediction. Advanced tracks
+the spatial detail in consecutive predictions and favours consistent changes.
 """
 
 CONTRACT = 2
@@ -19,10 +18,14 @@ SWITCH = "enabled"
 
 SETTINGS = {
     "enabled": {"type": "bool", "default": False, "label": "Restore fine detail",
-                "hint": "Wins back detail late in the run. No extra model calls."},
+                "hint": "Acts while the picture forms, over the last steps of the run (Last part of the run sets how many). Wins back fine detail. No extra model calls. Clarity sharpens the finished frames instead."},
+    "method": {"type": "enum", "default": "classic", "label": "Method",
+               "options": [{"value": "classic", "label": "Classic"}, {"value": "advanced", "label": "Advanced"}],
+               "hint": "Classic boosts the whole change between predictions. Advanced targets spatial detail and backs off when the change reverses.",
+               "when": {"enabled": True}},
     "amount": {"type": "float", "default": 0.3, "min": 0.0, "max": 1.0, "step": 0.05, "label": "How much",
                "ui": "slider", "hint": "0 = nothing. 0.2 to 0.4 is typical.", "when": {"enabled": True}},
     "last_part": {"type": "float", "default": 0.35, "min": 0.05, "max": 1.0, "step": 0.05,
                   "label": "Last part of the run", "ui": "slider",
-                  "hint": "The share of the steps, counted from the end, that are sharpened.", "when": {"enabled": True}},
+                  "hint": "Advanced rounds up to whole steps and needs a previous prediction at the same resolution.", "when": {"enabled": True}},
 }

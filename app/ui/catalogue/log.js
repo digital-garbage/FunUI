@@ -1,6 +1,6 @@
 // The log, where a person can read it.
 //
-// The terminal is where this ends up by default, buried among ComfyUI's own
+// The terminal is where this ends up by default, buried among the backend's own
 // output. The whole reason for a severity and a source is that a line can be
 // found later, so there has to be somewhere to look.
 
@@ -49,7 +49,7 @@ function render(data) {
         items.length
           ? composer.list.rows({ items, reorder: false })
           : composer.emptyState.default({
-              icon: "○", title: "Nothing logged yet",
+              icon: "log", title: "Nothing logged yet",
               hint: filter ? `No ${filter} messages.` : "Run a generation and come back.",
             }),
       ],
@@ -62,7 +62,7 @@ async function start() {
     render(await load());
   } catch (err) {
     root.replaceChildren(composer.emptyState.default({
-      icon: "▲", title: "Could not read the log", hint: err.message,
+      icon: "warning", title: "Could not read the log", hint: err.message,
     }).node);
   }
 }

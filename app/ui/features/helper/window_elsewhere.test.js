@@ -6,6 +6,8 @@ import { openHelper } from "./window.js";
 
 test("an Allow clicked after another project was opened changes nothing in that other project", async () => {
   setupDom();
+  const store = new Map();
+  globalThis.localStorage = { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) };
   try {
     const first = { id: "p", frame_rate: 24, num_frames_per_scene: 97, scenes: [{ id: "a", text: "a dog runs" }] };
     const second = { id: "q", frame_rate: 24, num_frames_per_scene: 97, scenes: [{ id: "b", text: "a cat sleeps" }] };
@@ -28,5 +30,8 @@ test("an Allow clicked after another project was opened changes nothing in that 
     assert.equal(second.scenes[0].text, "a cat sleeps");
     assert.equal(first.scenes[0].text, "a dog runs");
     await new Promise((r) => setTimeout(r, 250));
-  } finally { teardownDom(); }
+    const kept = (id) => JSON.parse(localStorage.getItem(`funui_helper_log:${id}`) || "[]").map((t) => [t.you, t.reply]);
+    assert.deepEqual(kept("p"), [["make the dog sit", "Done."]], "the answer is kept in the project it was asked in");
+    assert.deepEqual(kept("q"), []);
+  } finally { delete globalThis.localStorage; teardownDom(); }
 });

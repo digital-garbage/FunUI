@@ -1,6 +1,7 @@
 // Shortcuts: the library of trigger -> replacement phrases, expanded into a prompt when it is generated.
 import { composer as c } from "../../composer/composer.js";
 import { scrollParent } from "../../shell/chatkit.js";
+import { loadState } from "../../shell/load_state.js";
 
 const lines = (text) => String(text || "").split("\n").map((l) => l.trim()).filter(Boolean);
 
@@ -21,7 +22,7 @@ export function shortcuts(app, own) {
       c.toggle.default({ label: "Enabled", checked: draft.enabled, onChange: (v) => { draft.enabled = v; } }),
     ] }) });
     const save = async () => {
-      try { draw(await app.api.saveShortcut(draft, existing && existing.name)); win.close("done"); } catch (err) { tell(err.message); }
+      try { draw(await app.api.saveShortcut(draft, existing ? existing.name : "")); win.close("done"); } catch (err) { tell(err.message); }
     };
     const remove = async () => {
       if (!(await c.modal.dialogue({ title: "Delete shortcut", message: `Delete “${existing.name}”?`, tone: "danger", confirmLabel: "Delete" }).result)) return;
@@ -51,7 +52,7 @@ export function shortcuts(app, own) {
     const replaceField = c.field.default({ label: "Replace with", hint: "Leave it empty to remove the phrase.", control: replaceBox });
     const fields = c.region.stack({ gap: "sm", children: state.mode === "replace" ? [findField, replaceField] : [findField] });
     let found = 0;
-    const sync = () => { apply.setLabel(state.replace === "" ? "Remove everywhere" : "Replace everywhere"); apply.setDisabled(state.mode !== "replace" || !found); };
+    const sync = () => { win.setFooter({ actions: state.mode === "replace" ? [apply] : [] }); apply.setLabel(state.replace === "" ? "Remove everywhere" : "Replace everywhere"); apply.setDisabled(state.mode !== "replace" || !found); };
     const note = (text) => { found = 0; results.set([c.hint.default({ text })]); sync(); };
 
     async function look() {
@@ -98,14 +99,13 @@ export function shortcuts(app, own) {
       results,
     ] }) });
     apply = c.button.sm({ label: "Replace everywhere", tone: "primary", disabled: true, onClick: commit });
-    win.setFooter({ actions: [apply] });
     look();
   }
 
-  /** Export / import / new category / delete all. */
+  /** Export / import / delete all. */
   function tools(anchor, lib) {
     const did = (p) => p.then(draw).catch((err) => tell(err.message));
-    c.menu.dropdown({ anchor: anchor || app.dom.body, items: [{ id: "find", label: "Find and replace…", disabled: !(lib.shortcuts || []).length }, { id: "phrases", label: "Common phrases…", disabled: !(lib.shortcuts || []).length }, { separator: true }, { id: "export", label: "Export all…" }, { id: "import", label: "Import…" }, { id: "category", label: "New category…" }, { separator: true }, { id: "clear", label: "Delete all", danger: true, disabled: !(lib.shortcuts || []).length }],
+    c.menu.dropdown({ anchor: anchor || app.dom.body, items: [{ id: "find", label: "Find and replace…", disabled: !(lib.shortcuts || []).length }, { id: "phrases", label: "Common phrases…", disabled: !(lib.shortcuts || []).length }, { separator: true }, { id: "export", label: "Export all…" }, { id: "import", label: "Import…" }, { separator: true }, { id: "clear", label: "Delete all", danger: true, disabled: !(lib.shortcuts || []).length }],
       onPick: async (id) => {
         if (id === "find") return findWindow();
         if (id === "phrases") return phrasesWindow((phrase) => findWindow(phrase, "replace"));
@@ -121,25 +121,18 @@ export function shortcuts(app, own) {
           };
           return picked(await app.dom.pickFile(".json,application/json"));
         }
-        if (id === "category") {
-          const category = await c.modal.prompt({ title: "New category", label: "Category", confirmLabel: "Next" }).result;
-          if (!category || !category.trim()) return;
-          const sub = await c.modal.prompt({ title: "Sub-category", label: "Sub-category (optional)", confirmLabel: "Add" }).result;
-          if (sub === null || sub === undefined) return;
-          return did(app.api.addShortcutCategory(category.trim(), (sub || "").trim()));
-        }
-        if (await c.modal.dialogue({ title: "Delete all shortcuts", message: "Delete every shortcut in the library? Export first if you might want them back.", tone: "danger", confirmLabel: "Delete all" }).result) did(app.api.clearShortcuts());
+        if (await c.modal.dialogue({ title: "Delete all shortcuts", message: "Delete every shortcut and category in the library? Export first if you might want them back.", tone: "danger", confirmLabel: "Delete all" }).result) did(app.api.clearShortcuts());
       } });
   }
 
   function draw(lib) {
     if (!alive) return;
     const items = [...(lib.shortcuts || [])].sort((x, y) => (x.category || "").localeCompare(y.category || "") || x.name.localeCompare(y.name))       // by name: the pause mark in a label must not decide the order
-      .map((s) => ({ id: s.name, label: `${s.enabled ? "" : "⏸ "}${s.name}`, hint: s.triggers.join(", "), keywords: `${s.category} ${s.sub_category} ${s.replacements.join(" ")}`, group: s.category || "" }));
+      .map((s) => ({ id: s.name, label: `${s.enabled ? "" : "(off) "}${s.name}`, hint: s.triggers.join(", "), keywords: `${s.category} ${s.sub_category} ${s.replacements.join(" ")}`, group: s.category || "" }));
     const query = box ? box.query : "";                    // what was typed in the search box survives a save, a delete, an import
     box = c.filterList.md({ items, query, pinned: true, placeholder: "Search shortcuts", empty: "No shortcuts yet. Add one with + New.", onChange: (id) => edit((lib.shortcuts || []).find((s) => s.name === id)) });
     const sc = scrollParent(page.node), top = sc ? sc.scrollTop : 0;          // a save, a delete or an import redraws the page: it stays where it was
-    const more = c.button.sm({ label: "⋯", tone: "ghost", title: "Export, import, categories, delete all", onClick: () => tools(more.node, lib) });
+    const more = c.button.sm({ label: "⋯", tone: "ghost", title: "Find and replace, common phrases, export, import, delete all", onClick: () => tools(more.node, lib) });
     page.set([
       c.toolbar.default({ items: [c.label.section({ text: "Shortcuts" })], trailing: [c.button.sm({ label: "+ New", tone: "primary", onClick: () => edit(null) }), more] }),
       box,
@@ -147,6 +140,7 @@ export function shortcuts(app, own) {
     ]);
     if (sc && top) { sc.scrollTop = top; requestAnimationFrame(() => { sc.scrollTop = top; }); }
   }
+  page.set([loadState("Loading shortcuts from the backend…")]);
   app.api.shortcuts().then(draw).catch((err) => page.set([c.banner.warn({ text: `Could not load shortcuts: ${err.message}` })]));
   return page;
 }

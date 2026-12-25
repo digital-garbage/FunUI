@@ -8,6 +8,10 @@ belonging of one ("<Subject 1>'s hand") is. A thing named in most shots (or in t
 the first shot) is a constant, not a target. Sound text (music, score...) is left alone.
 """
 
+from contextlib import contextmanager
+from contextvars import ContextVar
+from importlib.util import find_spec
+
 import math
 import random
 import re
@@ -28,9 +32,10 @@ def _once(key, text):
 SHOT = re.compile(r"\[\s*Shot\s+(\d+)\s*\]", re.I)
 SUBJECT = re.compile(r"<\s*Subject\s*(\d+)\s*>", re.I)
 # A `<Subject N>` tag confuses the tagger ("Subject1 bites" reads as a noun); a real-looking
-# rare name parses like a person. Swapped in before tagging, swapped back after.
-NAMES = ("Mariel", "Tobias", "Odette", "Rurik", "Sabine", "Teodor", "Ilsa", "Corwin", "Yvette")
-STAND_IN = re.compile(r"\b(" + "|".join(NAMES) + r")\b")
+# rare name parses like a person. Swapped in before tagging, swapped back after; a name the
+# person's own text uses is never taken.
+NAMES = ("Mariel", "Tobias", "Odette", "Rurik", "Sabine", "Teodor", "Ilsa", "Corwin", "Yvette",
+         "Leopold", "Henrike", "Osric", "Maribel", "Anselm", "Roswitha", "Lucian", "Edda", "Florian")
 AUDIO = re.compile(r"\b(music|soundtrack|score|melody|instrumental|beat|bassline|synth|"
                    r"song|tempo|audio|ambient sound|sound of)\b", re.I)
 # H3's own vocabulary (VIDEO_PROMPT_WRITING_GUIDE_base_en.md): a shot opening "the camera cuts
@@ -43,17 +48,24 @@ _LEAD_PHRASE = (r"(?:(?:then|suddenly|next)[,\s]+)?(?:(?:the\s+)?(?:camera|shot|
                 r"\s+(?:to|into|in\s+on)\b")
 CUT = re.compile(r"\b(?:the\s+)?(?:camera|shot)\s+" + _CUT_VERB + r"\s+to\b", re.I)
 # Whether a shot ALREADY has a camera move. Words like tilt, roll, pull, push, arc, focus are
-# ordinary body movement ("tilts <Subject 1>'s head up and down", "pulls out a knife"), and
+# ordinary body movement ("tilts <Subject 1>'s head up and down", "pulls out an umbrella"), and
 # "the camera" is often only where someone is looking, so those count only when the CAMERA
 # does them, or when a sentence opens with the bare camera verb ("Pan right to reveal...").
 _CAMERA_VERBS = (r"(?:moves?|pushes|pulls|pans|tilts|zooms|tracks|follows|drifts|circles|orbits|"
                  r"rises|lowers|glides|sweeps|racks|arcs|dollies|trucks|rolls|rotates|holds|"
                  r"shakes|stays|remains|sways|slides|cranes|swings|reframes|widens|tightens|"
                  r"starts|begins|continues|lingers|settles|zoom|pan|tilt|push|pull)")
+_CAMERA_STATE = (r"(?:static|still|fixed|locked|stationary|steady|motionless|handheld|moving|panning|tilting|zooming|pushing|"
+                 r"pulling|tracking|following|drifting|circling|orbiting|rising|lowering|gliding|sweeping|racking|arcing|"
+                 r"rolling|rotating|shaking|swaying|sliding|craning|swinging|holding)")
 CAMERA = re.compile(
     r"\b(?:zoom(?:s|ed|ing)?\s+(?:in|out)|zoom-(?:in|out)|dolly|rack(?:s|ing)? focus|close-?up|"
     r"handheld|wide shot|wide-angle shot|tracking shot|crane shot|static shot|whip pan|"
-    r"camera shake)\b"
+    r"camera shake|locked-?\s?off|tripod (?:shot|camera)|on a tripod|(?:static|fixed|still|stationary|locked|moving) camera|"
+    r"(?:slow|quick|fast|smooth|gentle|steady|subtle)\s+(?:pan|tilt|zoom|dolly|push-?\s?in|pull-?\s?back)|"
+    r"(?:pan|tilt)\s+(?:left|right|across|up|down))\b"
+    r"|\bcamera\s+(?:is|was|stays|remains|keeps)\s+(?:\w+ly\s+|not\s+|still\s+)?" + _CAMERA_STATE + r"\b"
+    r"|\bcamera\s+(?:does\s+not|doesn['\u2019]t|never|barely|hardly)\s+mov"
     r"|\bcamera(?:'s)?\s+(?:\w+ly\s+)?" + _CAMERA_VERBS + r"\b"
     r"|\bcamera(?:'s)? (?:movement|motion|move)\b"
     r"|(?:^|[.!?]\s+)(?:slowly |quickly |smoothly )?(?:pan|tilt|truck|pedestal|arc|orbit|roll|"
@@ -96,17 +108,41 @@ POSSESSIVE_PRONOUNS = {"his", "her", "their", "its", "my", "your", "our"}
 
 _nlp = None
 _tried = False
+_load_error = "model unavailable"
+_report = ContextVar("camera_tagger", default=None)
+
+
+@contextmanager
+def tagger_report():
+    """Report only the path this rewrite used, without forcing a model load."""
+    status = {"tagger": "tagger not needed"}
+    token = _report.set(status)
+    try:
+        yield status
+    finally:
+        _report.reset(token)
+
+
+def _fallback_reason():
+    if find_spec("spacy") is None:
+        return "spaCy missing"
+    if find_spec("en_core_web_sm") is None:
+        return "en_core_web_sm missing"
+    return "camera add-on disabled or incompatible"
 
 
 def _say(what, error, effect):
     """One log line, once, when something falls back."""
-    _once(what, f"shot camera, {what}: {type(error).__name__}: {error} -- {effect}")
+    _once(what, f"Movement infusion, {what}: {type(error).__name__}: {error} -- {effect}")
 
 
 def _spacy():
     """The small English tagger, or None (said once) when it is not installed."""
-    global _nlp, _tried
-    if not addons.enabled("camera"):        # switched off, or never installed: word rules, quietly
+    global _nlp, _tried, _load_error
+    status = _report.get()
+    if not addons.enabled("camera"):
+        if status is not None:
+            status["tagger"] = f"word rules ({_fallback_reason()})"
         return None
     if not _tried:
         _tried = True
@@ -114,28 +150,40 @@ def _spacy():
             import spacy
             _nlp = spacy.load("en_core_web_sm")
         except Exception as e:  # noqa: BLE001
+            _load_error = f"spaCy load failed: {type(e).__name__}"
             if isinstance(e, ImportError):
                 fix = "spacy not installed, run `pip install spacy`"
             elif isinstance(e, OverflowError) and addons.preshed_broken():
+                _load_error = "preshed incompatible"
                 fix = f"the installed preshed breaks spaCy's model loading, run `pip install \"{addons.PRESHED_PIN}\"` and restart the backend"
             elif isinstance(e, OSError):
                 fix = "model missing, run `python -m spacy download en_core_web_sm`"
             else:
                 fix = "spaCy could not load its model (see the error above)"
             _say("spaCy tagger", e, f"simple word rules used; {fix}")
+    if status is not None:
+        status["tagger"] = "spaCy en_core_web_sm" if _nlp is not None else f"word rules ({_load_error})"
     return _nlp
 
 
+def _cast(text):
+    """-> (`text` with a name in place of every `<Subject N>`, {name: tag}): a subject keeps its name from shot to shot,
+    unless the person's own words use that name."""
+    free = [n for n in NAMES if not re.search(rf"\b{n}\b", text)] or list(NAMES)
+    names = {}
+    for number in sorted({int(m.group(1)) for m in SUBJECT.finditer(text)}):
+        usual = NAMES[(number - 1) % len(NAMES)]
+        left = [n for n in free if n not in names.values()] or free
+        names[number] = usual if usual in left else left[-1]
+    return SUBJECT.sub(lambda m: names[int(m.group(1))], text), {name: f"<Subject {number}>" for number, name in names.items()}
+
+
 def _hide(text):
-    return SUBJECT.sub(lambda m: NAMES[(int(m.group(1)) - 1) % len(NAMES)], text)
+    return _cast(text)[0]
 
 
-def _show(text):
-    return STAND_IN.sub(lambda m: f"<Subject {NAMES.index(m.group(1)) + 1}>", text)
-
-
-def _is_subject(text):
-    return bool(STAND_IN.fullmatch(re.sub(r"^(?:the\s+)", "", text.strip(), flags=re.I)))
+def _is_subject(text, cast):
+    return re.sub(r"^(?:the\s+)", "", text.strip(), flags=re.I) in cast
 
 
 def _split_sound(body):
@@ -196,7 +244,9 @@ def _resolve(lemma, text, owned, has_of, names):
 
 def candidates(picture):
     """[(lemma, phrase, owned, position, dep)] for the nouns of one shot's picture text."""
-    hidden = _hide(picture)
+    hidden, cast = _cast(picture)
+    shown = (lambda text: re.sub(r"\b(" + "|".join(cast) + r")\b", lambda m: cast[m.group(1)], text)) if cast else (lambda text: text)
+    people = {n for n in cast if re.search(rf"\b{n}\b", hidden)}
     nlp = _spacy()
     out = []
     if nlp is not None:
@@ -204,35 +254,101 @@ def candidates(picture):
         for chunk in doc.noun_chunks:
             root = chunk.root
             prev = doc[root.i - 1] if root.i else None
-            if prev is not None and STAND_IN.fullmatch(prev.text) and prev.dep_ != "poss":
+            if prev is not None and prev.text in cast and prev.dep_ != "poss":
                 continue                      # "<Subject 1> laughs": the tagger misread a verb
-            if root.pos_ in ("PRON", "NUM") or _is_subject(chunk.text):
+            if root.pos_ in ("PRON", "NUM") or _is_subject(chunk.text, cast):
                 continue
             lemma = root.lemma_.lower()
             if root.dep_ == "pobj" and root.head.lower_ == "of":
                 continue                      # "a glass of wine": the glass is the thing
             text, owned, has_of = _phrase(root)
-            if _is_subject(text) or lemma in GENERIC or STAND_IN.fullmatch(root.text):
+            if _is_subject(text, cast) or lemma in GENERIC or root.text in cast:
                 continue
-            whole = _resolve(lemma, text, owned, has_of, set(STAND_IN.findall(hidden)))
+            start = next(t for t in doc[chunk.start:root.i + 1] if text.startswith(t.text)) if text else root
+            if start.is_sent_start and start.pos_ != "PROPN":
+                text = text[:1].lower() + text[1:]          # "Red lips ..." opens a sentence there, not here
+            whole = _resolve(lemma, text, owned, has_of, people)
             if whole is None:
                 continue
             dep, head = root.dep_, root
             while dep == "conj" and head.head is not head:      # "a banana and a cherry": both objects
                 head = head.head
                 dep = head.dep_
-            out.append((lemma, whole[0], whole[1], chunk.start, dep))
+            out.append((lemma, shown(whole[0]), whole[1], chunk.start, dep))
         return out
-    for m in re.finditer(rf"(?:({'|'.join(NAMES)})'s|\b(his|her|their|the|a|an))\s+((?:\w+\s+)?\w+)",
-                         hidden, re.I):
-        words = m.group(3).split()
-        lemma = words[-1].lower().rstrip("s") if words[-1].lower() not in PARTS else words[-1].lower()
-        if lemma in GENERIC:
+    for m in re.finditer(r"\b(?:(?!(?:It|He|She|That|This|There|Here|What|Who|Where|Let|One)\b)([A-Z]\w+)['\u2019]s"
+                         r"|((?i:his|her|their|the|a|an)))\s+(?=((?:[\w-]+\s+){0,7}[\w-]+))", hidden):
+        following = m.group(3).split()
+        words = _plain_phrase(following[:4])
+        if not words:
             continue
-        owner = m.group(1) or (m.group(2) if (m.group(2) or "").lower() in POSSESSIVE_PRONOUNS else "")
+        head = words[-1].lower()
+        lemma = head if head in PARTS or head.endswith(("ss", "us", "is")) else head.removesuffix("s")
+        if lemma in GENERIC or words[-1] in cast:
+            continue
+        owner = m.group(1) or (m.group(2).lower() if (m.group(2) or "").lower() in POSSESSIVE_PRONOUNS else "")
         text = (f"{owner}'s " if m.group(1) else f"{owner} " if owner else "") + " ".join(words)
-        out.append((lemma, text.strip(), bool(owner), m.start(), "obj"))
+        rest = following[len(words):]
+        belongs = _plain_phrase(rest[2 if rest[1].lower() in DETERMINERS | POSSESSIVE_PRONOUNS else 1:]) if len(rest) > 1 and rest[0].lower() == "of" else []
+        if belongs:                                            # "the base of the lamp", "a glass of wine"
+            text += " " + " ".join(rest[:rest.index(belongs[0]) + len(belongs)])
+        whole = _resolve(lemma, text.strip(), bool(owner), bool(belongs), people)
+        if whole is None or re.search(r"\bof\s+(?:the\s+|an?\s+)?$", hidden[:m.end()].rstrip() + " ", re.I):
+            continue                                           # the lamp in "the base of the lamp" is part of that name
+        out.append((lemma, shown(whole[0]), whole[1], m.start(), "obj"))
     return out
+
+
+# The word rules know no grammar, so they keep only what is safe to name: the describing words they know, the word after
+# them, and one more when it cannot be a verb. "a woman opens the door" gives "woman" and "door", never "woman opens".
+_DESCRIBING = frozenset("""red blue green yellow orange purple pink brown black white grey gray golden gold silver dark bright pale
+big small large little tiny huge giant long short tall wide narrow thick thin deep high low heavy old new young ancient modern
+hot cold warm cool wet dry soft hard smooth rough sharp round square flat empty full open closed broken frozen wooden woolen
+metal glass stone brick paper plastic leather silk cotton velvet marble steel iron copper lone single distant nearby near far
+beautiful pretty elegant quiet calm loud wild strange simple plain rich poor clean clear fresh raw ripe rare gentle proud
+left right upper lower inner outer front back own other same whole half first second third last next main few several many two three four
+electric antique vintage rustic exotic oval vast slim slender sleek neon crystal royal rural urban modest fine good bad great""".split())
+_NOT_DESCRIBING_Y = frozenset("""city body baby lady story key boy toy sky day way tray valley alley balcony lobby gallery library
+factory bakery pony puppy kitty bunny butterfly berry cherry strawberry candy jelly honey money monkey donkey turkey lorry trolley
+chimney storey country county sea-bay bay quay jay ray clay play spray belly entry pantry army navy enemy family galaxy party""".split())
+_NOT_DESCRIBING_ING = frozenset("""ring king wing string spring swing building ceiling morning evening clothing painting drawing
+railing awning wedding opening clearing landing crossing sling thing lightning lining earring stocking pudding dumpling duckling""".split())
+_NOT_DESCRIBING_ED = frozenset("bed shed sled seed weed reed steed".split())
+_FUNCTION = frozenset("""and or but nor so yet for with without from into onto over under in on at by of off out up down to toward towards
+through across along around behind beside besides between beyond before after above below near against among inside outside upon within
+while as when where who whose which that this these those then than there here if because until since is are was were be been being am
+has have had do does did can could will would shall should may might must not no very too also just only still again now slowly his her
+their its my your our the a an he she it they we you i him them us one all both each every some any""".split())
+_VERBS = frozenset("""sit stand walk run lie lay look watch hold open close turn move fall rise fly swim dance sing play jump climb
+lean reach pull push throw catch drop pick eat drink sleep wake talk speak smile laugh cry wave nod shake glow shine burn melt float
+drift drive ride sail land sink spin roll slide bend kneel wait stop start begin keep stay leave enter come go get take put make let
+sat stood lay ran fell rose flew swam sang held threw caught ate drank slept woke spoke shone drove rode sank spun slid bent knelt
+began kept left came went got took made swung hung hang""".split())
+
+
+def _describes(word):
+    w = word.lower()
+    return (w in _DESCRIBING or (w.endswith(("ful", "ous", "less")) and len(w) > 5) or (w.endswith("y") and len(w) > 3 and w not in _NOT_DESCRIBING_Y)
+            or (w.endswith("ing") and len(w) > 4 and w not in _NOT_DESCRIBING_ING) or (w.endswith("ed") and len(w) > 3 and w not in _NOT_DESCRIBING_ED))
+
+
+def _plain_phrase(words):
+    """The words after an article that surely name one thing, or [] when they do not."""
+    kept = []
+    for n, word in enumerate(words):
+        w = word.lower()
+        if w in _FUNCTION:
+            break
+        if _describes(w) and w not in PARTS and n + 1 < len(words) and words[n + 1].lower() not in _FUNCTION:
+            kept.append(word)
+            continue
+        kept.append(word)
+        after = words[n + 1].lower() if n + 1 < len(words) else ""
+        if (after and w not in PARTS and after not in _FUNCTION and after not in _VERBS and not _describes(after)
+                and (not after.endswith("s") or after.endswith(("ss", "us", "is")))):
+            kept.append(words[n + 1])                          # "coffee cup", "garden gate"
+        return kept
+    return []
 
 
 def _content_amods(root):
@@ -367,9 +483,9 @@ def _score(c, prior=None):
 
 
 def _name(c):
-    """The phrase of candidate `c` as it reads in the prompt, tags restored, with an article."""
-    text = _show(c[1])
-    if not re.match(r"(?:the|a|an|<Subject|his|her|their)\b", text, re.I) and "'s " not in text:
+    """The phrase of candidate `c` as it reads in the prompt, with an article unless it is somebody's or a name."""
+    text = c[1]
+    if not re.match(r"(?:the|a|an|<Subject|his|her|their)\b", text, re.I) and "'s " not in text and not text[:1].isupper():
         text = "the " + text
     return text
 
@@ -584,7 +700,7 @@ def _infused(picture, taken, bank, rng):
     if not options:
         return None
     lemma = rng.choices([o[0] for o in options], weights=[o[1] for o in options])[0]
-    whole = _resolve(lemma, lemma, False, False, set(STAND_IN.findall(_hide(picture))))
+    whole = _resolve(lemma, lemma, False, False, set(_cast(picture)[1].values()))
     text, owned = whole if whole else (lemma, False)
     return (lemma, text, owned, 0, "dobj")
 
@@ -843,7 +959,7 @@ def add_shot_cuts(text, seconds, seed=0, chance=0.5, pieces=(), transition=0.0, 
 # A shortcut boundary inside a shot that is NOT cut can move the camera instead: one continuous
 # take, the actions follow on, the camera travels to what the next action is about. A reframe
 # moves the camera and, when what follows has something new, changes the focus; the view may
-# turn or stay ("What matters is focus change and movement"). Only `chance` decides whether a
+# turn or stay: what counts is the change of focus and the movement. Only `chance` decides whether a
 # boundary reframes: 1.0 is every boundary. Run after the cuts, so the boundaries
 # left are exactly the ones that were kept whole.
 REFRAMES = ("Without a cut, the camera pans over to {x}{view}.",
@@ -926,8 +1042,8 @@ def add_reframes(text, seed=0, chance=0.5, pieces=(), stats=None, arms=None, inf
 
 
 # ── views ───────────────────────────────────────────────────────────────────────────
-# Chosen, not detected: a prompt seldom says which view it wants. The user's own trusted
-# wording, verbatim. Shot 1 is skipped: it may sit on a reference image or a pinned first
+# Chosen, not detected: a prompt seldom says which view it wants. These phrases
+# are used exactly as written. Shot 1 is skipped: it may sit on a reference image or a pinned first
 # frame, which a new view would contradict; every later shot starts on a new angle anyway.
 VIEWS = ("POV view", "POV view from above", "POV view from below", "Side view",
          "View from above", "View from below", "View from behind", "Front view")

@@ -5,24 +5,29 @@
 // flick toward the wedge you already know the position of, release. The muscle
 // memory is the feature -- the same choice always lives at the same angle.
 //
-// One GEOMETRY object per variant drives the drawn wedges, the label placement,
+// Only the icons sit on the ring, and the middle names the one pointed at: the
+// wheel stays one small size, however many choices it has and however long their
+// names are.
+//
+// One GEOMETRY object per variant drives the drawn wedges, the icon placement,
 // the hub and the hit test, so what you see and what you can hit cannot drift
 // apart.
 
 import { define } from "../internals/register.js";
 import { el, svg } from "../internals/el.js";
+import { glyphNode } from "../internals/icons.js";
 import { mount, unmount } from "../internals/portal.js";
 import { claimFor } from "../internals/zlayer.js";
 import { push } from "../internals/dismiss.js";
 
-const MIN = 2;
+const MIN = 1;
 const MAX = 12;
 
 /** The full circle, opened wherever the pointer is. */
 export const FULL = {
-  size: 240,
-  rIn: 42, rOut: 117, rLabel: 80,
-  hub: { r: 42, x: 0, y: 0 },
+  size: 236,
+  rIn: 48, rOut: 115, rIcon: 84,
+  hub: { r: 48, x: 0, y: 0 },
 };
 
 /**
@@ -34,9 +39,9 @@ export const FULL = {
  * hub so the two never overlap.
  */
 export const HALF = {
-  size: 300,
-  rIn: 84, rOut: 147, rLabel: 115,
-  hub: { r: 40, x: 0, y: 0 },              // x/y filled in per edge, below
+  size: 332,
+  rIn: 98, rOut: 163, rIcon: 132,
+  hub: { r: 48, x: 0, y: 0 },              // x/y filled in per edge, below
 };
 
 // Which half faces inward from each edge, where a panel pinned there sits, and
@@ -47,6 +52,14 @@ export const EDGES = {
   left:   { startDeg: 0,   spanDeg: 180, inward: [1, 0],  anchor: (w, h, at) => [0, at ?? h / 2] },
   bottom: { startDeg: 270, spanDeg: 180, inward: [0, -1], anchor: (w, h, at) => [at ?? w / 2, h] },
   top:    { startDeg: 90,  spanDeg: 180, inward: [0, 1],  anchor: (w, h, at) => [at ?? w / 2, 0] },
+};
+
+//: A wheel keeps this far from the edges of the window.
+const EDGE_GAP = 6;
+/** `at`, moved just enough that `radius` around it stays inside a window of this length (the middle when it is too small for that). */
+const within = (at, radius, length) => {
+  const least = radius + EDGE_GAP;
+  return length < least * 2 ? length / 2 : Math.min(Math.max(at, least), length - least);
 };
 
 const point = (cx, cy, radius, degrees) => {
@@ -108,7 +121,7 @@ export function wedgePath(index, count, geo = {}) {
   const cy = size / 2;
   const slice = spanDeg / count;
   const start = startDeg + index * slice;
-  const end = start + slice;
+  const end = start + Math.min(slice, 359.9);          // a full turn has no arc to draw: it starts where it ends
   const largeArc = slice > 180 ? 1 : 0;
 
   const [x1, y1] = point(cx, cy, rOut, start);
@@ -126,70 +139,62 @@ function buildWheel({ items, onPick, onClose, geo, recentre, cancelOnCentre, cls
     throw new RangeError(`A picker takes ${MIN}-${MAX} items; got ${items.length}. More than that and nobody can aim.`);
   }
 
-  const { size } = geo;
-  const centre = recentre();
+  const { size } = geo, slice = geo.spanDeg / items.length;
+  const centre = { x: 0, y: 0 };
+  const opened = recentre(0);                           // where it was asked to open, before it is moved to fit the window
 
   const node = el("div", { cls, attrs: { role: "menu", "aria-label": "Quick pick" } });
   const layer = claimFor("popover", node);
-  node.style.width = `${size}px`;
-  node.style.height = `${size}px`;
-
-  const place = () => {
-    node.style.left = `${centre.x - size / 2}px`;
-    node.style.top = `${centre.y - size / 2}px`;
-  };
-  place();
 
   let active = -1;
 
-  // The wedges are drawn behind the labels, so the highlight is the pickable
+  // The wedges are drawn behind the icons, so the highlight is the pickable
   // region itself rather than a box around some text.
-  const canvas = svg("svg", { class: "cx-wheel-canvas", viewBox: `0 0 ${size} ${size}`,
-                              width: size, height: size, "aria-hidden": "true" });
-  const shapes = items.map((_, i) => {
+  const canvas = svg("svg", { class: "cx-wheel-canvas", "aria-hidden": "true", viewBox: `0 0 ${size} ${size}`, width: size, height: size });
+  const shapes = items.map((_item, i) => {
     const path = svg("path", { class: "cx-wheel-wedge", d: wedgePath(i, items.length, geo) });
     canvas.append(path);
     return path;
   });
   node.append(canvas);
 
-  const slice = geo.spanDeg / items.length;
   const wedges = items.map((item, i) => {
-    const angle = geo.startDeg + slice * (i + 0.5);
     const wedge = el("button", {
       cls: ["cx-wheel-item", "cx-focusable"],
-      attrs: { type: "button", role: "menuitem", title: item.label },
-      children: [
-        item.icon ? el("span", { cls: "cx-wheel-icon", text: item.icon, attrs: { "aria-hidden": "true" } }) : null,
-        el("span", { cls: "cx-wheel-label", text: item.label }),
-      ].filter(Boolean),
+      attrs: { type: "button", role: "menuitem", "aria-label": item.label },       // no tooltip: the middle says the name, and a tooltip would cover the neighbours
+      children: item.icon ? glyphNode(item.icon, "cx-wheel-icon") : el("span", { cls: "cx-wheel-label", text: item.label }),
     });
-    // Placed on a circle rather than drawn as a pie slice: a round label that
-    // stays upright is far easier to read than text bent around a wedge.
-    const [lx, ly] = point(size / 2, size / 2, geo.rLabel, angle);
-    wedge.style.left = `${lx}px`;
-    wedge.style.top = `${ly}px`;
+    const [x, y] = point(size / 2, size / 2, geo.rIcon, geo.startDeg + slice * (i + 0.5));
+    Object.assign(wedge.style, { left: `${x}px`, top: `${y}px` });
     wedge.addEventListener("click", () => commit(i));
     node.append(wedge);
     return wedge;
   });
 
-  // A glyph, not a sentence: the hub is small and round, and wrapped text in a
-  // circle reads badly at any size. The label survives as the accessible name.
+  // The middle always says what letting go would do: the name of the choice
+  // pointed at, or the cross with "Cancel".
   const hub = el("div", {
     cls: "cx-wheel-hub",
-    attrs: cancelOnCentre ? { role: "img", "aria-label": hubText, title: hubText } : { "aria-hidden": "true" },
-    children: cancelOnCentre ? el("span", { cls: "cx-wheel-hub-glyph", text: "✕" }) : null,
+    attrs: cancelOnCentre ? { role: "img", "aria-label": hubText } : { "aria-hidden": "true" },
+    children: cancelOnCentre ? el("span", { cls: "cx-wheel-hub-glyph", children: glyphNode("close", "cx-btn-icon") }) : null,
   });
-  hub.style.width = `${geo.hub.r * 2}px`;
-  hub.style.height = `${geo.hub.r * 2}px`;
-  hub.style.left = `${size / 2 + geo.hub.x}px`;
-  hub.style.top = `${size / 2 + geo.hub.y}px`;
+  const hubName = el("span", { cls: "cx-wheel-hub-name", attrs: { "aria-hidden": "true" }, text: cancelOnCentre ? "Cancel" : "" });
+  Object.assign(hub.style, { width: `${geo.hub.r * 2}px`, height: `${geo.hub.r * 2}px`, left: `${size / 2 + geo.hub.x}px`, top: `${size / 2 + geo.hub.y}px` });
+  Object.assign(node.style, { width: `${size}px`, height: `${size}px` });
+  hub.append(hubName);
   if (cancelOnCentre) hub.addEventListener("click", () => commit(-1));      // the cross is a button too, not only a release target
   node.append(hub);
 
+  function layout() {
+    Object.assign(centre, recentre(size / 2));
+    node.style.left = `${centre.x - size / 2}px`;
+    node.style.top = `${centre.y - size / 2}px`;
+  }
+
   function highlight(index) {
     active = index;
+    hubName.textContent = index >= 0 ? items[index].label : cancelOnCentre ? "Cancel" : "";
+    hub.classList.toggle("cx-named", index >= 0);
     wedges.forEach((w, i) => w.classList.toggle("cx-on", i === index));
     shapes.forEach((sh, i) => sh.classList.toggle("cx-on", i === index));
     hub.classList.toggle("cx-on", index === -1);
@@ -207,14 +212,20 @@ function buildWheel({ items, onPick, onClose, geo, recentre, cancelOnCentre, cls
   // pointerup to this listener, at wherever the opening control happened to be
   // -- which committed whatever wedge that direction pointed at, instantly.
   // Requiring a pointermove first means a release only counts once the pointer
-  // has actually gone somewhere.
+  // has actually gone somewhere. A wheel moved in from the window's edge opens
+  // with the pointer already on a wedge, so there a twitch does not count.
   let armed = false;
 
   const at = (event) => sectorInArc(
     event.clientX - centre.x, event.clientY - centre.y, items.length,
     { ...geo, hubX: geo.hub.x, hubY: geo.hub.y, hubR: cancelOnCentre ? geo.hub.r : 0 });
 
-  const onMove = (event) => { armed = true; highlight(at(event)); };
+  const onMove = (event) => {
+    const moved = opened.x !== centre.x || opened.y !== centre.y;
+    if (!armed && moved && Math.hypot(event.clientX - opened.x, event.clientY - opened.y) < 8) return;
+    armed = true;
+    highlight(at(event));
+  };
   const onUp = (event) => {
     if (!armed) return;
     armed = false;
@@ -226,10 +237,7 @@ function buildWheel({ items, onPick, onClose, geo, recentre, cancelOnCentre, cls
   // An edge panel is pinned to an edge, so the edge moving is the one thing it
   // must follow. Without this it keeps the pixel position it opened at and
   // drifts into the middle of the window on a resize.
-  const onResize = () => {
-    Object.assign(centre, recentre());
-    place();
-  };
+  const onResize = () => layout();
   window.addEventListener("resize", onResize);
   // visualViewport covers what window.resize misses: pinch-zoom, and mobile
   // browser chrome sliding in and out, both of which move the edge without
@@ -251,6 +259,7 @@ function buildWheel({ items, onPick, onClose, geo, recentre, cancelOnCentre, cls
   };
 
   mount(node);
+  layout();
   window.addEventListener("pointermove", onMove);
   window.addEventListener("pointerup", onUp);
   window.addEventListener("keydown", onKeyDown);
@@ -288,9 +297,9 @@ define("wheel", "picker", ({ items = [], onPick, onClose, x, y, cancelOnCentre =
     cls: "cx-wheel",
     hubText: "Release here to cancel",
     geo: { ...FULL, startDeg: -(360 / Math.max(items.length, 1)) / 2, spanDeg: 360 },
-    recentre: () => ({
-      x: x ?? Math.round(window.innerWidth / 2),
-      y: y ?? Math.round(window.innerHeight / 2),
+    recentre: (radius) => ({
+      x: within(x ?? Math.round(window.innerWidth / 2), radius, window.innerWidth),
+      y: within(y ?? Math.round(window.innerHeight / 2), radius, window.innerHeight),
     }),
   }));
 
@@ -324,9 +333,9 @@ define("wheel", "half", ({ items = [], edge = "right", at, onPick, onClose, canc
     cls: `cx-wheel cx-wheel-half cx-wheel-${edge}`,
     hubText: "Release here to cancel",
     geo,
-    recentre: () => {
+    recentre: (radius) => {
       const [cx, cy] = spec.anchor(window.innerWidth, window.innerHeight, at);
-      return { x: cx, y: cy };
+      return ix ? { x: cx, y: within(cy, radius, window.innerHeight) } : { x: within(cx, radius, window.innerWidth), y: cy };
     },
   });
 });

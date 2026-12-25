@@ -36,10 +36,16 @@ test("a clip whose render is not one of its takes cannot be stepped", () => {
 
 test("a take made at another length plays at its own", () => {
   const p = proj();
+  p.scenes.pop();
   p.scene_renders.a.durationSec = 4;
   p.scene_variants.a[1].secs = 2.5;
   stepTake(p, p.scenes[0], -1);
   assert.equal(p.scene_renders.a.durationSec, 2.5);
+  const cut = Object.assign(proj(), { num_frames_per_scene: 50, frame_rate: 25 });          // a part of a split scene is not as long as the whole video
+  cut.scene_renders.b.durationSec = 2;
+  cut.scene_variants.a[1].secs = 9;
+  stepTake(cut, cut.scenes[0], -1);
+  assert.equal(cut.scene_renders.b.durationSec, 2);
 });
 
 test("any take can be picked by its number; the one already showing and numbers out of range do nothing", async () => {
@@ -51,4 +57,23 @@ test("any take can be picked by its number; the one already showing and numbers 
   assert.equal(p.scene_renders.a.media.filename, "1.mp4");
   assert.equal(p.scenes[0].rating, "1");
   assert.deepEqual(p.scenes[0].rated, { text: "then", at: 1 });
+});
+
+test("a take from before runs had ids is found by its file, not taken for the one it replaced", () => {
+  const take = (n, promptId) => ({ media: { filename: `${n}.mp4` }, ...(promptId ? { promptId } : {}), rating: "" });
+  const p = { scenes: [{ id: "s" }], scene_renders: { s: { media: { filename: "B.mp4" }, promptId: "pB" } }, scene_variants: { s: [take("A"), take("B", "pB")] } };
+  assert.equal(stepTake(p, p.scenes[0], -1), true);
+  assert.equal(takesOf(p, p.scenes[0]).at, 0);
+  p.scenes[0].rating = "liked";
+  assert.equal(stepTake(p, p.scenes[0], 1), true);
+  assert.deepEqual(p.scene_variants.s.map((t) => t.rating), ["liked", ""]);
+});
+
+test("a video listed twice counts once, so every take after it can be reached", () => {
+  const p = proj(), first = p.scene_variants.a[0];
+  p.scene_variants.a.push({ ...first, rating: "" }, { ...first, rating: "" }, { media: { filename: "4.mp4" }, promptId: "p4", rating: "" });
+  assert.equal(takesOf(p, p.scenes[0]).list.length, 4);
+  assert.equal(stepTake(p, p.scenes[0], 1), true);
+  assert.equal(p.scene_renders.a.media.filename, "4.mp4");
+  assert.equal(takesOf(p, p.scenes[0]).at, 3);
 });

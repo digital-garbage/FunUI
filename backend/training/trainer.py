@@ -28,16 +28,18 @@ log = logging.getLogger(__name__)
 MAX_ITEMS = 5000
 DEFAULTS = {
     "name": "funui_lora", "steps": 500, "learning_rate": 0.0001, "rank": 16, "algorithm": "LoRA", "optimizer": "AdamW", "loss": "MSE",
-    "batch_size": 1, "grad_accumulation": 1, "resolution": 512, "aspect_buckets": False, "frames": 33, "fps": 0.0, "start": "start",
-    "trigger": "", "postfix": "", "seed": 0, "training_dtype": "bf16", "lora_dtype": "bf16", "gradient_checkpointing": True,
-    "offloading": False, "bypass": False, "swap_blocks": 0, "preview_every": 0, "save_every": 0, "resume": "", "text_precision": "",
+    "grad_accumulation": 1, "resolution": 512, "frames": 33, "fps": 0.0, "start": "start",
+    "trigger": "", "postfix": "", "seed": 0, "lora_dtype": "bf16", "gradient_checkpointing": True,
+    "swap_blocks": 0, "preview_every": 0, "save_every": 0, "resume": "", "text_precision": "",
 }
-RANGES = {"steps": (1, 100000), "learning_rate": (1e-7, 1.0), "rank": (1, 128), "batch_size": (1, 64), "grad_accumulation": (1, 256),
+RANGES = {"steps": (1, 100000), "learning_rate": (1e-7, 1.0), "rank": (1, 128), "grad_accumulation": (1, 256),
           "resolution": (64, 2048), "frames": (1, 1025), "fps": (0.0, 120.0), "swap_blocks": (0, 128), "preview_every": (0, 100000),
           "save_every": (0, 100000)}
-CHOICES = {"start": ("start", "middle"), "training_dtype": ("bf16", "fp32", "none"), "lora_dtype": ("bf16", "fp32"),
+CHOICES = {"start": ("start", "middle"), "lora_dtype": ("bf16", "fp32"),
            "optimizer": tuple(L.OPTIMIZERS), "loss": tuple(L.LOSSES), "algorithm": ("LoRA", "LoHa", "LoKr", "OFT")}
-FLAGS = ("aspect_buckets", "gradient_checkpointing", "offloading", "bypass")
+MAX_SEED = 2 ** 53 - 1          # what the page can hold as a whole number
+MAX_NAME = 200                  # bytes: a file name holds 255, and "_step100000_2.safetensors.part" has to fit behind it
+FLAGS = ("gradient_checkpointing",)
 TEXTS = ("name", "trigger", "postfix", "resume", "text_precision")
 
 
@@ -75,7 +77,7 @@ class _Control:
 def settings_of(raw) -> dict:
     """The settings, checked: a value out of range is refused by name, never quietly swapped."""
     given = dict(raw or {}) if isinstance(raw, dict) else {}
-    unknown = sorted(set(given) - set(DEFAULTS) - {"use", "preset", "preview_strength"})
+    unknown = sorted(set(given) - set(DEFAULTS) - {"use", "preview_strength"})
     if unknown:
         raise TrainError(f"There is no training setting {unknown[0]!r}.")
     out = dict(DEFAULTS)
@@ -96,8 +98,8 @@ def settings_of(raw) -> dict:
             if v != int(v):
                 raise TrainError(f"{key} must be a whole number.")
             out[key] = int(v)
-    if isinstance(out["seed"], bool) or not isinstance(out["seed"], int) or out["seed"] < 0:
-        raise TrainError("seed must be a whole number, 0 or more.")
+    if isinstance(out["seed"], bool) or not isinstance(out["seed"], int) or not 0 <= out["seed"] <= MAX_SEED:
+        raise TrainError(f"seed must be a whole number from 0 to {MAX_SEED}.")
     for key, options in CHOICES.items():
         if out[key] not in options:
             raise TrainError(f"{key} is one of {', '.join(options)}.")
@@ -105,6 +107,10 @@ def settings_of(raw) -> dict:
         raise TrainError("text_precision is fp32, bf16 or fp16.")
     if not out["name"].strip():
         raise TrainError("Give the LoRA a name.")
+    if len(L.safe_stem(out["name"]).encode("utf-8")) > MAX_NAME:
+        raise TrainError("The name of the LoRA is too long for a file. Make it shorter.")
+    if out["algorithm"] == "OFT" and out["rank"] < 2:
+        raise TrainError("OFT needs a rank of 2 or more: with 1 it cannot change the model.")
     return out
 
 
@@ -131,10 +137,11 @@ class Trainer:
     def __init__(self, runner, assets, library, state: Path):
         self.runner, self.assets, self.library = runner, assets, library
         self.root = Path(state) / "train"
-        self.book = RunBook(self.root / "runs")
         self.checkpoints = self.root / "checkpoints"
+        self.book = RunBook(self.root / "runs", resumable=lambda run: L.has_checkpoint(self.checkpoints, run))
         self.cache = self.root / "cache"
         self.lock = threading.Lock()
+        self.closed = lambda: ""                  # why nothing may start now (the server is restarting), set by the server
         self.thread = None
         self.loras = Path(library.own) / "loras"
 
@@ -155,8 +162,8 @@ class Trainer:
                 "state": self.book.state(), "loras": str(self.loras)}
 
     # --- checking a request
-    def check(self, request) -> tuple:
-        """-> (module, settings, items). Raises TrainError saying what to fix."""
+    def check_settings(self, request) -> tuple:
+        """-> (module, settings): all that can be told before the set's files are here. Raises TrainError saying what to fix."""
         if not isinstance(request, dict):
             raise TrainError("A training request is an object.")
         model = request.get("model") if isinstance(request.get("model"), dict) else {}
@@ -174,6 +181,11 @@ class Trainer:
         problems += Facts(module).problems(cfg)
         if problems:
             raise TrainError("; ".join(problems[:4]))
+        return module, cfg
+
+    def check(self, request) -> tuple:
+        """-> (module, settings, items). Raises TrainError saying what to fix."""
+        module, cfg = self.check_settings(request)
         items = request.get("items")
         if not isinstance(items, list) or not items:
             raise TrainError("The training set has nothing in it to learn from.")
@@ -197,6 +209,9 @@ class Trainer:
     def start(self, request) -> str:
         """Check the request and begin. Returns the run's id. Raises TrainError."""
         module, cfg, items = self.check(request)
+        closed = self.closed()
+        if closed:
+            raise TrainError(closed)
         with self.lock:
             if self.thread is not None and self.thread.is_alive() and self.book.state() in ("paused", "done", "stopped", "error"):
                 self.thread.join(15)                       # the record says it is over; the thread is only letting go of the card
@@ -204,6 +219,9 @@ class Trainer:
                 raise TrainError("A training run is going on already. Wait for it, or stop it first.")
             if self.book.state() in ("training", "previewing"):
                 raise TrainError("A training run is going on already. Wait for it, or stop it first.")
+            now = self.book.snapshot()
+            if now["state"] == "paused" and now["run"] != cfg["resume"]:
+                raise TrainError(f"The training of {now['name']} is paused at step {now['step']}. Carry it on or stop it first.")
             resume = None
             if cfg["resume"]:
                 try:
@@ -213,11 +231,28 @@ class Trainer:
                     if now["run"] == cfg["resume"] and now["state"] in ("done", "training"):
                         return cfg["resume"]                 # a second request to carry on a run that already went on: the first one stands
                     raise TrainError(str(exc)) from None
+                made = resume.get("made") or {}
+                if any(k in made and made[k] != cfg[k] for k in ("algorithm", "rank")):       # known now, not after the models are loaded
+                    raise TrainError(f"This training was begun with {made.get('algorithm')}, rank {made.get('rank')}, and can only be carried on with the same. "
+                                     "Set them back in the Train step, or stop this training and start a new one.")
             run = self.book.begin(str(request.get("set") or ""), cfg["name"], cfg["steps"], cfg,
                                   {"run": cfg["resume"], "loss": resume["loss"], "times": resume.get("times"), "seconds": resume.get("seconds")} if resume else None)
             self.thread = threading.Thread(target=self._work, args=(module, request, cfg, items, run, resume), daemon=True, name="funui-train")
             self.thread.start()
         return run
+
+    def busy(self) -> bool:
+        """Whether a run is going on (a paused one holds nothing: its state is on disk)."""
+        return self.book.state() == "training"
+
+    def set_aside(self, wait: float = 30.0) -> bool:
+        """Pause a run that is going on, so it can be carried on after a restart; one that has not learned a step yet simply ends.
+        False when it did neither in time and has no earlier pause to go back to."""
+        self.pause() if self.book.losses() else self.stop()
+        end = time.monotonic() + wait
+        while self.busy() and time.monotonic() < end:
+            time.sleep(0.1)
+        return not self.busy() or self.book.waiting.is_file()
 
     def pause(self) -> bool:
         return self.book.request_pause()
@@ -227,16 +262,17 @@ class Trainer:
         now = self.book.snapshot()
         stopped = self.book.request_stop()
         if stopped and was_paused:
-            self.discard(now["run"], now["name"])
+            self.discard(now["run"])
         return stopped
 
-    def discard(self, run: str, name: str) -> None:
+    def discard(self, run: str) -> None:
         """A run that is over keeps neither its saved state nor its preview file."""
         L.forget_checkpoint(self.checkpoints, run)
-        try:
-            (self.loras / f"{L.safe_stem(str(name).removesuffix('_preview'))}_preview.safetensors").unlink()
-        except OSError:
-            pass
+        for path in L.previews_of(self.loras, run):
+            try:
+                path.unlink()
+            except OSError:
+                pass
         self._rescan()
 
     def forget(self, run: str) -> bool:
@@ -247,19 +283,12 @@ class Trainer:
 
     def files_of(self, record) -> list:
         """The files a run left in the loras folder: its finished LoRA, the copies saved along the way (name_stepN) and its preview."""
-        import re
-        name = (record or {}).get("name") or ""
-        stem = L.safe_stem(name)
-        pattern = re.compile(rf"{re.escape(stem)}_(step(\d+)|preview)(_\d+)?\.safetensors")
-        try:
-            found = {p.name for p in self.loras.iterdir() if p.is_file() and pattern.fullmatch(p.name)}
-        except OSError:
-            found = set()
-        final = (record or {}).get("lora") or ""
+        record = record or {}
+        found = L.copies_of(self.loras, record.get("run") or "", L.safe_stem(record.get("name") or ""))
+        final = record.get("lora") or ""
         if final and (self.loras / final).is_file():
-            found.add(final)
-        order = lambda f: (0, 0, f) if f == final else ((2, 0, f) if "_preview" in f else (1, int(re.search(r"_step(\d+)", f).group(1)), f))
-        return sorted(found, key=order)
+            found.setdefault(final, None)
+        return sorted(found, key=lambda f: (0, 0, f) if f == final else (1, found[f], f) if found[f] is not None else (2, 0, f))
 
     def lora_path(self, name: str):
         p = self.loras / name
@@ -272,9 +301,11 @@ class Trainer:
         except Exception:                                      # noqa: BLE001 -- the file is there either way; the list catches up on the next look
             log.exception("could not look at the model folders after saving a LoRA")
 
-    def _save(self, state: dict, name: str, cfg: dict, set_name: str, replace: bool = False) -> str:
-        meta = {"software": "FunUI", "training_set": set_name, "algorithm": cfg["algorithm"], "rank": cfg["rank"], "steps": cfg["steps"], "trigger": cfg["trigger"]}
-        file = L.save_lora(self.loras, state, name, meta, replace=replace)
+    def _save(self, state: dict, name: str, cfg: dict, set_name: str, run: str, preview_of: str = "") -> str:
+        meta = {"software": "FunUI", "run": run, "training_set": set_name, "algorithm": cfg["algorithm"], "rank": cfg["rank"], "steps": cfg["steps"], "trigger": cfg["trigger"]}
+        if preview_of:
+            meta["preview_of"] = preview_of
+        file = L.save_lora(self.loras, state, name, meta, over=next(iter(L.previews_of(self.loras, preview_of)), None))
         self._rescan()
         return file
 
@@ -282,12 +313,14 @@ class Trainer:
         book = self.book
         set_name = str(request.get("set") or "")
         try:
-            book.say("Waiting for the running job to finish")
-            with self.runner.exclusive:
+            self._take_the_card(resume)
+            try:
                 self._run(module, request, cfg, items, run, resume, set_name)
+            finally:
+                self.runner.exclusive.release()
         except Stopped:
             book.finish("stopped")
-            self.discard(book.snapshot()["run"], cfg["name"])
+            self.discard(run)
         except Paused:
             pass                                               # the state is on disk; the record says paused
         except torch.OutOfMemoryError:
@@ -299,6 +332,17 @@ class Trainer:
             gc.collect()
             if self.runner.device.type == "cuda":
                 torch.cuda.empty_cache()
+
+    def _take_the_card(self, resume) -> None:
+        """Wait for the card in short turns, so Stop still works; a run being carried on can be paused again as well."""
+        if self.runner.exclusive.acquire(blocking=False):
+            return
+        self.book.say("Waiting for the running job to finish")
+        while not self.runner.exclusive.acquire(timeout=0.5):
+            if self.book.stop_requested():
+                raise Stopped()
+            if resume and self.book.pause_requested() and self.book.back_to_pause():
+                raise Paused("user", int(resume["step"]))
 
     def _context(self, run: str):
         from ..hooks import RunHooks
@@ -330,12 +374,17 @@ class Trainer:
     def _run(self, module, request, cfg, items, run, resume, set_name):
         book = self.book
         ctx = self._context(run)
-        say = book.say
+
+        def say(message, state=None):
+            if book.stop_requested():
+                raise Stopped()
+            book.say(message, state)
+
         files = request["model"]["files"]
         weights_kind = request["model"].get("weights", "stored")
         precision = cfg["text_precision"] or ("fp32" if ctx.device.type == "cpu" else "bf16")
-        adapter = module.Training(ctx, files, weights_kind, say=say)
-        # -- the data
+        # -- the data, looked at before the models load
+        family = module.Training
         paths = [self.assets.path(i["asset"]) for i in items]
         say(f"Reading {len(items)} items")
         sizes = []
@@ -344,26 +393,28 @@ class Trainer:
                 sizes.append(media.size_of(path, item["kind"]))
             except Exception as exc:                           # noqa: BLE001
                 raise TrainError(f"{item['name'] or item['asset'][:8]} cannot be read: {exc}") from exc
-        buckets = media.buckets_for([w / h for w, h in sizes], cfg["resolution"], adapter.step, True)
-        frames, rate = adapter.frames(cfg["frames"]), cfg["fps"] or adapter.fps
-        clips = [p for p, i in zip(paths, items) if i["kind"] == "video"]
+        buckets = media.buckets_for([w / h for w, h in sizes], cfg["resolution"], family.step)
+        frames, rate = family.frames(cfg["frames"]), cfg["fps"] or family.fps
+        clips = [(p, i["name"] or i["asset"][:8]) for p, i in zip(paths, items) if i["kind"] == "video"]
         if clips:
-            shortest = min(media.frames_at(p, rate) for p in clips)
+            lengths = [(media.frames_at(p, rate), name) for p, name in clips]
+            shortest, which = min(lengths)
             if shortest < frames:
-                fit = adapter.fit(shortest)
+                fit = family.fit(shortest)
                 if fit < 1:
-                    raise TrainError(f"the shortest clip has only {shortest} frames at {rate:g} fps: too short to train on")
-                book.say(f"the shortest clip gives {shortest} frames at {rate:g} fps, so every clip is read for {fit} frames and not {frames}")
+                    short = [name for n, name in lengths if family.fit(n) < 1]
+                    named = ", ".join(short[:5]) + (f" and {len(short) - 5} more" if len(short) > 5 else "")
+                    raise TrainError(f"too short to train on (at {rate:g} fps the shortest has {shortest} frame{'' if shortest == 1 else 's'}): {named}. Take {'it' if len(short) == 1 else 'them'} out of the set")
+                book.say(f"the shortest clip, {which}, gives {shortest} frames at {rate:g} fps, so every clip is read for {fit} frames and not {frames}")
                 frames = fit
+        adapter = family(ctx, files, weights_kind, say=say)
         texts = [with_parts(i["caption"], cfg["trigger"], cfg["postfix"]) for i in items]
         vae_ids = (files["video_vae"]["sha256"], files["audio_vae"]["sha256"])
         data, hits = [], 0
         with torch.no_grad():
             for number, (item, path, size, text) in enumerate(zip(items, paths, buckets, texts), 1):
-                if book.stop_requested():
-                    raise Stopped()
                 say(f"Preparing {number} of {len(items)}")
-                shape = [item["asset"], item["kind"], list(size), frames, rate, cfg["start"], adapter.family, *vae_ids]
+                shape = [item["asset"], item["kind"], list(size), frames, rate, cfg["start"], adapter.family, media.READS, *vae_ids]
                 (video, audio), hit = self._cached("latent", shape, lambda: tuple(t.clone() for t in adapter.encode_item(path, item["kind"], size, frames, rate, cfg["start"], media)))
                 cond, hit_text = self._cached("text", [text, files["text_encoder"]["sha256"], precision, adapter.family], lambda: _normal(adapter.encode_text(text, precision)))
                 hits += hit and hit_text
@@ -380,12 +431,12 @@ class Trainer:
         say("Training", "training")
         state, paused = self._learn(adapter, data, cfg, run, set_name, resume)
         if paused is not None:
-            preview = self._save(state, f"{cfg['name']}_preview", cfg, set_name, replace=True)
+            preview = self._save(state, f"{cfg['name']}_preview", cfg, set_name, run, preview_of=run)
             book.paused(paused.reason, paused.step, preview)
             log.info("paused at step %d (%s); the LoRA so far is %s", paused.step, paused.reason, preview)
             raise paused
-        file = self._save(state, cfg["name"], cfg, set_name)
-        self.discard(run, cfg["name"])
+        file = self._save(state, cfg["name"], cfg, set_name, run)
+        self.discard(run)
         book.finish("done", lora=file)
 
     def _learn(self, adapter, data, cfg, run, set_name, resume):
@@ -395,8 +446,8 @@ class Trainer:
         steps, accum, seed = cfg["steps"], cfg["grad_accumulation"], cfg["seed"]
         lora_dtype = L.DTYPES[cfg["lora_dtype"]]
         shapes = [tuple(data[0]["video"].shape), tuple(data[0]["audio"].shape)]
-        with adapter.denoiser([torch.Size(shapes[0]), torch.Size(shapes[1])]) as net:
-            lora = L.make(cfg["algorithm"], adapter.targets(net), cfg["rank"], cfg["rank"], lora_dtype, device, seed)
+        with adapter.denoiser([torch.Size(shapes[0]), torch.Size(shapes[1])], waiting=cfg["swap_blocks"]) as net:
+            lora, held = L.make(cfg["algorithm"], adapter.targets(net), cfg["rank"], cfg["rank"], lora_dtype, device, seed), ()
             try:
                 log.info("%s on %d layers, rank %d, %.1fM trainable values", cfg["algorithm"], len(lora.names), cfg["rank"], lora.count() / 1e6)
                 optimizer = L.optimizer_for(cfg["optimizer"], lora.parameters(), cfg["learning_rate"])
@@ -404,21 +455,24 @@ class Trainer:
                 first = 0
                 if resume:
                     lora.restore(resume["lora"])
-                    optimizer.load_state_dict(resume["optimizer"])
+                    if not L.carry_on(optimizer, resume, cfg["optimizer"], cfg["learning_rate"]):
+                        log.info("the optimizer is another one now: %s begins without what the earlier one remembered", cfg["optimizer"])
                     first = int(resume["step"])
                     log.info("carrying on from step %d", first)
                 hooks = [L.checkpoint_hook()] if cfg["gradient_checkpointing"] else None
                 if cfg["swap_blocks"]:
                     blocks = adapter.blocks(net)
                     swap, held = L.swap_hook(blocks, cfg["swap_blocks"], device, bool(cfg["gradient_checkpointing"]))
-                    for i in held:
-                        blocks[i].to("cpu")
                     hooks = [swap]
                     log.info("%d blocks wait in system memory and visit the card one at a time", len(held))
-                amp = cfg["training_dtype"] in ("bf16",) and device.type == "cuda"           # on a processor the model runs in float32 as it is
-                dtype = L.DTYPES.get(cfg["training_dtype"], torch.bfloat16)
+                amp = device.type == "cuda"                                 # on a processor the model runs in float32 as it is
                 save_every = int(cfg["save_every"])
                 preview_every = int(cfg["preview_every"])
+                made = {k: cfg[k] for k in L.MADE_WITH}
+
+                def keep(done):
+                    L.save_checkpoint(self.checkpoints, run, lora, optimizer, done, book.losses(), book.times(), book.spent(), made)
+
                 for step in range(first, steps):
                     began = time.perf_counter()
                     total = 0.0
@@ -427,7 +481,7 @@ class Trainer:
                         gen = torch.Generator().manual_seed(seed + i)
                         pick = int(torch.randperm(len(data), generator=gen)[0])
                         level = 0.05 + 0.95 * torch.rand((1,), generator=gen).item()
-                        with torch.autocast(device.type, dtype=dtype, enabled=amp):
+                        with torch.autocast(device.type, dtype=torch.bfloat16, enabled=amp):
                             loss = adapter.loss(net, data[pick], level, seed + i * 1000, criterion, hooks)
                         (loss / accum).backward()
                         total += float(loss.item())
@@ -443,19 +497,23 @@ class Trainer:
                     done = step + 1
                     if done < steps:
                         if save_every and done % save_every == 0:
-                            name = self._save(lora.state(), f"{cfg['name']}_step{done}", cfg, set_name)
+                            name = self._save(lora.state(), f"{cfg['name']}_step{done}", cfg, set_name, run)
                             log.info("saved %s at step %d", name, done)
+                            keep(done)
+                            book.bank(done, name)          # a server that is cut off from here on finds this training paused at this step
                         paused = None
                         if book.pause_requested():
                             paused = Paused("user", done)
                         elif preview_every and done % preview_every == 0:
                             paused = Paused("preview", done)
                         if paused is not None:
-                            L.save_checkpoint(self.checkpoints, run, lora, optimizer, done, book.losses(), book.times(), book.spent())
+                            keep(done)
                             return lora.state(), paused
                 return lora.state(), None
             finally:
                 lora.remove()
+                if held:
+                    ctx.memory.take_back(net)              # the next user of the model gets all of it on the card, not the part that visited
 
 
 class Facts:

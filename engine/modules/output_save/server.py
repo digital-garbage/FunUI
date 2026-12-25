@@ -6,6 +6,8 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
+from shared import fonts
+
 from . import watermark
 
 SMOOTHINGS = ("off", "light", "strong")
@@ -73,11 +75,19 @@ def neutral(values) -> bool:
             and float(values.get("saturation", 1.0)) == 1.0 and values.get("watermark", "off") == "off")
 
 
-def apply(images, values, picture=None):
-    """`images` [T, H, W, 3] floats 0..1 -> the same clip with the look and the watermark; the clip itself when nothing is set."""
+def idle(values) -> bool:
+    """Nothing to do with these settings: the look is untouched and the file is the default one (automatic encoder, H.264, high), so a
+    clip already written that way (a streamed run's parts) can stay as it is."""
+    return (neutral(values) and values.get("encoder", "auto") == "auto" and values.get("codec", "h264") == "h264"
+            and values.get("quality", "high") == "high")
+
+
+def apply(images, values, picture=None, look=None):
+    """`images` [T, H, W, 3] floats 0..1 -> the same clip with the look and the watermark; the clip itself when nothing is set. `look`:
+    one measured before (a streamed clip keeps the first chunk's, so its chunks match)."""
     if neutral(values):
         return images
-    look = clip_look(images, values)
+    look = look or clip_look(images, values)
     mark = watermark.build(values, images.shape[2], images.shape[1], picture)       # last: nothing before it can touch the mark
     out = torch.empty_like(images)
     for i in range(0, len(images), _CHUNK):
@@ -92,17 +102,36 @@ def apply(images, values, picture=None):
 
 def post(run) -> None:
     values = dict(run.settings)
+    if run.values.get("clarity_applied"):
+        values["smoothing"] = "off"
     picture = None
     packed = (run.learned or {}).get("picture")
     if packed:
         from client import learning
         picture = learning.decode_array(packed)
-    elif values.get("watermark") == "picture":
-        raise ValueError("Watermark is set to Picture but the request carries no picture (it is read from your computer when the run is sent).")
+    if (values.get("watermark") == "picture" and picture is None) or (values.get("watermark") == "text" and not str(values.get("watermark_text") or "").strip()):
+        values["watermark"] = "off"                        # a mark with nothing to draw never costs the finished video
+        if not run.values.get("chunk"):
+            run.note("no watermark: there is nothing to draw")
+    if values.get("watermark") == "text" and not run.values.get("chunk"):
+        _, unread = fonts.plain(str(values["watermark_text"]).strip(), 64)
+        if unread:
+            run.note(f"no font on the backend's computer has these characters of the watermark, so they are empty boxes in the video: {' '.join(unread)}")
     run.values["encode"] = {k: values[k] for k in ("encoder", "codec", "quality") if values.get(k)}
     if neutral(values):
         return
-    run.values["pictures"] = apply(run.values["pictures"], values, picture)
+    state = run.values.get("stream")                  # a streamed run: one chunk at a time, the look measured on the first
+    keep = run.values.pop("keep_clean", None)
+    if keep is not None:
+        keep(run.values["pictures"])
+    look = None
+    if state is not None:
+        look = state.get("look")
+        if look is None and len(run.values["pictures"]):         # Cut opening may take a whole chunk: the look is measured on the first one with frames
+            look = state["look"] = clip_look(run.values["pictures"], values)
+    run.values["pictures"] = apply(run.values["pictures"], values, picture, look)
+    if state is not None and run.values.get("chunk", 0) > 0:
+        return
     bits = [f"{k} {values[k]}" for k in ("smoothing", "saturation", "watermark") if values.get(k) not in ("off", 1.0, None)]
     bits += [k.replace("_", " ") for k in ("auto_contrast", "auto_brightness") if values.get(k)]
     run.note(", ".join(bits))

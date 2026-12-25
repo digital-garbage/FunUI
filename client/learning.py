@@ -4,8 +4,7 @@ A feature module (SIDE "both" opens the Taste key; a "server" one may also have 
 is sent, `prepare` reads the Taste key's ratings and returns (learned, capture): `learned` goes into the job
 request under `learned.<module>` (the server applies exactly that), `capture` waits here. When the job
 finishes, the server's own captures for that module are added and the whole record waits for a rating
-under the Taste key (client/taste.py). Without a Taste key such a module is taken out of the run, and the
-Log says why.
+under the Taste key (client/taste.py): the one typed in the settings, or `default` while none is.
 """
 
 import base64
@@ -32,6 +31,12 @@ class PrepareRun:
     taste: Optional[taste.Handle]
     cond: Any = None
     notes: list = field(default_factory=list)
+    prompt: str = ""
+    size: Dict[str, Any] = field(default_factory=dict)          # the run's width, height and length
+
+    seed: Optional[int] = None
+    ideas_only: bool = False                                    # Ideas drops the typed prompt in this run: the video model reads ideas alone
+    rewritten: bool = False                                     # the Prompt enhancer is on: the video model will read another text than `prompt`
 
     def note(self, text: str) -> None:
         self.notes.append(text)
@@ -90,7 +95,7 @@ def pack_directions(handle, kind, names, strength):
 
 
 def _prompt_file(text: str):
-    return taste.ROOT.parent / "taste-prompts" / (hashlib.sha256(text.encode("utf-8")).hexdigest() + ".npy")
+    return taste.prompts_dir() / (hashlib.sha256(text.encode("utf-8")).hexdigest() + ".npy")
 
 
 def known_cond(text: str):
@@ -116,14 +121,15 @@ def prepare(manifest: dict, titles: Optional[Dict[str, str]] = None) -> tuple:
     titles = titles or {}
     notes, pending = [], {"key": None, "kinds": {}, "prompt": (manifest.get("inputs") or {}).get("prompt") or ""}
     chosen = out.pop("taste", None) or {}
-    key = str(chosen.get("key") or "").strip()
-    handle = None
-    if key:
-        handle = taste.Handle(key)                      # a bad name is the user's to fix: ValueError says so
-        if bool(chosen.get("freeze")) != taste.is_frozen(key):
-            taste.set_frozen(key, bool(chosen.get("freeze")))
-        pending["key"] = key
+    key = str(chosen.get("key") or "").strip() or taste.DEFAULT
+    handle = taste.Handle(key)                          # a bad name is the user's to fix: ValueError says so
+    if bool(chosen.get("freeze")) != taste.is_frozen(key):
+        taste.set_frozen(key, bool(chosen.get("freeze")))
+    pending["key"] = key
     learned = {}
+    rewritten = any(s.get("module") == "prompt_enhancer" for s in out.get("plan") or []) and bool(((out.get("settings") or {}).get("prompt_enhancer") or {}).get("enabled"))
+    ideas = (out.get("settings") or {}).get("ideas") or {}
+    ideas_only = bool(ideas.get("enabled") and ideas.get("use") in ("only", "exaggerate")) and any(s.get("module") == "ideas" for s in out.get("plan") or [])
     for step in list(out.get("plan") or []):
         module_id = step.get("module")
         part = client_part(module_id)
@@ -131,7 +137,7 @@ def prepare(manifest: dict, titles: Optional[Dict[str, str]] = None) -> tuple:
             continue
         title = titles.get(module_id, module_id)
         run = PrepareRun(module_id, dict((out.get("settings") or {}).get(module_id) or {}), handle,
-                         known_cond(pending["prompt"]))
+                         known_cond(pending["prompt"]), prompt=pending["prompt"], size=dict(out.get("size") or {}), rewritten=rewritten, seed=out.get('seed'), ideas_only=ideas_only)
         try:
             got, capture = part.prepare(run)
         except LookupError as exc:                          # needs something the run lacks: off for this run
@@ -141,7 +147,7 @@ def prepare(manifest: dict, titles: Optional[Dict[str, str]] = None) -> tuple:
             continue
         notes.extend(f"{title}: {n}" for n in run.notes)
         learned[module_id] = got
-        if handle is not None and getattr(part, "KIND", None):
+        if getattr(part, "KIND", None):
             pending["kinds"][module_id] = (part.KIND, dict(capture or {}), {"keep": getattr(part, "KEEP", taste.MAX_ROWS), "mixed": bool(getattr(part, "MIXED", False)), "only": getattr(part, "ONLY", None)})
     if learned:
         out["learned"] = learned
@@ -164,18 +170,35 @@ def finish(job_id: str, pending: Optional[dict], job: dict) -> None:
             part = client_part(module_id)
             if part is not None and hasattr(part, "received") and isinstance(entries, dict):
                 try:
-                    part.received(job_id, {n: decode_array(e) for n, e in entries.items()})        # a module that keeps its result apart from the ratings
+                    part.received(job_id, {n: decode_array(e) for n, e in entries.items()}, pending.get("key"))        # a module that keeps its result apart from the ratings
                 except (KeyError, ValueError, TypeError, OSError) as exc:
                     log.warning("result of %s unreadable: %s", module_id, exc)
-        if not pending.get("key"):
-            return
-        for module_id, (kind, rows, how) in pending["kinds"].items():
+        for module_id, (kind, rows, how) in pending.get("kinds", {}).items():
+            key = pending.get("key")
+            if not key:
+                continue
             rows = dict(rows)
             for name, entry in ((job.get("captures") or {}).get(module_id) or {}).items():
                 try:
                     rows[name] = decode_array(entry)
                 except (KeyError, ValueError, TypeError) as exc:
                     log.warning("capture %s of %s unreadable: %s", name, module_id, exc)
+            finished = getattr(client_part(module_id), "finished", None)
+            if finished is not None:                        # a module may sort out what came back, such as text that belongs to no rating
+                rows = finished(taste.Handle(key), rows)
+            required = getattr(client_part(module_id), "REQUIRED_CAPTURE", None)
+            if required and required not in rows:
+                continue
+            if required and pending.get("prompt") and "terms_v1" not in rows:
+                from .rating_context import signature
+                rows["terms_v1"] = signature(pending["prompt"])
             if not rows:
                 continue                                    # a module that recorded nothing this run leaves nothing to rate
-            taste.capture(pending["key"], kind, rows, prompt_id=job_id, **how)
+            # Let a module record a prediction before this clip has a verdict.
+            predict = getattr(client_part(module_id), "predict_unrated", None)
+            if predict is not None:
+                try:
+                    rows.update(predict(rows, taste.load(key, kind)["rows"]))
+                except (ValueError, TypeError, OSError, ArithmeticError, np.linalg.LinAlgError) as exc:
+                    log.warning("prediction skipped for %s: %s", module_id, exc)
+            taste.capture(key, kind, rows, prompt_id=job_id, **how)

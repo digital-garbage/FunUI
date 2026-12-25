@@ -81,6 +81,10 @@ def sample(run) -> None:
         if parent is not None:
             coarse = blend(own, parent, amount)
             video = with_coarse(video, coarse)
+            if amount:
+                import hashlib
+                run.values["layout_key"] = int.from_bytes(hashlib.blake2b(
+                    entry["data"].encode(), digest_size=7).digest(), "big")
             run.note(f"started from a liked layout at amount {amount:.2f}")
         else:
             run.note("started fresh")

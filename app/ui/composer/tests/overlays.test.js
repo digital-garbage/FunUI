@@ -38,6 +38,20 @@ const zOf = (node) => Number(node.closest("[style*='z-index']")?.style.zIndex ||
 
 // --- the bug v4 had ---------------------------------------------------------
 
+test("a press on a suggestion leaves the cursor in the field", () => {
+  const input = composer.input.md({}), picked = [];
+  document.body.appendChild(input.node);
+  const ac = composer.autocomplete.default({ input, source: () => [{ label: "rooftop" }], onPick: (item) => picked.push(item.label), minChars: 1 });
+  input.node.value = "r";
+  fire(input.node, "input");
+  const row = document.querySelector(".cx-autocomplete button"), press = new window.MouseEvent("mousedown", { bubbles: true, cancelable: true });
+  row.dispatchEvent(press);
+  assert.equal(press.defaultPrevented, true);
+  row.click();
+  assert.deepEqual(picked, ["rooftop"]);
+  ac.destroy(); input.node.remove();
+});
+
 test("Escape inside a modal closes the autocomplete first, then the modal", () => {
   // v4's modal and its autocomplete each owned an Escape handler, so one press
   // closed both and you lost the dialog you were filling in.
@@ -430,9 +444,83 @@ test("an unknown edge is refused rather than guessed", () => {
 });
 
 test("the wheel refuses a count nobody could aim at", () => {
-  assert.throws(() => composer.wheel.picker({ items: [{ label: "only one" }] }), RangeError);
+  assert.throws(() => composer.wheel.picker({ items: [] }), RangeError);
   const many = Array.from({ length: 13 }, (_, i) => ({ label: String(i) }));
   assert.throws(() => composer.wheel.picker({ items: many }), RangeError);
+});
+
+test("a wheel opened in a corner stays inside the window, and a twitch there picks nothing", () => {
+  window.innerWidth = 1280; window.innerHeight = 720;
+  let picked = null;
+  const w = composer.wheel.picker({ items: [{ label: "Split" }, { label: "Duplicate" }, { label: "Remove" }], x: 2, y: 2, onPick: (i) => { picked = i.label; } });
+  const size = parseFloat(w.node.style.width);
+  assert.ok(parseFloat(w.node.style.left) >= 0 && parseFloat(w.node.style.top) >= 0);
+  assert.ok(w.centre.x >= size / 2 && w.centre.y >= size / 2);
+  for (const type of ["pointermove", "pointerup"]) window.dispatchEvent(new window.PointerEvent(type, { clientX: 4, clientY: 3, bubbles: true }));
+  assert.equal(picked, null);
+  assert.equal(w.active, -1);
+  w.destroy();
+});
+
+test("the ring holds icons only, one size for any number, and the middle says what letting go does", () => {
+  for (const make of [composer.wheel.picker, composer.wheel.half]) {
+    const few = make({ items: [{ label: "Render", icon: "clapper" }] }), size = few.node.style.width;
+    few.destroy();
+    const w = make({ items: Array.from({ length: 12 }, () => ({ label: "Disable all guidance enhancements", icon: "play" })) });
+    const middle = w.node.querySelector(".cx-wheel-hub-name");
+    assert.equal(w.node.style.width, size);
+    assert.ok([...w.node.querySelectorAll(".cx-wheel-item")].every((n) => n.querySelector("svg") && !n.textContent && n.getAttribute("aria-label")));
+    assert.equal(w.node.querySelector("[title]"), null, "no tooltip over the ring");
+    assert.equal(middle.textContent, "Cancel");
+    w.highlight(3);
+    assert.equal(middle.textContent, "Disable all guidance enhancements");
+    w.highlight(-1);
+    assert.equal(middle.textContent, "Cancel");
+    w.destroy();
+  }
+});
+
+// --- menus ------------------------------------------------------------------
+
+const rowsOf = (label) => [...document.querySelectorAll(".cx-menu-item")].filter((b) => b.textContent.includes(label));
+
+test("a menu row can open a menu beside it, which counts as part of the menu", () => {
+  const picked = [];
+  const m = composer.menu.context({ x: 10, y: 10, onPick: (id) => picked.push(id), items: [
+    { label: "Use as", items: [{ id: "first", label: "First frame", checked: true }, { id: "last", label: "Last frame", checked: false }] }, { id: "del", label: "Delete" }] });
+  rowsOf("Use as")[0].click();
+  assert.equal(document.querySelectorAll(".cx-popover-menu").length, 2);
+  assert.deepEqual([rowsOf("First frame")[0], rowsOf("Last frame")[0]].map((b) => b.getAttribute("aria-checked")), ["true", "false"]);
+  assert.ok(rowsOf("First frame")[0].querySelector(".cx-menu-check svg") && !rowsOf("Last frame")[0].querySelector(".cx-menu-check svg"));
+  rowsOf("Last frame")[0].dispatchEvent(new window.PointerEvent("pointerdown", { bubbles: true }));
+  assert.equal(document.querySelectorAll(".cx-popover-menu").length, 2, "a press in the side menu closes neither");
+  rowsOf("Last frame")[0].click();
+  assert.deepEqual(picked, ["last"]);
+  assert.equal(document.querySelectorAll(".cx-popover-menu").length, 0, "a pick closes both");
+  m.destroy();
+});
+
+test("Escape closes the side menu first, then the menu; closing the menu takes the side menu along", () => {
+  const items = [{ label: "Tags", items: [{ id: "add", label: "Add tag" }, { text: "Tags: a, b" }] }];
+  const m = composer.menu.context({ items });
+  rowsOf("Tags")[0].click();
+  assert.equal(document.querySelector(".cx-menu-text").textContent, "Tags: a, b");
+  key(document.body, "Escape");
+  assert.equal(document.querySelectorAll(".cx-popover-menu").length, 1);
+  rowsOf("Tags")[0].click();
+  m.close();
+  assert.equal(document.querySelectorAll(".cx-popover-menu").length, 0);
+});
+
+test("a menu opens with what is still unknown turning, and takes the answer while open", () => {
+  const m = composer.menu.context({ items: [{ id: "stop", label: "Stop", busy: true }] });
+  assert.equal(rowsOf("Stop")[0].disabled, true);
+  assert.ok(rowsOf("Stop")[0].querySelector(".cx-btn-spin"));
+  m.setItems([{ id: "stop", label: "Stop" }]);
+  assert.equal(rowsOf("Stop").length, 1);
+  assert.equal(rowsOf("Stop")[0].disabled, false);
+  assert.equal(rowsOf("Stop")[0].querySelector(".cx-btn-spin"), null);
+  m.destroy();
 });
 
 test("number keys pick directly", () => {
@@ -679,4 +767,42 @@ test("Tab takes the first suggestion (or the highlighted one); with no menu it s
   tab();
   assert.deepEqual(picked, ["a", "b"]);
   ac.destroy(); input.node.remove();
+});
+
+test("a modal closed by a click outside stops and lets go of the video in it", () => {
+  const video = document.createElement("video");
+  video.setAttribute("src", "/clip.mp4");
+  let paused = 0, loaded = 0;
+  video.pause = () => { paused += 1; };
+  video.load = () => { loaded += 1; };
+  const body = { node: document.createElement("div") };
+  body.node.append(video);
+  let reason = null;
+  composer.modal.generic({ title: "Live", body, onClose: (r) => { reason = r; } });
+  const backdrop = document.querySelector(".cx-backdrop");
+  fire(backdrop, "pointerdown");
+  assert.equal(reason, "outside");
+  assert.equal(paused, 1, "paused before it leaves the page");
+  assert.equal(video.hasAttribute("src"), false, "its source is let go");
+  assert.equal(loaded, 1);
+  assert.equal(document.querySelectorAll(".cx-modal").length, 0);
+});
+
+test("a triangle on a button opens its menu without pressing the button; a right-click does the same", () => {
+  const pressed = [], picked = [];
+  const b = composer.button.sm({ label: "Render", onClick: () => pressed.push(1), menu: { title: "What to render", items: [{ id: "sound", label: "Sound only" }], onPick: (id) => picked.push(id) } });
+  document.body.append(b.node);
+  b.node.querySelector(".cx-btn-more").click();
+  assert.deepEqual([pressed.length, rowsOf("Sound only").length], [0, 1]);
+  b.node.querySelector(".cx-btn-more").click();
+  assert.equal(rowsOf("Sound only").length, 0, "a second click closes it");
+  b.node.dispatchEvent(new window.MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+  rowsOf("Sound only")[0].click();
+  assert.deepEqual([pressed, picked], [[], ["sound"]]);
+  b.node.click();
+  assert.equal(pressed.length, 1);
+  b.setDisabled(true);
+  b.node.dispatchEvent(new window.MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+  assert.equal(rowsOf("Sound only").length, 0, "off: no menu either");
+  b.node.remove();
 });

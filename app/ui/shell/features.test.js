@@ -46,3 +46,17 @@ test("a feature whose backend module is not installed is hidden; unknown (server
   const unknown = await loadFeatures(["x"], { load, app: {}, has: () => true });      // no hasModule: nothing to judge by
   assert.equal(unknown.mounted.length, 1);
 });
+
+test("a module list that comes late takes away only what is not there, in place", async () => {
+  _reset(); const h = host(); offer("a", h);
+  const heard = new Set(); let installed = null, gone = 0;
+  const put = (id, modules) => ({ id, mount: "a", modules, setup({ host: at, app: a }) { at.append({ id, remove() { h.childNodes.splice(h.childNodes.indexOf(this), 1); } }); a.on(() => {}); return id === "b" ? () => { gone += 1; } : undefined; } });
+  const app = { on: (fn) => { heard.add(fn); return () => heard.delete(fn); }, hasModule: (id) => !installed || installed.has(id) };
+  const r = await loadFeatures(["x"], { load: async () => ({ default: [put("a", ["render"]), put("b", ["later"]), put("c")] }), app, has: () => true });
+  assert.equal(h.childNodes.length, 3);
+  const kept = h.childNodes[0];
+  installed = new Set(["render"]); r.recheck(); r.recheck();
+  assert.deepEqual(h.childNodes.map((n) => n.id), ["a", "c"]);
+  assert.equal(h.childNodes[0], kept, "the rest is not built again");
+  assert.deepEqual([gone, heard.size, r.mounted.length, r.hidden.length], [1, 2, 2, 1]);
+});

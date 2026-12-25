@@ -497,6 +497,19 @@ test("changing a project setting tells whoever draws from it", async () => {
 
 // --- undo ---------------------------------------------------------------
 
+test("what a cut is given goes to the whole uncut scene; its own length stays its own", async () => {
+  server();
+  const p = createProject({});
+  await p.start();
+  p.addScene();
+  const id = p.selectedId;
+  p.edit((pr) => { pr.scenes.push({ id: "cut", gen_unit_id: id, cut_offset_frames: 49, references: ["old"] }); return true; });
+  p.setScene("cut", "references", ["new"]);
+  p.setScene("cut", "excluded", true);
+  const root = p.scenes.find((s) => s.id === id), cut = p.scenes.find((s) => s.id === "cut");
+  assert.deepEqual([root.references, cut.references, Boolean(root.excluded), cut.excluded], [["new"], ["old"], false, true]);
+});
+
 test("an edit can be taken back, and put back again", async () => {
   server();
   const p = createProject({});
@@ -505,7 +518,10 @@ test("an edit can be taken back, and put back again", async () => {
   const id = p.selectedId;
 
   p.setText(id, "a cat");
+  const real = Date.now;
+  Date.now = () => real() + 5000;          // a pause in the typing
   p.setText(id, "a cat on a roof");
+  Date.now = real;
   assert.equal(p.selected.text, "a cat on a roof");
 
   assert.equal(p.undo(), true);
@@ -515,6 +531,62 @@ test("an edit can be taken back, and put back again", async () => {
 
   assert.equal(p.redo(), true);
   assert.equal(p.selected.text, "a cat");
+});
+
+test("a finished video is no undo step: every version one can go back or forward to has it", async () => {
+  server();
+  const p = createProject({});
+  await p.start();
+  p.addScene();
+  const id = p.selectedId;
+  p.setAnchor("one");
+  p.setStory?.("");
+  p.undo();                                                  // something to redo
+  const copies = [];
+  const put = (pr, copy) => { copies.push(copy); pr.scene_renders = { ...pr.scene_renders, [id]: { media: { filename: "v.mp4" } } }; return true; };
+  assert.equal(await p.addMadeTo(p.project.id, put), true);
+  assert.equal(copies.filter((c) => !c).length, 1, "said once");
+  const has = () => p.project.scene_renders[id].media.filename === "v.mp4";
+  assert.equal(p.redo(), true);
+  assert.deepEqual([p.anchor, has()], ["one", true]);
+  p.undo();
+  assert.deepEqual([p.anchor, has()], ["", true]);
+  p.undo();
+  assert.ok(has() && !p.scenes.some((s) => s.id === id), "the scene's own removal is undone, the video is kept for its return");
+  assert.equal(p.addMade(() => false), false);
+});
+
+test("a video whose scene was removed meanwhile comes back with the scene", async () => {
+  server();
+  const p = createProject({});
+  await p.start();
+  p.addScene();
+  const id = p.selectedId;
+  p.edit((pr) => { pr.scenes = pr.scenes.filter((s) => s.id !== id); return true; });
+  const put = (pr) => pr.scenes.some((s) => s.id === id) && Boolean(pr.scene_renders = { ...pr.scene_renders, [id]: { media: { filename: "v.mp4" } } });
+  assert.equal(await p.addMadeTo(p.project.id, put), false, "it is on no clip now");
+  p.undo();
+  assert.equal(p.project.scene_renders[id].media.filename, "v.mp4");
+});
+
+test("letters typed without a pause are one undo step, so typing never pushes a removal out of reach", async () => {
+  server();
+  const p = createProject({});
+  await p.start();
+  p.addScene(); const gone = p.selectedId;
+  p.addScene(); const kept = p.selectedId;
+  p.removeScene(gone);
+  for (let i = 1; i <= 60; i += 1) p.setText(kept, "x".repeat(i));
+  p.setAnchor("a"); p.setAnchor("ab");
+  p.undo();
+  assert.equal(p.anchor, "", "another field is a step of its own");
+  p.undo();
+  assert.equal(p.selected.text, "");
+  p.setText(kept, "new");
+  p.undo();
+  assert.equal(p.selected.text, "", "typing after an undo is a new step");
+  p.undo();
+  assert.ok(p.scenes.some((s) => s.id === gone), "the removed scene is back");
 });
 
 test("undo puts back a scene that was removed, and the selection with it", async () => {
@@ -595,8 +667,8 @@ test("a project just opened has no past to step into", async () => {
 test("taking an edit back saves it, and tells whoever draws it", async () => {
   const { sent } = server();
   const drew = [];
-  const opens = [];
-  const p = createProject({ onChange: () => drew.push(1), onOpen: () => opens.push(1) });
+  const opens = [], steps = [];
+  const p = createProject({ onChange: () => drew.push(1), onOpen: () => opens.push(1), onStep: () => steps.push(1) });
   await p.start();
   p.addScene();
   p.setText(p.selectedId, "a cat");
@@ -605,7 +677,7 @@ test("taking an edit back saves it, and tells whoever draws it", async () => {
   const before = drew.length;
   p.undo();
   assert.ok(drew.length > before, "nothing was told the project moved");
-  assert.ok(opens.length > 1, "the controls that follow a project were not put back");
+  assert.deepEqual([opens.length, steps.length], [1, 1], "it is the same project: the playhead and what is picked stay");
 
   await p.flush();
   assert.equal(sent.at(-1).scenes.at(-1).text, "", "the version saved was not the one on screen");
@@ -693,6 +765,39 @@ test("loading a project file clears its references and pins; restarting or openi
   assert.deepEqual([loaded.fixed_references, loaded.scenes[0].references], [{}, []], "a project file brings no media");
 });
 
+test("a loaded project file keeps the pictures this bin holds and lets go of the others", async () => {
+  const { project } = server();
+  const real = globalThis.fetch;
+  globalThis.fetch = async (path, opts) => (path === "/fun/api/media" ? { ok: true, status: 200, json: async () => ({ media: [{ id: "m1" }] }) } : real(path, opts));
+  project.fixed_references = { m1: 1, m2: 2 };
+  project.scenes = [{ id: "s1", text: "", references: ["m2", "m1"] }];
+  const p = createProject({});
+  await p.start();
+  project.unread = ["scene 1 effects"];
+  const told = [];
+  const loaded = await p.importProject({}, (text) => told.push(text));
+  assert.deepEqual([loaded.fixed_references, loaded.scenes[0].references], [{ m1: 1 }, ["m1"]]);
+  assert.equal(told.length, 2);
+  assert.match(told[0], /not in your media bin/);
+  assert.match(told[1], /left out: scene 1 effects\./);
+  assert.equal("unread" in loaded, false, "what was left out is told, not kept in the project");
+});
+
+test("a loaded project file says which clips, sounds and pictures of its timeline are not in this bin, and keeps them", async () => {
+  const { project } = server();
+  const real = globalThis.fetch;
+  globalThis.fetch = async (path, opts) => (path === "/fun/api/media" ? { ok: true, status: 200, json: async () => ({ media: [{ id: "m1" }] }) } : real(path, opts));
+  project.scenes = [{ id: "s1", text: "", source: { type: "video", media_ref: "v1" } }, { id: "s2", text: "", source: { type: "video", media_ref: "v2" } }];
+  project.audio_tracks = [{ id: "t", kind: "overlay", media_ref: "a1" }, { id: "u", kind: "overlay", media_ref: "m1" }];
+  const p = createProject({});
+  await p.start();
+  const told = [];
+  const loaded = await p.importProject({}, (text) => told.push(text));
+  assert.equal(told.length, 1);
+  assert.match(told[0], /^Not in your media bin: 2 video clips, 1 sound\./);
+  assert.deepEqual([loaded.scenes[0].source.media_ref, loaded.audio_tracks.length], ["v1", 2]);
+});
+
 test("leaving the page writes an edit the autosave timer has not reached, in a request that outlives the page", async () => {
   const { sent } = server();
   const keep = [];
@@ -708,4 +813,57 @@ test("leaving the page writes an edit the autosave timer has not reached, in a r
   assert.deepEqual(keep, [true]);
   p.leave();                                                                  // nothing new: no second write
   assert.equal(keep.length, 1);
+});
+
+test("stored() writes the edits, and says so when they could not be written", async () => {
+  const { sent } = server(), works = globalThis.fetch;
+  const p = createProject({});
+  await p.start();
+  p.setNegative("blurry");
+  globalThis.fetch = async (path, opts = {}) => { if (opts.method === "PUT") throw new TypeError("no network"); return works(path, opts); };
+  await assert.rejects(p.stored(), /could not be saved/);
+  globalThis.fetch = works;
+  await p.stored();
+  assert.equal(sent.at(-1).negative, "blurry");
+});
+
+/** A server that keeps one project, refuses an older copy of it, and answers a save only when `gate` lets it. */
+function strict() {
+  let kept = { id: "abcdef012345", name: "Untitled", scenes: [{ id: "s", text: "" }], updated_at: 1 }, open = null;
+  const at = { gate: null, refused: 0, get kept() { return kept; }, other(change) { kept = { ...kept, ...change, updated_at: kept.updated_at + 1 }; } };
+  globalThis.fetch = async (path, opts = {}) => {
+    const reply = (status, data) => ({ ok: status < 400, status, json: async () => structuredClone(data) });
+    if (opts.method !== "PUT") return reply(200, path.endsWith("/projects") ? { projects: [{ id: kept.id }] } : kept);
+    const body = JSON.parse(opts.body);
+    if (at.gate) await at.gate;
+    if (body.updated_at !== kept.updated_at) { at.refused += 1; return reply(409, { detail: { message: "older", project: kept }, project: kept, newer: kept }); }
+    kept = { ...body, updated_at: kept.updated_at + 1 };
+    return reply(200, kept);
+  };
+  return at;
+}
+
+test("Undo pressed while a save is on its way keeps the other steps", async () => {
+  const at = strict(), p = createProject({});
+  await p.start();
+  p.setAnchor("one"); p.setNegative("two"); p.setPostfix("three");
+  let go; at.gate = new Promise((r) => { go = r; });
+  const save = p.flush();
+  p.undo();
+  go(); await save; at.gate = null;
+  await p.flush();
+  assert.equal(at.refused, 0, "the version Undo put in place has the server's stamp");
+  assert.deepEqual([at.kept.anchor, at.kept.negative, at.kept.postfix || ""], ["one", "two", ""]);
+  assert.deepEqual([p.canUndo, p.canRedo], [true, true]);
+  p.undo();
+  assert.equal(p.negative, "");
+});
+
+test("Undo keeps the name in the list of projects right", async () => {
+  strict();
+  const p = createProject({});
+  await p.start();
+  p.rename("First"); p.rename("Second");
+  p.undo();
+  assert.equal(p.recent[0].name, "First");
 });

@@ -6,6 +6,7 @@ the backward pass (`checkpoint`); everything here works on any `torch.nn.Linear`
 
 from __future__ import annotations
 
+import contextlib
 import re
 from pathlib import Path
 
@@ -29,11 +30,16 @@ class Adapter:
         self.names = [name for name, _ in targets]
         self.pairs, self.handles = {}, []
         gen = torch.Generator().manual_seed(int(seed) % (2 ** 63))
-        for name, module in targets:
-            made = self.make(module, dtype, device, gen)
-            params = tuple(torch.nn.Parameter(t.to(device=device, dtype=dtype)) for t in made)
-            self.pairs[name] = params
-            self.handles.append(module.register_forward_hook(self.hook(module, params)))
+        try:
+            for name, module in targets:
+                made = self.make(module, dtype, device, gen)
+                params = tuple(torch.nn.Parameter(t.to(device=device, dtype=dtype)) for t in made)
+                self.pairs[name] = params
+                self.handles.append(module.register_forward_hook(self.hook(module, params)))
+        except BaseException:
+            for h in self.handles:                          # a layer failed: the ones before it must not stay hooked on the shared model
+                h.remove()
+            raise
 
     def parameters(self):
         return [p for pair in self.pairs.values() for p in pair]
@@ -201,6 +207,22 @@ def swap_hook(blocks, count: int, device, checkpointed: bool = True):
     return hook, held
 
 
+MADE_WITH = ("algorithm", "rank", "optimizer")           # the settings a saved state belongs to
+
+
+def carry_on(optimizer, resume: dict, name: str, lr: float) -> bool:
+    """Give the optimizer its memory of a paused run back; the learning rate stays the one asked for now. False when the state is of another
+    kind of optimizer: this one starts without a memory."""
+    saved = resume["optimizer"]
+    was = (resume.get("made") or {}).get("optimizer")
+    if was != name if was else set(saved["param_groups"][0]) != set(optimizer.state_dict()["param_groups"][0]):
+        return False
+    optimizer.load_state_dict(saved)
+    for group in optimizer.param_groups:
+        group["lr"] = lr
+    return True
+
+
 def optimizer_for(name: str, params, lr: float):
     if name not in OPTIMIZERS:
         raise ValueError(f"The optimizer is one of {', '.join(OPTIMIZERS)}, not {name!r}.")
@@ -221,13 +243,17 @@ def checkpoint_file(folder: Path, run: str) -> Path:
     return Path(folder) / f"{run}.pt"
 
 
-def save_checkpoint(folder: Path, run: str, lora: Lora, optimizer, step: int, loss: list, times: list, seconds: float) -> None:
+def save_checkpoint(folder: Path, run: str, lora: Lora, optimizer, step: int, loss: list, times: list, seconds: float, made: dict | None = None) -> None:
     """Everything a resumed run needs besides the data: the LoRA, the optimizer's memory, the loss so far and where it stopped."""
     target = checkpoint_file(folder, run)
     part = target.with_name(target.name + ".part")                  # written aside and renamed: an interrupted save never cuts the one good copy short
-    torch.save({"lora": {n: tuple(p.detach().cpu() for p in pair) for n, pair in lora.pairs.items()}, "optimizer": optimizer.state_dict(),
-                "step": int(step), "loss": list(loss), "times": list(times), "seconds": float(seconds)}, part)
-    part.replace(target)
+    try:
+        torch.save({"lora": {n: tuple(p.detach().cpu() for p in pair) for n, pair in lora.pairs.items()}, "optimizer": optimizer.state_dict(),
+                    "step": int(step), "loss": list(loss), "times": list(times), "seconds": float(seconds), "made": dict(made or {})}, part)
+        part.replace(target)
+    except BaseException:                                           # a full disk: half a state helps nobody and keeps it full
+        part.unlink(missing_ok=True)
+        raise
 
 
 def load_checkpoint(folder: Path, run: str) -> dict:
@@ -247,26 +273,63 @@ def has_checkpoint(folder: Path, run) -> bool:
 
 def forget_checkpoint(folder: Path, run) -> None:
     if ID.fullmatch(str(run)):
-        try:
-            (Path(folder) / f"{run}.pt").unlink()
-        except OSError:
-            pass
+        for name in (f"{run}.pt", f"{run}.pt.part"):                 # the second one is of a server that was cut off while it saved
+            with contextlib.suppress(OSError):
+                (Path(folder) / name).unlink()
 
 
 def safe_stem(name: str) -> str:
     return "".join(c for c in str(name) if c.isalnum() or c in "-_ .").strip() or "funui_lora"
 
 
-def save_lora(folder: Path, state: dict, name: str, meta: dict, replace: bool = False) -> str:
-    """Into `folder` as <name>.safetensors, or <name>_2 and so on rather than over an earlier one. `replace`: take that name over (the preview)."""
+def _written_in(path: Path) -> dict | None:
+    """What is written inside a LoRA file about itself, or None when it cannot be read."""
+    from safetensors import safe_open
+    try:
+        with safe_open(str(path), framework="pt") as f:
+            return f.metadata() or {}
+    except Exception:                                                # noqa: BLE001 -- not a readable file, so not one of ours
+        return None
+
+
+def previews_of(folder: Path, run: str) -> list:
+    """The preview files that run left in the loras folder. They are known by what is written inside: a file that is only named like one is
+    somebody's own."""
+    try:
+        named = sorted(p for p in Path(folder).iterdir() if "_preview" in p.name and p.suffix == ".safetensors")
+    except OSError:
+        return []
+    return [p for p in named if run and (_written_in(p) or {}).get("preview_of") == run]
+
+
+def copies_of(folder: Path, run: str, stem: str) -> dict:
+    """The copies that run saved along the way and its preview -> {file name: step, or None for a preview}. A file says itself which run made it,
+    whatever the LoRA is called by now; one from before files did is known by its name."""
+    named = re.compile(r"(.+)_(?:step(\d+)|preview)(_\d+)?\.safetensors")
+    out = {}
+    try:
+        found = [(p, m) for p in Path(folder).iterdir() if (m := named.fullmatch(p.name)) and p.is_file()]
+    except OSError:
+        return {}
+    for path, m in found:
+        said = _written_in(path) or {}
+        by = said.get("run") or said.get("preview_of")
+        if by == run if by else m[1] == stem:
+            out[path.name] = int(m[2]) if m[2] else None
+    return out
+
+
+def save_lora(folder: Path, state: dict, name: str, meta: dict, over: Path | None = None) -> str:
+    """Into `folder` as <name>.safetensors, or <name>_2 and so on rather than over an earlier one. `over`: replace that file instead."""
     from safetensors.torch import save_file
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     stem = safe_stem(name)
     n, path = 1, folder / f"{stem}.safetensors"
-    while path.exists() and not replace:
+    while path.exists():
         n += 1
         path = folder / f"{stem}_{n}.safetensors"
+    path = over or path
     tmp = path.with_suffix(".part")
     save_file(state, str(tmp), metadata={k: str(v) for k, v in meta.items()})
     tmp.replace(path)

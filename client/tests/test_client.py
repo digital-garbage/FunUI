@@ -50,6 +50,33 @@ def served(tmp_path):
     t.join(5)
 
 
+def test_an_upload_goes_on_after_a_cut_line(served, tmp_path, monkeypatch):
+    conn = Connection(served[1], chunk=50_000)
+    monkeypatch.setattr("client.connection.time.sleep", lambda _s: None)
+    data, real, cuts = os.urandom(120_000), conn._request, []
+    src = tmp_path / "ref.png"
+    src.write_bytes(data)
+
+    def cut(method, path, *a, **k):
+        answer = real(method, path, *a, **k)
+        if method == "PUT" and "offset=50000" in path and len(cuts) < 2:       # the block arrived, its answer did not
+            cuts.append(1)
+            raise ServerError(0, "cut")
+        return answer
+    monkeypatch.setattr(conn, "_request", cut)
+    sha = conn.upload(src)
+    assert conn.has(sha) == (True, 0) and cuts
+
+    def dead(method, *a, **k):
+        if method == "PUT":
+            raise ServerError(0, "cut")
+        return real(method, *a, **k)
+    monkeypatch.setattr(conn, "_request", dead)
+    src.write_bytes(data[::-1])
+    with pytest.raises(ServerError):
+        conn.upload(src)
+
+
 def test_upload_resume_download_and_jobs(served, tmp_path):
     server, url = served
     conn = Connection(url, chunk=50_000)
@@ -74,43 +101,34 @@ def test_upload_resume_download_and_jobs(served, tmp_path):
     assert err.value.status == 422
 
 
-def test_media_sync_job_files_jump_the_line(served, tmp_path):
+def sent(sync, *shas, seconds=10):
+    end = time.time() + seconds
+    while time.time() < end and not all(sync.entries[x].where == BOTH for x in shas):
+        time.sleep(0.02)
+    return all(sync.entries[x].where == BOTH for x in shas)
+
+
+def test_the_media_line_sends_the_files_and_remembers_what_only_the_server_has(served, tmp_path):
     server, url = served
     folder = tmp_path / "media"
     folder.mkdir()
-    big = os.urandom(400_000)
+    big, small = os.urandom(400_000), os.urandom(1000)
     (folder / "big.mov").write_bytes(big)
-    small = os.urandom(1000)
     (folder / "ref.png").write_bytes(small)
     seen = []
-    ref = hashlib.sha256(small).hexdigest()
-    big_sha = hashlib.sha256(big).hexdigest()
-    asked = {}
-
-    def changed(e):
-        seen.append((e.path.name if e.path else "", e.where))
-        if e.sha256 == big_sha and e.sent and not asked:
-            asked["at"] = e.sent
-            sync.first([ref])               # Generate asks for its file while the big one is going up
-
-    sync = MediaSync(folder, tmp_path / "state", Connection(url, chunk=20_000), on_change=changed)
+    sync = MediaSync(folder, tmp_path / "state", Connection(url, chunk=20_000), on_change=lambda e: seen.append((e.path.name if e.path else "", e.where, e.sent)))
     sync.scan()
     sync.check_server()
     assert {e["name"]: e["where"] for e in sync.listing()} == {"big.mov": LOCAL, "ref.png": LOCAL}
-    sync.line = [big_sha, ref]
     sync.start()
     try:
-        assert sync.wait_for([ref, big_sha], 10)
-        names = [n for n, w in seen if w == BOTH]
-        assert names.index("ref.png") < names.index("big.mov")      # the job's file overtook the big one
-        assert asked["at"] < len(big)
+        assert sent(sync, hashlib.sha256(big).hexdigest(), hashlib.sha256(small).hexdigest())
+        assert any(name == "big.mov" and where == LOCAL and 0 < done < len(big) for name, where, done in seen), "its progress is told on the way"
     finally:
         sync.stop()
     (folder / "big.mov").unlink()
     sync.scan()
     assert {e["name"] or "gone": e["where"] for e in sync.listing()} == {"ref.png": BOTH, "gone": SERVER}
-    with pytest.raises(KeyError):
-        sync.first(["0" * 64])
 
 
 def test_tunnel_command_and_failures(tmp_path):
@@ -208,15 +226,6 @@ while True:
         t.close()
 
 
-def test_job_can_use_a_file_only_on_the_server(served, tmp_path):
-    from client.sync import Entry
-    server, url = served
-    sync = MediaSync(tmp_path / "m", tmp_path / "s", Connection(url))
-    (tmp_path / "m").mkdir()
-    sync.entries["a" * 64] = Entry(None, "a" * 64, 5, SERVER)
-    assert sync.first(["a" * 64]) == []
-
-
 def test_one_bad_file_does_not_block_the_others(served, tmp_path):
     server, url = served
     folder = tmp_path / "m"
@@ -228,7 +237,7 @@ def test_one_bad_file_does_not_block_the_others(served, tmp_path):
     (folder / "a.bin").unlink()
     sync.start()
     try:
-        assert sync.wait_for([hashlib.sha256(b"b" * 1000).hexdigest()], 10)
+        assert sent(sync, hashlib.sha256(b"b" * 1000).hexdigest())
     finally:
         sync.stop()
 
@@ -331,7 +340,9 @@ def test_the_media_bin_goes_up_when_a_backend_is_connected(served, tmp_path, mon
     monkeypatch.setattr(config, "MEDIA_DIR", folder)
     server, url = served
     backend = Backend(tmp_path / "state", tmp_path / "install")
-    assert backend.media_where() == {"connected": False, "files": {}}
+    first = backend.media_where()                                     # no backend: every file is only on this computer, and the answer is at once
+    assert first["connected"] is False and first["files"]["0123456789ab.png"]["where"] == "local" and "index.json" not in first["files"]
+    assert backend.media_sync_run() == {"connected": False, "files": {}}
     backend._sync_to(SimpleNamespace(conn=Connection(url, chunk=20_000)))
     try:
         end = time.time() + 20
@@ -343,5 +354,493 @@ def test_the_media_bin_goes_up_when_a_backend_is_connected(served, tmp_path, mon
         assert said["connected"] and list(said["files"]) == ["0123456789ab.png"]
         assert said["files"]["0123456789ab.png"]["where"] == BOTH
         assert server.assets.path(hashlib.sha256(data).hexdigest()).exists()
+        for entry in backend.sync.entries.values():                      # a failed file is put back in the line by Sync
+            entry.where, entry.error = "local", "could not be sent"
+        backend.media_sync_run()
+        end = time.time() + 20
+        while time.time() < end and backend.media_where()["files"]["0123456789ab.png"]["where"] != BOTH:
+            time.sleep(0.2)
+        assert backend.media_where()["files"]["0123456789ab.png"]["where"] == BOTH and not backend.media_where()["files"]["0123456789ab.png"]["error"]
     finally:
         backend._sync_to(None)
+
+
+def test_a_backend_on_another_branch_is_moved_to_the_apps_branch_when_the_person_says_so():
+    from client import code_sync
+    calls, state = [], {"code": {"branch": "stable", "commit": "aaa", "running": "aaa", "dirty": False}}
+
+    class Conn:
+        def health(self):
+            return {"code": dict(state["code"])}
+
+        def _json(self, method, path, body=None, ok=(), timeout=None):
+            calls.append((method, path, body))
+            state["code"] = {"branch": body["branch"], "commit": body["commit"], "running": body["commit"], "dirty": False}
+            return {"restarting": True}
+    say = code_sync.switch(Conn(), "milestone", "bbb", wait=5, poll=0.01)["say"]
+    assert calls == [("POST", "/api/update", {"branch": "milestone", "commit": "bbb", "drop_queue": False})]
+    assert "moved from stable to milestone" in say
+    assert code_sync.switch(Conn(), "milestone", "bbb", wait=1, poll=0.01)["say"] == ""          # already the same: nothing sent
+    assert len(calls) == 1
+    state["code"] = {"branch": "stable", "commit": "aaa", "running": "aaa", "dirty": False}
+    got = code_sync.switch(Conn(), "milestone", "bbb", wait=5, poll=0.01)
+    assert got["restarting"] is True and got["blocked"] is False and "restarted" in got["say"]
+
+
+def test_an_update_tells_the_backend_which_results_are_here_but_never_a_file_of_the_bin(tmp_path):
+    from client import code_sync
+    from client.web import Backend
+    backend = Backend(tmp_path, tmp_path / "i.json", finder=lambda *a, **k: None)
+    backend.delivered.add("a" * 64, "b" * 64)
+    backend.delivered.add("a" * 64)
+    backend.sync = type("S", (), {"listing": lambda self: [{"name": "0123456789ab.mp4", "sha256": "b" * 64}, {"name": "", "sha256": "a" * 64}]})()
+    calls = []
+
+    class Conn:
+        def health(self):
+            return {"code": {"branch": "milestone", "commit": "old", "running": "old", "repo": "/elsewhere"}}
+
+        def _json(self, method, path, body=None, ok=(), timeout=None):
+            calls.append((path, body))
+            return {"restarting": True}
+    backend.session = type("Session", (), {"conn": Conn(), "mode": "ssh"})()
+    assert code_sync.follow(backend, "milestone", "new", moved=True, clean=True)["restarting"]
+    assert calls[0][0] == "/api/update" and calls[0][1]["done_with"] == ["a" * 64] and calls[0][1]["mode"] == "clean"
+    assert code_sync.follow(backend, "milestone", "new", moved=True)["restarting"]
+    assert calls[1] == ("/api/update", {"branch": "milestone", "commit": "new", "drop_queue": True}), "Update and keep deletes nothing"
+    assert Backend(tmp_path, tmp_path / "i.json", finder=lambda *a, **k: None).delivered.all() == ["a" * 64, "b" * 64], "remembered over a restart"
+
+
+def test_a_broken_list_of_results_is_an_empty_one_and_it_stays_short(tmp_path, monkeypatch):
+    from client import delivered
+    (tmp_path / "d.json").write_text('{"no": ')
+    monkeypatch.setattr(delivered, "KEEP", 2)
+    got = delivered.Delivered(tmp_path / "d.json")
+    assert got.all() == []
+    got.add("1", "2", "3")
+    assert got.all() == ["2", "3"] == delivered.Delivered(tmp_path / "d.json").all()
+
+
+def test_a_failed_install_on_the_backend_is_said_after_an_update():
+    from client import code_sync
+    state = {"code": {"branch": "stable", "commit": "a", "running": "a", "repo": "/elsewhere"}}
+
+    class Conn:
+        def health(self):
+            return {"code": dict(state["code"])}
+
+        def _json(self, method, path, body=None, ok=(), timeout=None):
+            state["code"].update(branch="stable", commit="b", running="b")
+            return {"restarting": True, "requirements": {"ran": True, "ok": False, "detail": "\nCould not install: newpkg>=2\nmore"}}
+    got = code_sync.switch(Conn(), "stable", "b", wait=5, poll=0.01)
+    assert "Could not install: newpkg>=2" in got["say"] and "Could not install" in got["needs"]
+    state["code"].update(commit="a", running="a")
+    backend = type("B", (), {"session": type("S", (), {"conn": Conn(), "mode": "ssh"})(), "done_with": lambda self: []})()
+    got = code_sync.follow(backend, "stable", "b", moved=True)
+    assert "Could not install: newpkg>=2" in got["say"] and got["needs"]
+    assert code_sync._needs({"requirements": {"ran": False, "ok": True}}) == "" == code_sync._needs({})
+
+
+def test_backend_switch_restarts_an_old_process_when_checkout_already_matches():
+    from client import code_sync
+
+    class Conn:
+        running = "aaa"
+
+        def health(self):
+            return {"code": {"branch": "milestone", "commit": "bbb", "running": self.running}}
+
+        def _json(self, method, path, body, ok):
+            assert (method, path, body) == ("POST", "/api/restart", {"mode": "keep", "drop_queue": False})
+            self.running = "bbb"
+            return {"restarting": True}
+
+    conn = Conn()
+    result = code_sync.switch(conn, "milestone", "bbb", wait=1, poll=0)
+    assert result["restarting"] and not result["blocked"]
+    assert code_sync.switch(conn, "milestone", "bbb", wait=1, poll=0)["say"] == ""
+
+
+def test_a_backend_with_local_changes_or_a_refusal_is_left_alone_and_says_so():
+    from client import code_sync
+    from client.connection import ServerError
+
+    class Dirty:
+        def health(self):
+            return {"code": {"branch": "stable", "commit": "a", "running": "a", "dirty": True}}
+    assert "left on its own code" in code_sync.switch(Dirty(), "milestone", "b", wait=1, poll=0.01)["say"]
+
+    class Busy(Dirty):
+        def health(self):
+            return {"code": {"branch": "stable", "commit": "a", "running": "a", "dirty": False}}
+
+        def _json(self, *a, **k):
+            raise ServerError(409, "Jobs are running or waiting on the server.")
+    assert "was not moved" in code_sync.switch(Busy(), "milestone", "b", wait=1, poll=0.01)["say"]
+    assert code_sync.switch(Busy(), "milestone", "b", wait=1, poll=0.01)["blocked"] is True
+
+
+def test_the_sync_line_reports_its_progress_and_resumes_on_its_own(tmp_path):
+    from client.sync import MediaSync, Entry, LOCAL
+
+    class Conn:
+        def has(self, sha):
+            return False, 0
+    folder = tmp_path / "bin"
+    folder.mkdir()
+    (folder / "a.png").write_bytes(b"x" * 1000)
+    (folder / "b.png").write_bytes(b"y" * 3000)
+    sync = MediaSync(folder, tmp_path / "state", Conn())
+    sync.scan()
+    sync.check_server()
+    first = sync.progress()
+    assert first["files"] == 2 and first["bytes"] == 4000 and first["total"] == 4000 and first["name"]
+    entry = next(iter(sync.entries.values()))
+    entry.sent = entry.size // 2
+    again = sync.progress()
+    assert again["bytes"] < 4000 and again["total"] == 4000
+    for e in sync.entries.values():
+        e.where = "both"
+    assert sync.progress() == {"files": 0, "bytes": 0, "total": 0, "failed": 0, "checking": 0, "name": ""}
+
+
+def test_the_line_counts_only_files_the_backend_was_asked_about_and_never_finished_work(tmp_path):
+    from client.sync import MediaSync
+    there = {hashlib.sha256(b"x" * 1000).hexdigest()}
+
+    class Conn:
+        def has(self, sha):
+            return sha in there, 0
+    folder, quiet = tmp_path / "bin", set()
+    folder.mkdir()
+    (folder / "a.png").write_bytes(b"x" * 1000)
+    (folder / "b.png").write_bytes(b"y" * 3000)
+    (folder / "export.mp4").write_bytes(b"z" * 5000)
+    sync = MediaSync(folder, tmp_path / "state", Conn(), quiet=lambda: quiet)
+    sync.scan()                                                     # the export is not on the list of finished work yet, so it joins the line
+    before = sync.progress()
+    assert (before["files"], before["checking"]) == (0, 3), "nothing is said to need sending before the backend answered"
+    quiet.add("export.mp4")
+    sync.scan()
+    assert len(sync.line) == 2, "finished work leaves the line"
+    sync.check_server()
+    after = sync.progress()
+    assert (after["files"], after["bytes"], after["checking"]) == (1, 3000, 0)
+
+
+def test_an_answer_older_than_a_finished_upload_does_not_put_the_file_back(tmp_path):
+    from client.sync import BOTH, MediaSync
+    folder = tmp_path / "bin"
+    folder.mkdir()
+    (folder / "a.png").write_bytes(b"x" * 1000)
+
+    class Conn:
+        def has(self, sha):
+            sync.entries[sha].where = BOTH                          # it arrives while this answer is on its way
+            return False, 0
+    sync = MediaSync(folder, tmp_path / "state", Conn())
+    sync.scan()
+    sync.check_server()
+    assert [e["where"] for e in sync.listing()] == [BOTH] and not sync.line
+
+
+def test_the_sync_checks_the_server_again_after_it_restarts(tmp_path, monkeypatch):
+    import threading
+    from client.web import Backend
+    from client.sync import MediaSync
+    state = {"boot": "a"}
+    checks, scans = [], []
+
+    class Conn:
+        def health(self):
+            return {"boot": state["boot"]}
+    sync = MediaSync(tmp_path / "bin", tmp_path / "state", Conn())
+    sync.scan = lambda: scans.append(1) or []
+    sync.check_server = lambda: checks.append(state["boot"])
+    backend = Backend(tmp_path, tmp_path / "i.json", finder=lambda *a, **k: None)
+    backend.sync = sync
+    waits = []
+
+    def wait(timeout=None):
+        waits.append(1)
+        if len(waits) == 2:
+            state["boot"] = "b"                          # the backend started again between two looks
+        if len(waits) >= 4:
+            sync._stop.set()
+        return sync._stop.is_set()
+    sync._stop = types_wait = type("E", (), {"is_set": lambda self: sync_done(), "wait": staticmethod(wait), "set": lambda self: done.append(1)})()
+    done = []
+    sync_done = lambda: bool(done)
+    backend._resume_sync(sync)
+    assert checks == ["a", "b"] and len(scans) >= 3
+
+
+def test_backend_lag_counts_as_an_update():
+    """Settings ▸ Updates shows an update when only the backend runs older code (this app's copy is up to date)."""
+    from types import SimpleNamespace
+    from client import code_sync
+
+    def with_code(code, mode="ssh"):
+        conn = SimpleNamespace(health=lambda: {"code": code})
+        return SimpleNamespace(session=SimpleNamespace(conn=conn, mode=mode))
+
+    assert code_sync.lag(with_code({"branch": "milestone", "commit": "a", "running": "a"}), "milestone", "b")["behind"]
+    assert "stable" in code_sync.lag(with_code({"branch": "stable", "commit": "b"}), "milestone", "b")["say"]
+    assert not code_sync.lag(with_code({"branch": "milestone", "commit": "b", "running": "b"}), "milestone", "b")["behind"]
+    assert code_sync.lag(with_code({"branch": "milestone", "commit": "b", "running": "a"}), "milestone", "b")["behind"]
+    assert not code_sync.lag(SimpleNamespace(session=None), "milestone", "b")["behind"]
+
+
+def test_a_partial_file_with_a_gap_is_fetched_again_whole_not_refused(served, tmp_path):
+    """A kill during a download leaves a part file as long as the result with an empty tail: the next try must recover by itself."""
+    server, url = served
+    conn = Connection(url, chunk=50_000)
+    data = os.urandom(180_000)
+    src = tmp_path / "clip.mp4"
+    src.write_bytes(data)
+    sha = hashlib.sha256(data).hexdigest()
+    conn.upload(src)
+    (tmp_path / f".{sha[:16]}.part").write_bytes(data[:60_000] + b"\0" * 120_000)
+    assert conn.download(sha, tmp_path / "back.mp4").read_bytes() == data
+
+
+def test_two_downloads_on_one_connection_take_turns(served, tmp_path):
+    import threading
+    server, url = served
+    conn = Connection(url, chunk=50_000)
+    blobs = [os.urandom(120_000), os.urandom(120_000)]
+    shas = []
+    for i, blob in enumerate(blobs):
+        f = tmp_path / f"s{i}.bin"
+        f.write_bytes(blob)
+        shas.append(conn.upload(f))
+    got = {}
+    threads = [threading.Thread(target=lambda i=i: got.__setitem__(i, conn.download(shas[i], tmp_path / f"d{i}.bin").read_bytes())) for i in (0, 1)]
+    [t.start() for t in threads]
+    [t.join(20) for t in threads]
+    assert got == {0: blobs[0], 1: blobs[1]}
+
+
+def test_a_download_piece_survives_a_reset_and_a_wrong_answer_from_the_door_and_hears_stop(monkeypatch):
+    import pytest
+    from client import connection
+    conn = connection.Connection("http://127.0.0.1:1")
+    monkeypatch.setattr(connection.time, "sleep", lambda s: None)
+    conn.add_lane("http://door:1", key="k")
+    seen = []
+
+    def request(method, path, headers=None, timeout=0, base=None, **_):
+        seen.append(base)
+        if len(seen) == 1:
+            return 401, {}, b""                      # the door answers wrongly
+        if len(seen) == 2:
+            raise ConnectionResetError("reset")      # a reset mid-body
+        conn._tl.wait = 0.0
+        return 206, {}, b"abc"
+    monkeypatch.setattr(conn, "_request", request)
+    import threading
+    conn._lock, conn._pieces, conn._routes = threading.Lock(), [], set()
+    conn._tl.wait = None
+    assert conn._piece("s", 0, 2)[2] == b"abc" and seen[0] == "http://door:1" and seen[1:] == [None, None]
+    monkeypatch.setattr(conn, "_request", lambda *a, **k: (503, {}, b""))
+    with pytest.raises(connection.DownloadStopped):
+        conn._piece("s", 0, 2, should_stop=lambda: True)
+
+
+def test_a_door_that_failed_a_piece_is_left_alone_for_a_while():
+    from client.connection import Connection
+    conn = Connection("http://127.0.0.1:1", key="k")
+    conn.add_lane("http://127.0.0.1:2", key="k", alive=lambda: True)
+    assert conn._door() == "http://127.0.0.1:2"
+    conn.__dict__.setdefault("_lane_bad", {})["http://127.0.0.1:2"] = time.monotonic()
+    assert conn._door() is None and conn._door() is None
+
+
+def test_a_corrupt_download_is_not_waited_out_like_a_dead_line():
+    from client.connection import CorruptDownload
+    from client.runs import Runs
+    runs = Runs.__new__(Runs)
+    runs.lock = threading.RLock()
+    runs.jobs = {"j": {}}
+    answers = [runs._line_down(CorruptDownload("bad"), "j") for _ in range(4)]
+    assert answers == [True, True, False, False]
+
+
+def test_the_connected_line_never_shows_the_key_in_the_link():
+    from client import find
+    assert find.describe({"kind": "url", "address": "https://box.example/fun/?key=SECRET"}) == "https://box.example/fun/"
+
+
+def test_a_quiet_file_does_not_go_up_by_itself(served, tmp_path):
+    server, url = served
+    folder = tmp_path / "m"
+    folder.mkdir()
+    (folder / "render.mp4").write_bytes(b"r" * 1000)
+    (folder / "ref.png").write_bytes(b"p" * 1000)
+    render, ref = (hashlib.sha256(c * 1000).hexdigest() for c in (b"r", b"p"))
+    sync = MediaSync(folder, tmp_path / "s", Connection(url), quiet=lambda: {"render.mp4"})
+    sync.scan()
+    sync.check_server()
+    assert sync.line == [ref] and sync.progress()["files"] == 1, "it does not go up by itself and is not counted as on its way"
+    assert {e["name"]: e["quiet"] for e in sync.listing()} == {"render.mp4": True, "ref.png": False}
+    sync.start()
+    try:
+        assert sent(sync, ref)
+        assert sync.entries[render].where == LOCAL and sync.progress()["files"] == 0
+    finally:
+        sync.stop()
+    (folder / "copy.mp4").write_bytes(b"r" * 1000)            # the same file brought in by the person as well
+    sync.scan()
+    assert sync.entries[render].quiet is False
+
+
+def test_the_app_does_not_restart_or_quit_while_its_own_backend_installs(tmp_path, monkeypatch):
+    import asyncio
+    import os
+    from aiohttp.test_utils import TestClient, TestServer
+    from client.connection import ServerError
+    from client.web import Backend, _started_and_busy, build_app
+    from core import update
+    state = {"held": "An add-on is installing on the backend."}
+
+    class Conn:
+        base = "http://127.0.0.1:1"
+
+        def health(self):
+            return dict(state)
+
+        def _json(self, method, path, body=None, ok=(), timeout=None):
+            if path == "/api/stop":
+                raise ServerError(409, "Not now.")
+            return dict(state)
+    child = type("Child", (), {"poll": lambda self: None})()
+    session = type("Session", (), {"conn": Conn(), "mode": "local", "child": child, "close": lambda self: None})()
+    backend = Backend(tmp_path / "state", tmp_path / "none.json", finder=lambda *a, **k: None)
+    touched, killed = [], []
+    monkeypatch.setattr(update, "pull", lambda *a, **k: touched.append(1) or {})
+    monkeypatch.setattr(os, "kill", lambda *a: killed.append(a))
+    assert _started_and_busy(session), "nor is it closed when another one is connected"
+
+    async def go():
+        backend.session, backend.how = session, "started"
+        async with TestClient(TestServer(build_app(backend, tmp_path / "cache"))) as client:
+            backend.session, backend.how = session, "started"
+            for path, field in (("/fun/api/git/update", "detail"), ("/fun/api/quit", "error")):
+                got = await client.post(path, json={})
+                assert got.status == 409 and "installing" in (await got.json())[field], path
+            for held in (state["held"], ""):
+                state["held"], state["refuse"] = held, True
+                got = await client.post("/fun/api/backend/stop", json={})
+                assert got.status == 409 and (await got.json())["busy"] is (not held), "only jobs can be dropped to stop it"
+            assert (await client.post("/fun/api/quit")).status == 200
+            backend.session = None
+    asyncio.run(go())
+    assert not touched
+
+
+def test_a_commit_shortened_to_another_length_is_the_same_commit():
+    from client import code_sync
+    from core import update as u
+    assert u.same_commit("1a2b3c4d", "1a2b3c4d5e") and u.same_commit("1a2b3c4d5e", "1a2b3c4d") and not u.same_commit("1a2b3c4d", "1a2b3c4e55")
+    assert not u.same_commit("", "1a2b3c4d") and not u.same_commit(None, "1a2b3c4d")
+
+    class Conn:
+        def health(self):
+            return {"code": {"branch": "milestone", "commit": "1a2b3c4d", "running": "1a2b3c4"}}
+
+    class Backend:
+        session = type("S", (), {"conn": Conn(), "mode": "ssh"})()
+
+        def done_with(self):
+            return []
+    assert code_sync.lag(Backend(), "milestone", "1a2b3c4d5e") == {"behind": False, "say": ""}
+    assert code_sync.switch(Conn(), "milestone", "1a2b3c4d5e", wait=1, poll=0) == {"say": "", "restarting": False, "blocked": False}
+    assert "already runs the same code" in code_sync.follow(Backend(), "milestone", "1a2b3c4d5e", moved=False, force=False)["say"]
+
+
+def test_a_line_too_slow_for_a_whole_block_sends_smaller_ones(served, tmp_path, monkeypatch):
+    conn = Connection(served[1], chunk=8 * 2 ** 20)
+    monkeypatch.setattr("client.connection.time.sleep", lambda _s: None)
+    data, real, sizes = os.urandom(5 * 2 ** 20), conn._request, []
+    (tmp_path / "clip.mp4").write_bytes(data)
+
+    def slow(method, path, body=None, *a, **k):
+        if method == "PUT":
+            sizes.append(len(body))
+            if len(body) > 600_000:
+                raise ServerError(0, "not sent in time")
+        return real(method, path, body, *a, **k)
+    monkeypatch.setattr(conn, "_request", slow)
+    sha = conn.upload(tmp_path / "clip.mp4")
+    assert conn.has(sha) == (True, 0) and min(sizes) == 512 * 1024
+    monkeypatch.setattr(conn, "_request", real)
+    (tmp_path / "next.mp4").write_bytes(data[::-1])
+    conn.upload(tmp_path / "next.mp4")
+    assert conn.block > 512 * 1024, "and larger ones again when the line is quick"
+
+
+@pytest.mark.parametrize("answer", ["already there", "refused"])
+def test_results_go_from_the_backend_when_an_update_restarts_nothing(answer):
+    from client import code_sync
+    calls = []
+
+    class Conn:
+        def health(self):
+            return {"code": {"branch": "milestone", "commit": "old", "running": "old", "repo": "/elsewhere"}}
+
+        def _json(self, method, path, body=None, ok=(), timeout=None):
+            calls.append((path, body))
+            if path == "/api/update" and answer == "refused":
+                raise ServerError(409, "local changes")
+            return {}
+    backend = type("B", (), {"session": type("S", (), {"conn": Conn(), "mode": "ssh"})(), "done_with": lambda self: ["a" * 64]})()
+    code_sync.follow(backend, "milestone", "new", moved=True)
+    assert [path for path, _body in calls] == ["/api/update"]
+    code_sync.follow(backend, "milestone", "new", moved=True, clean=True)
+    assert calls[-1] == ("/api/storage/clean", {"done_with": ["a" * 64], "mode": "clean"})
+
+
+@pytest.mark.parametrize("path,sent,asked,named", [("/fun/api/git/restart", {"mode": "clean"}, "/api/restart", ["a" * 64]), ("/fun/api/git/restart", {"mode": "keep"}, "/api/restart", None),
+                                                   ("/fun/api/backend/stop", {}, "/api/stop", ["a" * 64])])
+def test_restart_and_clean_and_stop_let_go_of_the_results_here_and_restart_and_keep_does_not(tmp_path, path, sent, asked, named):
+    import types
+    from aiohttp.test_utils import TestClient, TestServer
+    from client import web
+    calls = []
+    backend = web.Backend(tmp_path / "state", tmp_path / "i.json", finder=lambda *a, **k: types.SimpleNamespace(session=None, how="", tried=[]))
+    backend.search = backend.look_here = lambda *a, **k: None
+    backend.delivered.add("a" * 64)
+    app = web.build_app(backend, tmp_path / "cache")
+
+    def _json(method, path, body=None, **k):
+        calls.append((path, body))
+        return {}
+
+    async def go():
+        async with TestClient(TestServer(app)) as tc:
+            backend.session = types.SimpleNamespace(conn=types.SimpleNamespace(_json=_json, health=lambda: {}), mode="ssh", close=lambda: None, child=None)
+            await tc.post(path, json=sent)
+    asyncio.run(go())
+    assert [b.get("done_with") for p, b in calls if p == asked] == [named]
+
+
+@pytest.mark.parametrize("sent,clean", [({"branch": "x", "mode": "clean"}, True), ({"branch": "x", "mode": "keep"}, False), ({"branch": "x"}, False)])
+def test_only_update_and_clean_asks_for_a_clean(monkeypatch, sent, clean):
+    import types
+    from aiohttp.test_utils import TestClient, TestServer
+    from client import code_sync
+    got = []
+    monkeypatch.setattr(code_sync, "follow", lambda *a, clean=False, **k: got.append(clean) or {"say": ""})
+    monkeypatch.setattr(code_sync.u, "serialised", lambda action, **kw: {"ok": True})
+    monkeypatch.setattr(code_sync.u, "_current_commit", lambda: "abc")
+    monkeypatch.setattr(code_sync.u, "_current_branch", lambda: "x")
+    monkeypatch.setattr("core.restart.restart", lambda: None)
+
+    async def go():
+        table, app = web.RouteTableDef(), web.Application()
+        code_sync.register(table, "/fun", types.SimpleNamespace(held=lambda: "", close=lambda: None), types.SimpleNamespace(queue=lambda: {"running": [], "pending": []}))
+        app.add_routes(table)
+        async with TestClient(TestServer(app)) as tc:
+            assert (await tc.post("/fun/api/git/update", json=sent)).status == 200
+    asyncio.run(go())
+    assert got == [clean]

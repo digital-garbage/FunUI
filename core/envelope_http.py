@@ -129,7 +129,7 @@ _patched = False
 
 
 def patch_websocket():
-    """ComfyUI sends progress and preview frames through aiohttp's WebSocketResponse: a socket opened with `?e=1` gets them wrapped."""
+    """Progress and preview frames go through aiohttp's WebSocketResponse: a socket opened with `?e=1` gets them wrapped."""
     global _patched
     if _patched:
         return

@@ -2,9 +2,242 @@
 
 What is new in each version, in plain words. Newest first.
 
-## [6.0.0] "Dulcet Daffodil" - unreleased
+## [6.0.0] "Dulcet Daffodil" - 2026-12-25
 
-- FunUI runs on its own engine: ComfyUI is no longer needed.
-- MiniMax H3 (video with sound) and Stable Diffusion 1.5 run natively, with the same results as ComfyUI at the same speed.
-- Quantized model files (int8, nvfp4) run as they are.
+- FunUI runs on its own engine and needs no other backend.
+- **Streaming** (experimental): MiniMax H3 makes a long video chunk after chunk, and you watch the finished part while the next one is being made.
+- **Two stages**: the first steps run on a smaller picture and the last at full size, for cheaper steps at the same final size.
+- **Few-step**: pi-H3, PTD and AnyFlow 2 adapters render in their own few steps.
+- **Sparse attention (SLA)** makes MiniMax H3 faster with some loss of quality, and **Compile the model** makes steps faster after a slow first run. Both need an NVIDIA card.
+- **Movement infusion** writes camera moves, cut times, views and focus into your prompt, so the camera moves without you describing it.
+- **LoRA training**: make a LoRA from your own pictures and clips, with captions written for you if you wish. It installs as an add-on.
+- **Helper**: say in plain words what to change, and a language model changes the project. It asks before each change. Switch it on under **Editor** in Settings.
+- **Reference sheet** combines several pictures into one labelled sheet, and the **Project Setup Wizard** sets up a new project one step at a time.
+- MiniMax H3 (video with sound), MiniMax H3-Image and Stable Diffusion 1.5 run natively. Compared with ComfyUI, results match and speed is on par on an RTX PRO 6000.
+- Quantized model files (int8, nvfp4, mxfp8, and w3a8 to w6a8, which take 3 to 6 bits a value) run as they are. The packed ones are unpacked to int8 once where the card has the room, and at every step where it has not.
+- MiniMax H3 supports CrispVAE in BF16 and INT8 ConvRot. Select a combined file as the main video VAE, or use **Decode-only VAE** for a decoder file and keep the main encoder for references. The content anchor covers the whole clip or, in Streaming, the current decode window.
+- `funui --remote` opens the whole app to other machines, and `funui-backend --remote` the backend alone: over https, with a link that holds the key and the machine's external address.
+- An optional encrypted direct door (`--direct`) moves files faster on rentals that forward a port; it is off unless asked for.
+- Settings ▸ Models & Pipeline has one page per kind of module (Sampling, Guidance and so on), and the search box of Settings finds a single setting or row by its name and opens its page: also model fields (Weights, Precision, a LoRA's strength) and settings that are greyed out at the moment.
+- Every module has one on/off switch. Its settings stay readable, greyed out, while it is off, and they are ordered from the main choice to the details.
+- The triangle on **Render** offers to save only the sound of the timeline, as one audio file.
+- A render is kept in the media bin by the app itself, so nothing is lost when the page is closed or loaded again meanwhile, and the page picks the running render up again.
+- A remote backend that stops answering is reached again, up to ten times, in a window that shows the tries. You can cancel, which starts nothing and keeps the connection remembered, or switch to the backend on this computer when there is one.
+- Upscale and Interpolate set to **On every render** also take a clip that finished while another project was open.
+- Render, Export and LoRA training do not start from an older copy when the latest edits could not be saved: a message says so. A training set keeps such edits for the next save.
+- A rule change you allow in the enhancer's chat is only saved in the project the message was sent from.
+- A variable keeps its value while its name is empty.
+- LoRA training: a LoRA of your own whose name ends in "_preview" is never removed or written over. A paused training carries on with the learning rate and optimizer that are set now, and says at once when the rank or algorithm has changed. With **Save a copy every** set, a training that was cut off carries on from the last copy.
+- While an add-on is being installed or torch is being switched, Update, Roll back, Switch branch, Quit and Stop backend are refused with the reason, so an install is never cut in half.
+- An add-on that could not be installed says why, and installs also work with an older pip.
+- Generate makes the scenes in the order the timeline plays them, also after you moved clips by hand, so a scene that goes on from the one before it always has it. Scene numbers follow the timeline everywhere.
+- Scenes whose turn never came, because the page was loaded again or another project was open, stay listed in a notice with a button that makes only those.
+- A picked model file that is gone from the backend is named, and marked in Settings. A full disk during a render is said in plain words.
+- Long notices wrap and stay long enough to read, Upscale and Interpolate give the real reason when they cannot work, and the Files tab groups each Taste key's parts under its name.
+- A training paused during a preview stays paused after a reload, and the Helper's chat keeps its change lines.
+- The picker wheel opens beside floating windows. A take says when it was both upscaled and interpolated, and training runs of one name are told apart by their file.
+- Stop works with no backend connected, a clip whose file was deleted says so, and update buttons show that they are working.
+- The Prompt enhancer has its own built-in instructions for models that make pictures: one for a new picture and one for editing a picture.
+- Clips on the Video track show the waveform of their sound, and audio tracks show theirs with its volume and fades. An empty audio track is no longer there: a sound dropped on the timeline makes one.
+- An audio track has its own Fade in and Fade out: the preview plays them and the render has them.
+- Adding clips or sounds from the media bin shows pictures, has a search, and numbers what you pick in playing order.
+- Closing the terminal of a backend, or a dropped SSH session, pauses a LoRA training as Ctrl+C does, so it can be carried on. A backend started with `nohup` keeps running.
+- A training setting the backend would refuse is said before the set is sent.
+- A run is refused, and the setting named, when the connected backend runs older code that does not have it.
+- After an installation a new terminal finds `funui` in bash on macOS and in fish too.
+- The installer goes on without ffmpeg when the system has no package for it, and says so: pictures work without it, videos need it.
+- Two different model files of one name are both listed with their folders, and a file added later never takes the place of the one a project uses.
+- The installer finishes an installation that was cut off, and `FUNUI_DIR` may be a relative path.
+- A backend started with `--always-key` is recognised: the app asks for its link and starts no second one beside it. Such a backend tells its key to nobody who does not have it.
+- One FunUI folder runs one backend: a second one says which port the first is on, and the app finds a backend that was started by hand on another port.
+- Switch branch and Roll back say which of your changed files they set aside and how to get them back, and leave the other new files where they are.
+- Update, switch and roll back also work when FunUI was started with an option the other version does not have: it starts without it.
+- Training takes webm and mkv clips, and 24-bit and 8-bit sound, as they are.
+- Undo never takes a finished video off the timeline: it only takes back your own edits. A scene you removed while it was being made comes back with its video. Undo and Redo leave the playhead and the playing preview where they are, also in a project whose generated files are gone.
+- Settings lists only the modules the picked model can use: with Stable Diffusion 1.5 or H3-Image the ones for video are not there, and their settings wait for the next video model.
+- Split preview on the Project tab shows the subject texts of references too, exactly as Generate sends them.
+- When a project cannot be opened at the start, FunUI says which one and opens the next. A project saved by a newer FunUI keeps what that version added, also after Roll back.
+- A picked LoRA, Decode-only VAE or Predictor file is found again after another file of the same name was added or removed. When a name could mean two files, FunUI asks which.
+- A training set or a list of cut words that cannot be read is copied aside and named in the Log, and nothing is written over it.
+- LoRAs for Stable Diffusion 1.5 that were saved with Diffusers names work in full.
+- The Log says when Steps per chunk is higher than the steps of the run, and when Codec pruning finds no reference to work on.
+- A Generate or Upscale that waits for a training or another run says so beside the button.
+- Chat keeps its message box and buttons in place while the conversation scrolls above them.
+- Stop in LoRA training asks first, because a stopped training cannot be carried on. A training set takes a rated clip and its upscaled copy only once.
+- The Scene tab names the references pinned for every scene, and the reference picker numbers what you picked.
+- Opening another project while scenes wait their turn says so at once, with a button back. The line beside Generate also says when a stop is on its way and when the backend does not answer.
+- A run of several scenes says which scene is being made and how many come after it.
+- Timeline: a clip dragged to the side scrolls the timeline on, and lands under the pointer also when you scroll meanwhile. Zooming keeps the playhead in view. Toggle Exclude acts on every picked clip.
+- What you do on the timeline while a video is being made is kept: a clip can be trimmed and moved meanwhile, and a start you cut off is cut off the new video too.
+- Closing or reloading the page while scenes still wait for their turn asks first, and FunUI says afterwards how many were not started.
+- When a scene fails, FunUI says how many scenes after it were not started. A project deleted in another window is noticed when you come back to this one, and nothing is generated for it.
+- The media bin and the project list show what another window added or deleted as soon as you come back to a window.
+- When FunUI itself stops answering, the page says so instead of naming the backend, keeps your edits and asks before it is closed. A render that was cut off by it is told too.
+- Quick A/B, a choice of the picker wheel, makes the picked clips again without the enhancements and shows each pair side by side, so you see what the enhancements do. Seed, words, watermark, look and file format stay as the clip had them, and your switches are left alone.
+- Quick A/B compares with the clip as the model made it, also when it was upscaled or interpolated since. It says so when the prompt or the length was changed after the clip was made, names each scene, and can put back the earlier clip of any of them.
+- A result that finishes while the page is closed goes on its clip when FunUI is opened again, also in a new tab.
+- An Upscale or Interpolate goes on after the page is closed or loaded again, and its result still reaches the clip.
+- Render leaves out the separated sound and the titles of clips you left out, also behind the last clip, so nothing sounds over the next clip or makes the video longer.
+- Two titles one after another never lie on each other: the second takes over at its own frame, and in the middle of a blend between two clips.
+- Render draws moving WebP and GIF pictures as the monitor shows them, and turns PNG and WebP pictures the way their camera noted.
+- Clips a browser recorded (WebM without a length) can be rendered, and clips of wide pixels from some cameras keep their shape everywhere.
+- After a scene was split, its parts can be made shorter, longer or cut again: the next Generate gives every part its own piece of the new video.
+- Carry-over length counts its frames at the rate the model makes them, also when the project plays at another FPS.
+- A button or menu entry whose work fails says why, and tags that could not be written into their training set are offered again.
+- An update, switch or roll back that runs out of disk leaves the old code whole, and works once there is room again.
+- Running the installer again leaves FunUI and its models in the folders they were put in.
+- Files also reach a backend over a very slow line: they are sent in smaller pieces there.
+- The page of a finished LoRA training lists the files of that training only, also after another one with the same name.
+- A module that fails a run is switched off for the next runs and shows "Failed while generating" with a **Turn back on** button. Every Generate names it until then.
+- Taking a picture off all scenes gives each scene back the one it had before, and a reference a scene had by itself stays.
+- A scene with a first or last frame or a reference can be generated without text.
+- Two stages works with every Streaming mode: SparkStreamer's own steps are split between the stages, Mix Forcing keeps its place on the timeline, and **Steps per chunk** no longer changes the stages' steps.
+- The Log says when a setting could not act in a run, and why: Sharpness, a decode-only VAE, sparse attention and the Prompt enhancer on a scene without text.
+- A backend on this computer that closes in the middle of a run is noticed within seconds.
+- **Transition…** is greyed on the last clip, where there is nothing to blend into, and **Restart backend** while no backend is connected.
+- A name or number still being typed is saved when the page is closed.
+- Typing goes on in the prompt after a click on a suggested shortcut.
+- Going from one field straight to the next, or to a button, always works: the click is no longer lost when the first field saves.
+- A chat message whose answer fails comes back to the box, also when another tab of Composer was opened meanwhile.
+- Captions, the prefix and the name of a LoRA in Training are saved when the page is closed or loaded again.
+- **Video input** in the Project tab prepares a reference video: it is cropped, resized and cut to the chosen frames on this computer, and the run gets the finished clip. Its settings are greyed out while it is off, and offer the size the project really uses.
+- Changing the model in Settings picks that model's own files instead of keeping the last model's.
+- Streaming in SparkStreamer mode without its adapter file is refused before the run, with the name of the file it needs.
+- Short messages, such as why a connection failed, are seen above Settings and the Log.
+- A failed generation stays in the corner card, with the scene and the reason, until you close it or start the next one.
+- A new shortcut with a name that is taken is refused instead of replacing the older one.
+- Emptying the box of **Global prompt** empties the prompts it showed. The scenes stay.
+- **Comment button** and **Ask why when I dislike a render** stand in Composer ▸ Enhance ▸ Conversation, under the switch they need.
+- Buttons keep their name and size while they work: Send, Upscale and Interpolate. **Ask helper** keeps its size and reads **Interrupt** while the Helper is busy.
+- LoRA training at another frame rate than the model's keeps picture and sound together. A caption keeps up to 20,000 characters.
+- A step of LoRA training opens at its top.
+- A picture dropped on a scene in the timeline sets its shape and is its first frame too, where the model takes one.
+- Video clips from the media bin are named by their file and show a still. Their panel shows the file and its sound, not the settings of generated scenes.
+- Several videos or sounds from the media bin can be added to the timeline at once.
+- The windows that pick a picture or reference can be searched by name, format and tag.
+- In a short or narrow window the preview keeps its place and its play buttons.
+- Greyed buttons above the timeline and in its Add menu say why, and the signs on a clip say what they mean.
+- Length and FPS explain themselves in seconds and frames per second.
+- A run that is refused before it starts says why in a card that stays until it is closed.
+- Models & Pipeline marks the module that keeps a run from starting, and no longer lists internal parts while it is still loading.
+- Settings > Backend opens at once while a backend is slow to answer, and says in plain words why a connection failed.
+- A clip and the media bin show which picture is a scene's First frame, Last frame and Aspect ratio source.
+- The Helper's Undo also takes back a scene that was saved meanwhile, and two changes of one setting can be undone in any order. One comment in the Composer's Chat can be removed.
+- Training: Pause can be used as soon as the run begins, the buttons under the window keep their places, and a page that is loaded again keeps making the previews of its run.
+- Upscale and Interpolate say so when the clip plays another take by the time they finish.
+- The Project tab shows a name, prefix, negative prompt or postfix that the Helper or another window changed. A clip that fades and is split fades in on its first half and out on its second, not at the cut. A training preview still running when the page is reloaded no longer lands on a clip.
+- One project open in two windows, also in two browsers or on two machines: a save joins the changes of both instead of putting an older copy back. A project deleted in another window says so, and a project that cannot be written says why.
+- Sound that starts later than its picture stays in its place in renders, prepared reference videos and training, a clip cut past the end of its sound renders silent instead of failing the render, and a render that fails gives ffmpeg's reason.
+- The Training button follows the add-on of the connected backend, also when that is another computer. The first tagger download brings the package that runs it.
+- A scene with a First frame and references: the prompt enhancer is shown only the references (all pictures for a model that makes pictures), and `<Picture 1>` in the prompt is always the first reference. The video model still gets both, so the clip starts on your picture. The Scene tab says so where both are chosen.
+- A project file that is loaded says what could not be read from it and which pictures, video clips, sounds and picture overlays of it are not in this media bin. A damaged clip is named when a render fails on it, and a request the app cannot carry out is answered with a sentence.
+- What is dropped or picked while another project is being opened no longer lands in that one.
+- Update, switch and roll back say when a render, an export or a clip tool is still being made. A video or picture nothing can be read from is said when it is added.
+- What cannot run is said before the run instead of after the wait: Streaming with the Steppe upscaler, SparkStreamer with Few-step, Continue motion with a growing picture or a pi-H3 DWD adapter, more than 3 reference clips or sounds for MiniMax H3, and a file that is no video decoder in Decode-only VAE.
+- **Blocks kept in system memory** lets a card train a model that does not fit on it whole.
+- A Streaming run with **Cut opening** no longer keeps a stray frame in front, its progress bar counts the steps that really run, and the H3 corrector follows the words of each chunk. With **Two stages** it reads the noise levels of the stage that is running.
+- When the card runs out of memory while the int8 weights are being made, the next run loads the model again and works.
+- Videos of the media bin that a browser cannot show (AVI, ProRes, H.265 clips of a phone) play in the Preview from a copy and get their real length on the timeline.
+- A separated sound is kept for a day after the last project let go of it, so Undo finds it. A message about a clip that cannot be rendered names its scene.
+- Previews during a LoRA training always use the LoRA, also while its module or every enhancement is switched off, and share one seed, so they show what the training changed. They wait for a generation of yours as long as it takes, and Stop no longer ends that generation. A training carries on with the set it began with, whichever set is open.
+- The Helper keeps to the scene it means when scenes are moved or added meanwhile. Its card shows the prompt it would replace and the scenes a new story would remove. A shortcut it saves again keeps its category and stays off when it was off, and it knows model files by their names.
+- The Log also shows what the app itself reported (**App**), such as a project file that could not be read; it opens there by itself while no backend is connected.
+- The installer gets torch and torchvision from the same place, so a first install keeps the torch chosen for your card.
+- Connecting a backend, the first one or another, does not reload the page.
+- The media bin has an **Exports** tab: finished renders, sounds and clips saved from the timeline stay there until you delete them.
+- A right-click on a file in the media bin has one **Use as** menu: reference, first frame, last frame or aspect ratio source, for the selected scene or for all scenes, new ones included. A second click takes it back.
+- Select mode in the media bin has **Select all** and **Deselect all**, and picks files by pulling a rectangle over them.
+- The media bin has a search and tags: files are found by name, format or tag, and can be narrowed to the ones that have all the chosen tags.
+- Upscale and Interpolate keep the original as a take.
+- The welcome window offers a tour that starts with writing a prompt and making the first video, and frames the part of the screen it talks about.
+- **Number shots** goes on counting from a shot tag already written in the prefix or a variable.
+- The picker wheel shows one icon per action and names the one you point at in its middle. It keeps one compact size and stays inside the window when opened near an edge.
+- Composer ▸ Enhance and the Project tab follow the layout of Settings: folding groups with bold title bars that show their main choice while closed, and rows with the name on the left and the control on the right.
+- Menus open at once. What is still being checked or loaded is greyed out and shows a turning mark until it is ready.
+- Models & Pipeline has two small buttons above every page: Refresh, and Undo, which takes back one change at a time and names it first.
+- The LoRA page shows eight groups that open and close, one per LoRA, each with its file, strengths and stage. The stage counts only while Two stages is on; without it a LoRA works in the whole run.
+- The Taste key is optional and stands in Settings ▸ Models & Pipeline ▸ System. Everything that learns from your ratings keeps it under that name, and under `default` while none is typed. What was learned for single model files moves to `default` when the app starts. **Freeze learning** stops all of it, the memory of Movement infusion included.
+- What a feature learned is deleted the same way in its own panel and in Composer ▸ Files: its ratings, the clips waiting for one, and the phrases it kept of your prompts. The encoded form of your past prompts goes with it.
+- Composer ▸ Files lists every cache on this computer with its size and one **Delete** each: generated files, prepared reference videos, thumbnails and fingerprints of the media bin, encoded prompts, tagger models, the log and the Helper's conversations.
+- State persistence (experimental) helps keep a recent change when a small part of the picture suddenly returns to an earlier appearance. It looks at the clip as it takes shape, learns from it what is calm and what is a jump, and gives the part its newer look back between the steps. Streaming follows changes across chunks while the same area stays in view. It can resist deliberate quick reversals. Off by default.
+- **Shadow negative** is back: on MiniMax H3, which ignores negative prompts, it makes the picture and sound move away from yours.
+- **Ideas** has its own switch, apart from Attention steering, and its own ratings. A project that had both in one keeps working the same, and what was learned moves along. **How ideas are used** picks the way: added to your prompt, **Only ideas** (your prompt is left out, and Attention steering files the ratings of such clips under the ideas text), **Exaggerate ideas** (the ideas alone, pushed further away from your prompt, with a strength slider) or **Switch between** (the ideas for the first steps and your prompt for the rest, or the reverse).
+- Ideas adds to a video: things, actions, camera moves, looks, sounds, light and mood from your own prompts, this one included, chosen by how strongly H3's own text reader links them with it. Liking a clip brings its ideas and similar ones back more often, disliking it makes them rarer, and the draw also tries further ones, more so while a prompt has few ratings. Each clip rated as missing something from its prompt makes Attention steering raise the pull to the prompt, up to its usual limit. With the Prompt enhancer on, only its text is read for ideas, not what you typed. Added actions are read as one sequence. Their order comes from your prompts and from ratings of clips that had them, and two that went badly in both orders are not added together. An idea is also judged by the words around it, so rain can be good beside a window and bad beside a beach. Pairs of ideas are remembered too, so two that ruin each other are not mixed again. Other prompt details can be added again when there is nothing else to add. A complaint about motion or camera makes the next clips try another idea of that kind until it is gone. Each word carries its ratings into other phrases that use it. A complaint goes to the idea with the poorer record, and with a marked region to the one the video looked at there most, not to all of them. Words you mark as missing are asked for again until later likes settle them. The library stays on this computer and is left out of key exports. By default each run can send up to 2,048 readable phrases from earlier prompts and enabled shortcuts, including unused ones, to the worker, including a rented server. Repeated dislikes make an idea rarer in similar scenes while leaving room to retry it elsewhere. Streamed videos get ideas in every chunk and keep their looks and style where the prompt changes. The prompt itself is not changed, and the log names what was added and how strongly it is linked.
+- Ideas adds at least one idea to every clip, and more when they fit. An action in the prompt can lead to variations of it, not to the same action again. Pairs that worked well come together more often, and what the prompt rules out is held back. **Read full dictionary** sends all your phrases to the backend, not only 2,048, and reads them all before choosing. It stays on until you switch it off.
+- Each link in an Ideas chain takes the original prompt into account. Actions that failed in both orders stay apart. Alternative replacements in a shortcut teach separate associations. **Read full dictionary** also leaves no group of linked phrases out.
+- Ideas can follow several clues in the prompt before the first draw. For example, standing can suggest a hug and an umbrella can suggest rain when those links appear in your shortcuts. Related actions get more chances. A prompt can receive up to 24 ideas, and a complete action sentence counts as one.
+- Ideas compares several chains from your prompts, clips and shortcuts at each step. A handshake might lead to an office and a cup to a saucer in the same clip. Ratings favour links that worked. Some chains sit out a run so others get a turn.
+- A changed prompt should start faster: the text model does all its work of a run in one go, the enhancer leaves the card before a model that has no other copy, and new ideas are read for about ten seconds a run at most. The normal log shows how long the text model and any move to host memory took.
+- Reference clips are read several times faster and take far less memory: each frame is brought to size while the clip is read. The normal log names the enhancer, the reference files and any module that takes more than two seconds before the video starts.
+- Codec pruning needs no extra download and runs on every system: FunUI has its own code for it. A reference it cannot read is used whole.
+- A paused LoRA training can be carried on after the backend restarted. A training that is going on counts as work: stopping, restarting or cleaning the backend asks first, and pauses it with its state kept. Quit, Update, Switch branch and Roll back do the same.
+- LoRA training learns through every kind of model file, also int8, fp8, nvfp4, w3a8 to w6a8 and GGUF. Clips from a phone are read upright, and clips taken from their middle bring the sound of the same moment. Settings that did nothing for MiniMax H3 are gone.
+- Generate after Stop makes the video anew instead of answering with the part that was finished, or with the run that is still stopping.
+- A safetensors model for the enhancer or the Helper gets the card's room first, as GGUF models do: idle video models move out of its way.
+- When the backend dies in the middle of a streamed video, the chunks that already arrived are kept as a video.
+- Plain streaming goes on with the motion of the chunk before. With the switch **Continue motion between chunks** off, a chunk only sees the finished chunks.
+- Update asks too: **Update and keep** leaves everything on the backend, **Update and clean** empties its temporary files and deletes the results this computer has.
+- **Update and clean**, **Restart and clean** and **Stop backend** delete the results on the backend that are already on this computer, also when the backend no longer answers or already had the new code. Files of the media bin, pictures and clips sent to it, and results that never arrived here, stay. What a run cut off by a crash left there goes when the backend starts, and a stopped Upscale or Interpolate leaves nothing behind.
+- The media bin says that files are being sent only when the backend does not have them, and says when it is still asking.
+- Streaming works with AV1 as the video codec too: its chunks are joined on this computer like those of H.264 and H.265.
+- **Stop** ends a training also while its pictures and clips are still being sent or while it waits for the card, and a page opened in that time shows how far it is. A picture or clip that cannot be read is named before the models load, and a paused training is not replaced by a new one.
+- Automatic tagging puts its tags into the set it was started for and treats existing captions as chosen at the start, also when the window was closed or another set is open.
+- After an update FunUI says when a requirement of the new version could not be installed, here or on the backend.
+- With **Send everything into chat** off, the enhancer gets each prompt alone: no earlier rewrites, comments, ratings or answers given for another prompt. Comments are kept and count again once it is on.
+- Movement infusion names whole things also without its add-on, leaves a shot alone that says the camera is still or already moves, and keeps every name as you wrote it.
+- With Few-step on, Streaming runs all the steps the adapter brings, whatever Steps per chunk says.
+- A streamed video ends on its **Last frame**: the picture reaches the last chunk, also with overlap, the history cache and Mix Forcing. Auto contrast and Auto brightness also work when Cut opening takes the whole first chunk, and a pi-H3 DWD adapter draws the pictures of each chunk itself.
+- A LoRA set to the first or second stage works in the whole run when Two stages finds nothing to split, and its text encoder weights always count.
+- Classic Sharpness also acts in runs of two or three steps.
+- A LoKr file with both halves stored small acts at its full strength.
+- **Only my own text** of the prompt enhancer works together with Movement infusion, also with a prefix and a postfix.
+- **Stop** ends a run at once while the prompt enhancer downloads its model for the first time. The download goes on, so the next run finds it.
+- Composer ▸ Enhance names the model that writes, also when another one is typed in the field.
+- Results added to a training set stay in it after FunUI starts again.
+- Tags are taken off, and files are deleted, for all the files picked together in the media bin's right-click menu, as tags are added.
+- Reference sheet keeps the pictures and labels of a slot when the grid is made smaller and larger again.
+- Labels of a Reference sheet and a text watermark are drawn in other scripts too, such as Cyrillic or accented letters. Characters no font on the computer has are named.
+- LoRA training: **Stop tagging** keeps the tags made until then. A clip that is too short to train on is named.
+- The tour opens the Scene tab for its first step, and a shortcut's name needs more than dots.
+- A video that was upscaled and interpolated is not offered the same step again after the page is loaded again.
+- The effects of a clip and its transition are removed separately: **+ Add** has an entry for each.
+- Cut words are saved when you leave their box.
+- **The project's size** under Final render size is the Width and Height the project generates at, also for the picture shape the enhancer is told.
+- A text or picture laid over a place that is already taken gets a lane of its own, and its window greys out what its switches turn off.
+- Moving, trimming or restacking an overlay onto another one no longer hides one of them on the timeline: they get a lane each. The two halves of a split sound do too.
+- The Effect and Transition windows open with the values the clip has, and a zoom is taken off by applying it again.
+- A picture overlay's window shows the height its proportions give, and unlocking them starts from there.
+- A render, export, upscale, interpolation or tagging that failed says so until you close the message.
+- When the language model breaks during a Helper request, the Helper says so instead of "Done".
+- The Chat tab has a **Stop** button, and an answer goes on through a reload or a dropped connection instead of being lost.
+- After a reload, the Helper button still says when the Helper waits for your answer.
+- A running or paused training can be paused, carried on and stopped whatever set is open. Rated results are listed by their project and prompt, and a name that is not allowed can be corrected right away.
+- A long project list scrolls inside its own part of the Assets panel, so the media bin stays in sight.
+- A LoRA made for the full MiniMax H3 is placed on the right blocks of an H3-Tiny file that was made without some of them.
+- SSH: a machine behind a jump host connects, from `~/.ssh/config` or from a pasted line with `-J`, and `-o Port=`, `-o User=` and `-o IdentityFile=` are read too. A key with a passphrase that is not unlocked is named, with what to type.
+- When a server's SSH key has changed, FunUI says so and lets you accept the new one instead of only refusing.
+- A video, streamed or not, is saved as H.264 when the backend's ffmpeg cannot write the chosen H.265 or AV1. **Check this machine** in Settings ▸ Ready to generate? names it before a run.
+- Shot memory works together with Two stages: the liked layout is placed on the smaller picture the run starts from.
+- A scene starts from the last frame of the clip before it even when it was added a moment before **Generate**.
+- The preview plays without dropping frames in its first seconds: the video is read ahead, and the timeline costs the browser far less while it plays.
+- Playing a clip costs the computer far less: H.264 takes are played from the file as it was made, trimmed ones too. H.265 and AV1 takes are converted once, on half of the processor.
+- Two parts of one split clip play on without a stop between them.
+- Crop edges, Fill frame, zoom and blur look in the monitor as they do in the finished video, whatever the shape of the monitor.
+- Splitting a clip keeps its length when the project's clip length was changed after it was made.
+- The file lists in the module settings fill in when a backend connects after the page was opened.
+- The takes of a scene fold to one line that keeps the Earlier and Later buttons. Every take can be reached, and generating again with the same seed and settings shows the take it already made instead of listing it twice.
+- The variables in the Composer stand in one list, a line for each.
+- The prompt enhancer sends each shortcut and lorebook entry once, also when it is picked in two places, and keeps a rating next to the rewrite it is about. The shortcuts it shows the model can be edited in Composer ▸ Enhance ▸ Reference.
+- What you write or pick for the enhancer and the Helper is sent whole, also long notes, answers and variables. Only a conversation is summarised when it gets long, and that can be switched off. Shortcuts picked by name are always sent, and a lorebook gives the entries the prompt mentions.
+- The instructions the language model works by can be read and changed in Composer ▸ Enhance ▸ System prompts, the Helper's too. Only the short reminders in the middle of an answer (such as "call the tool now") are fixed.
+- The enhancer can work on a scene whose references include a video or a sound.
+- What a language model only thinks is never taken for its answer: no notes and no briefing question come out of it. After Stop, the Helper asks for no further change.
+- LoRA files in the Diffusers layout work with MiniMax H3-Image too, and a LoRA set to one stage works in the whole run of a model without stages.
+- The prompt enhancer is shown a scene's First and Last frame when the scene has no references. A switch adds the last frame of the previous scene, after the scene's own pictures.
+- Stable Diffusion 1.5 takes its shape from an Aspect ratio source too. Last frame is no longer offered for MiniMax H3-Image, which makes a picture, and references are greyed out for a model that takes none.
+- For a model that makes pictures, Frames and FPS say that they set how long a picture stays on the timeline.
+- The Helper is told your Notes and its tools once, and no longer gets copies of the enhancer's conversation.
+- The names of the timeline's tracks stay in view however far you scroll, and Render is easier to read in the light theme.
+- Roll back names the version, branch and commit it goes back to.
+- Restarting the backend asks: **Restart and keep** (leaves everything there), **Restart and clean** (empties its temporary files and deletes the results this computer has; your media stays) or Cancel.
 - Models bigger than the computer's memory still run: weights are read from disk as they are needed.

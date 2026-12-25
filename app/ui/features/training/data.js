@@ -1,7 +1,7 @@
 // Step 1, Training data: pick or make a set, then put media in it from any mix of sources.
 // Skippable: a set that already has what you want goes straight on to tags or to training.
 import { composer as c } from "../../composer/composer.js";
-import { LABEL_WORDS, clipWords, srcKey, stillOf } from "./state.js";
+import { LABEL_WORDS, clipWords, nameOfResult, runIsOpen, srcKey, stillOf } from "./state.js";
 
 export const RATED = [
   { value: "liked", label: "Liked results" },
@@ -16,7 +16,7 @@ export const binEntry = (m) => ({ src: { kind: "bin", id: m.id }, media_kind: m.
 export const INCLUDE = [{ value: "prefix", label: "Prefix" }, { value: "main", label: "Main prompt" }, { value: "postfix", label: "Postfix" }, { value: "variables", label: "Variables" }];
 
 export const ratedEntry = (r) => ({ src: { kind: "output", type: r.media.type, subfolder: r.media.subfolder, filename: r.media.filename },
-  media_kind: /\.(mp4|webm|mov|mkv|avi)$/i.test(r.media.filename) ? "video" : "image", label: r.label, caption: r.caption || "", name: r.media.filename });
+  media_kind: /\.(mp4|webm|mov|mkv|avi)$/i.test(r.media.filename) ? "video" : "image", label: r.label, caption: r.caption || "", name: nameOfResult(r.project_name, r.prompt_text) });
 
 const countsLine = (counts) => Object.keys(LABEL_WORDS).filter((k) => counts[k]).map((k) => `${counts[k]} ${LABEL_WORDS[k].toLowerCase()}`).join(", ");
 
@@ -33,26 +33,31 @@ export function dataStep({ app, session, go, ui }) {
   const names = session.sets.map((x) => ({ value: x.name, label: `${x.name} (${x.count})` }));
   const setSelect = c.select.md({ label: "Training set", options: [{ value: "", label: names.length ? "Pick a set" : "No sets yet" }, ...names], value: session.name, onChange: (v) => session.open(v) });
   const make = c.button.sm({ label: "New set", tone: "neutral", onClick: async () => {
-    const answer = await c.modal.prompt({ title: "New training set", label: "Name", placeholder: "my_style", confirmLabel: "Create" }).result;
+    const answer = await c.modal.prompt({ title: "New training set", label: "Name (letters, digits, spaces, dots, - and _, up to 60)", placeholder: "my_style", confirmLabel: "Create", validate: (text) => {
+      const name = text.trim();          // said while the name can still be changed
+      return !/^[A-Za-z0-9][A-Za-z0-9 _.-]{0,59}$/.test(name) || name.includes("..") ? "Use letters, digits, spaces, dots, - and _, up to 60, and begin with a letter or digit." : session.sets.some((x) => x.name === name) ? "There is a set with this name already." : null;
+    } }).result;
     if (!answer) return;
     try { await session.create(String(answer).trim()); } catch (err) { c.toast.warn({ text: err.message }); }
   } });
   const drop = c.button.sm({ label: "Delete set", tone: "danger", onClick: async () => {
-    if (!(await c.modal.dialogue({ title: "Delete training set", message: `Delete "${session.name}"? Your media and results stay where they are.`, tone: "danger", confirmLabel: "Delete" }).result)) return;
-    await session.remove();
+    const kept = (await Promise.resolve().then(() => app.api.trainRuns()).catch(() => [])).some((r) => r.resumable && r.set === session.name && ["error", "stopped"].includes(r.state));
+    if (!(await c.modal.dialogue({ title: "Delete training set", message: `Delete "${session.name}"? Your media and results stay where they are.${runIsOpen(ui.run) && (ui.run.set || session.name) === session.name ? " A training learns from this set: without it, that training cannot carry on after a pause or a preview." : kept ? " A failed training of this set could still be restored and continued: not without the set." : ""}`, tone: "danger", confirmLabel: "Delete" }).result)) return;
+    try { await session.remove(); } catch (err) { c.toast.warn({ text: `The set could not be deleted: ${err.message}` }); }
   } });
   drop.node.hidden = !session.name;
 
   const open = !!session.name;
   const counts = session.counts();
   const total = ((session.doc || {}).items || []).length;
-  const status = c.hint.default({ text: open ? (total ? `${total} in "${session.name}": ${countsLine(counts)}.` : `"${session.name}" is empty. Add something below, or go on and add later.`) : "Make a set first. It is only a saved list, nothing is copied or changed." });
+  const status = c.hint.default({ text: open ? (total ? `${total} in "${session.name}": ${countsLine(counts)}.` : `"${session.name}" is empty. Add pictures or clips below to go on.`) : "Make a set first. It is only a saved list, nothing is copied or changed." });
 
   const dropzone = c.dropzone.default({ label: "Drop pictures or clips here", hint: "They are kept in your Bin and added to this set", accept: "image/*,video/*", onFiles: async (files) => {
     if (!open) { c.toast.warn({ text: "Make or pick a set first." }); return; }
     const out = await app.api.uploadMedia(files);
     if (out.problems && out.problems.length) c.toast.warn({ text: out.problems.join("; ") });
     if (app.say) app.say("media");
+    if (ui.loadBin) await ui.loadBin();                // "Choose in your Bin" lists them too
     await added((out.media || []).filter((m) => m.kind === "image" || m.kind === "video").map(binEntry), "the drop");
   } });
 
@@ -94,13 +99,13 @@ export function dataStep({ app, session, go, ui }) {
   function showRated() {
     const all = shownRated();
     for (const k of [...ratedPicked]) if (!all.some((r) => keyOf(r) === k)) ratedPicked.delete(k);
-    ratedGallery.setItems(all.map((r) => ({ id: keyOf(r), label: r.media.filename, thumb: stillOf({ src: { kind: "output", ...r.media }, media_kind: r.media.filename.match(/\.(mp4|webm|mov|mkv|avi)$/i) ? "video" : "image" }), badge: [r.label, r.doubtful ? "old rating?" : "", clipWords(ui.clips[keyOf(r)])].filter(Boolean).join(" · ") })));
+    ratedGallery.setItems(all.map((r) => ({ id: keyOf(r), label: nameOfResult(r.project_name, r.prompt_text), thumb: stillOf({ src: { kind: "output", ...r.media }, media_kind: r.media.filename.match(/\.(mp4|webm|mov|mkv|avi)$/i) ? "video" : "image" }), badge: [r.label, r.doubtful ? "old rating?" : "", clipWords(ui.clips[keyOf(r)])].filter(Boolean).join(" · ") })));
     ui.needClips(all.filter((r) => /\.(mp4|webm|mov|mkv|avi)$/i.test(r.media.filename)).map((r) => ({ kind: "output", ...r.media })), () => showRated());
     ratedGallery.setValue([...ratedPicked]);
     const n = all.length, p = ratedPicked.size;
     const other = (ui.rated.results || []).filter((r) => r.doubtful).length;
     const left = other ? ` ${other} marked "old rating?": the rating may belong to another video that had this name on another backend. Its caption is still the prompt of the file you see.` : "";
-    ratedNote.setText((n ? `${n} rated result${n > 1 ? "s" : ""} found in your projects. ${p ? `${p} picked: only those are added.` : "None picked: all are added."}` : "None found yet. Rate results in your projects and they appear here.") + left);
+    ratedNote.setText((n ? `${n} rated result${n > 1 ? "s" : ""} found in your projects. ${p ? `${p} picked: only those are added.` : "None picked: all are added."}` : "") + left);
     addRated.node.disabled = !n || !open;
   }
   const include = c.field.default({ label: "Captions include", hint: "What goes into each caption from the result's prompt. Shortcuts are expanded; variables only when ticked.",

@@ -2,7 +2,6 @@
 
 import numpy as np
 import torch
-import torch.nn.functional as F
 
 from shared import blocks as B
 
@@ -44,7 +43,8 @@ def sample(run) -> None:
             lo, hi = phrases[mode]
             bias = torch.zeros(1, 1, 1, seq, device=k.device, dtype=k.dtype)
             bias[..., lo:hi] = MASKED_BIAS
-            return F.scaled_dot_product_attention(q, k, v, attn_mask=bias)
+            weighted = info.get("key_bias")
+            return call(q, k, v, {**info, "key_bias": bias if weighted is None else bias + weighted})
         try:
             span = B.video_rows(state.payload)
             if span is not None:

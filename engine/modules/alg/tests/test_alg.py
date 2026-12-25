@@ -37,4 +37,4 @@ def test_a_pinned_start_picture_is_blurred_early_and_restored_and_no_pin_changes
     assert not torch.allclose(plain, loosened) and "loosened" in run.notes[-1]
     assert hooks.state.payload["cond_video_latents"][0].std() > 0.5                     # the sharp anchor is back in the payload
     nopin, run2, _ = generate({"strength": 4.0, "until_sigma": 0.3}, pin=False)
-    assert "no pinned" in run2.notes[-1]
+    assert "no First frame" in run2.notes[-1]

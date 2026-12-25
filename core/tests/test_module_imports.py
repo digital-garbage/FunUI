@@ -1,14 +1,8 @@
 """No module may reach for `core` by absolute name.
 
-ComfyUI loads a pack by file location and never puts its directory on sys.path,
-so `from core import ...` inside a module resolves under pytest and finds nothing
-under ComfyUI. This has now cost the same bug twice: once at module level, where
-the node quietly failed to register, and once INSIDE A FUNCTION BODY, where it
-imported fine, registered fine, passed every test, and raised at execute time --
-during a real generation.
-
-That second one is why this is a static check and not a runtime one. A test that
-imports every module cannot see an import that only happens when a node runs.
+Modules reach core through `modules/_core.py`, so a failing core module is named. An import
+that only happens inside a function body would pass every other test and fail during a real
+generation, which is why this is a static check and not a runtime one.
 """
 
 import ast
@@ -55,7 +49,7 @@ def test_a_module_reaches_core_only_through_the_shim(path):
     assert not offences, (
         f"{path.relative_to(MODULES)} imports core by absolute name at "
         + ", ".join(f"line {line} ({what})" for line, what in offences)
-        + ". Under ComfyUI there is no top-level `core`. Use `from ..._core import ...`."
+        + ". Use `from ..._core import ...`."
     )
 
 
@@ -149,3 +143,29 @@ def test_the_guard_sees_every_way_to_import_another_module_at_load(tmp_path):
     for src in ("from .b import x", "from ..loaders.c import x", "from ..loaders import c"):
         helper.write_text(src + "\n")
         assert _other_module_imports(helper, mods, tmp_path), f"a shared helper may not import a module: {src}"
+
+
+def test_every_file_reads_on_the_oldest_python_the_installer_takes():
+    """Python 3.12 lets an f-string use its own quote sign inside its braces; 3.10 and 3.11 cannot read such a file."""
+    import subprocess
+    import tokenize
+    from pathlib import Path
+    if not hasattr(tokenize, "FSTRING_START"):
+        return                                       # this Python would have refused the file itself
+    root, bad = Path(__file__).resolve().parents[2], []
+    for name in subprocess.run(["git", "ls-files", "*.py"], cwd=root, capture_output=True, text=True).stdout.split("\n"):
+        if not name or not (root / name).is_file():
+            continue
+        open_quotes = []
+        with open(root / name, "rb") as f:
+            for tok in tokenize.tokenize(f.readline):
+                if tok.type in (tokenize.FSTRING_START, tokenize.STRING):
+                    quote = tok.string.lstrip("rRbBfFuU")
+                    quote = quote[:3] if quote[:3] in ('"""', "'''") else quote[:1]
+                    if quote in open_quotes:
+                        bad.append(f"{name}:{tok.start[0]}")
+                    if tok.type == tokenize.FSTRING_START:
+                        open_quotes.append(quote)
+                elif tok.type == tokenize.FSTRING_END:
+                    open_quotes.pop()
+    assert not bad, bad

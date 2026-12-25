@@ -6,6 +6,7 @@
 
 import { define } from "../internals/register.js";
 import { el } from "../internals/el.js";
+import { glyphNode } from "../internals/icons.js";
 import { uid } from "../internals/ids.js";
 import { swapping } from "../internals/swapping.js";
 
@@ -23,7 +24,7 @@ function wire(node, { onInput, onCommit }) {
     // stealing it there means a multi-line value cannot be typed at all -- the
     // prompt included, which is the longest multi-line thing in the app.
     if (node.tagName !== "TEXTAREA") {
-      node.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); commit(); } });
+      node.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); commit(); } });
     }
   }
 }
@@ -55,10 +56,11 @@ define("search", "md", (props = {}) => {
 
 define("number", "md", ({ value = 0, min, max, step = 1, precision, unit, snap, onChange, disabled, id, label } = {}) => {
   const input = el("input", {
-    cls: ["cx-input", "cx-input-md", "cx-number", "cx-focusable"],
+    cls: ["cx-input", "cx-input-md", "cx-number", Number(max) > 1e9 ? "cx-number-long" : null, "cx-focusable"],          // a seed: up to 16 digits are shown whole
     attrs: { type: "number", min, max, step, disabled, id: id || uid("num"), "aria-label": label },
   });
-  input.value = input.dataset.committed = String(value);    // data-committed: region.stack carries an uncommitted edit across a redraw
+  const shown = (n) => String(precision !== undefined && Number.isFinite(Number(n)) ? Number(Number(n).toFixed(precision)) : n);
+  input.value = input.dataset.committed = shown(value);    // data-committed: region.stack carries an uncommitted edit across a redraw
 
   let committed = Number(value);
 
@@ -78,11 +80,12 @@ define("number", "md", ({ value = 0, min, max, step = 1, precision, unit, snap, 
   const commit = () => {
     if (swapping.depth) return;
     const raw = input.value.trim();
+    if (raw === input.dataset.committed && raw === shown(committed) && Number(raw) !== committed) return;       // shown rounded and not touched: the value keeps its own digits
     const parsed = raw === "" ? NaN : Number(raw);
     // `snap`: the values the owner can use (a model's frame grid), so the field shows what is used, not what was typed.
     const next = Number.isFinite(parsed) ? clamp(snap ? snap(clamp(parsed), committed) : parsed) : committed, changed = next !== committed;
     committed = next;
-    input.value = input.dataset.committed = String(next);
+    input.value = input.dataset.committed = shown(next);
     if (changed && onChange) onChange(next);
   };
   // "change" is the browser's commit: each spinner-arrow click, each keyboard arrow, the wheel, and leaving a typed edit.
@@ -183,7 +186,7 @@ define("textarea", "md", ({ value = "", rows = 4, autoGrow = false, fold = false
  */
 const FILTER_ICON_TONES = new Set(["accent", "danger", "warn", "good", "neutral"]);
 
-define("filterList", "md", ({ items = [], value, onChange, placeholder = "Search", empty = "Nothing matches", query = "", pinned = false } = {}) => {
+define("filterList", "md", ({ items = [], value, onChange, placeholder = "Search", empty = "Nothing matches", query = "", pinned = false, clearable = false, extra } = {}) => {
   let selected = value;
   const search = el("input", { cls: ["cx-input", "cx-input-sm", "cx-search", "cx-focusable"],
     attrs: { type: "search", placeholder } });
@@ -195,10 +198,14 @@ define("filterList", "md", ({ items = [], value, onChange, placeholder = "Search
     // `keywords` is searched but never drawn -- a way in that does not name
     // itself in the visible label/hint (a section called "About FunUI"
     // found by typing "commit", say).
-    const shown = items.filter((i) =>
-      !q || `${i.label} ${i.hint || ""} ${i.keywords || ""}`.toLowerCase().includes(q));
+    // `extra(q)` adds items found only while searching (entries deeper than the list: a setting, a module), asked fresh each time.
+    // What was typed is found as it stands, or as words in any order, each the start of a word.
+    const typed = q.split(/\s+/).filter(Boolean);
+    const found = (text) => text.includes(q) || typed.every((w) => text.split(/[^\p{L}\p{N}]+/u).some((h) => h.startsWith(w)));
+    const shown = [...items.filter((i) =>
+      !q || found(`${i.label} ${i.hint || ""} ${i.keywords || ""}`.toLowerCase())), ...(q && extra ? extra(q) : [])];
     list.replaceChildren();
-    if (!shown.length) { list.append(el("div", { cls: "cx-filter-empty", text: empty })); return; }
+    if (!shown.length) { list.append(el("div", { cls: "cx-filter-empty", text: q && items.length ? "Nothing matches" : empty })); return; }
     let before;
     for (const item of shown) {
       if (before !== undefined && item.group !== before) list.append(el("div", { cls: "cx-filter-gap", attrs: { "aria-hidden": "true" } }));   // a new group starts after a gap
@@ -215,10 +222,7 @@ define("filterList", "md", ({ items = [], value, onChange, placeholder = "Search
         cls: ["cx-filter-row", "cx-focusable", item.id === selected ? "cx-on" : null],
         attrs: { type: "button", role: "option", "aria-selected": String(item.id === selected) },
         children: [
-          item.icon ? el("span", {
-            cls: ["cx-filter-icon", item.tone ? `cx-filter-icon-${item.tone}` : null],
-            text: item.icon,
-          }) : null,
+          item.icon ? glyphNode(item.icon, ["cx-filter-icon", item.tone ? `cx-filter-icon-${item.tone}` : null]) : null,
           // A column, not two more flex siblings beside the icon -- a hint
           // long enough to wrap needs to wrap UNDER its own label, not float
           // as its own baseline-aligned sibling next to it.
@@ -228,15 +232,23 @@ define("filterList", "md", ({ items = [], value, onChange, placeholder = "Search
           ].filter(Boolean) }),
         ].filter(Boolean),
       });
-      row.addEventListener("click", () => { selected = item.id; draw(); if (onChange) onChange(item.id); });
+      row.addEventListener("click", () => { selected = item.id; if (item.deep) { draw(); if (onChange) onChange(item.id); return; } draw(); if (onChange) onChange(item.id); });
       list.append(row);
     }
   }
 
-  search.addEventListener("input", draw);
-  draw();
+  const clear = clearable ? el("button", {
+    cls: ["cx-filter-clear", "cx-focusable"],
+    attrs: { type: "button", "aria-label": "Clear search", title: "Clear search" },
+    children: [glyphNode("close")],
+  }) : null;
+  const update = () => { if (clear) clear.hidden = !search.value; draw(); };
+  if (clear) clear.addEventListener("click", () => { search.value = ""; update(); search.focus(); });
+  search.addEventListener("input", update);
+  update();
 
-  const node = el("div", { cls: ["cx-filter", pinned ? "cx-filter-pinned" : null], children: [search, list] });
+  const searchControl = clear ? el("div", { cls: "cx-filter-search", children: [search, clear] }) : search;
+  const node = el("div", { cls: ["cx-filter", pinned ? "cx-filter-pinned" : null], children: [searchControl, list] });
   return {
     node,
     get value() { return selected; },

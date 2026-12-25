@@ -16,6 +16,24 @@ import sys
 import threading
 import time
 
+class NeedsInstall(RuntimeError):
+    """Something would be installed on the backend (a package, or CUDA parts with apt) and the person has not said yes yet."""
+
+    def __init__(self, what):
+        self.what = what
+        super().__init__(f"FunUI needs your permission to install {what} on the backend. Open Prompt enhancer in the app, press Load model, and agree to the install.")
+
+
+#: Set when the person has said yes in the app. Until then nothing is installed on their backend behind their back.
+ALLOWED = threading.Event()
+
+
+def require(what):
+    """Stops with NeedsInstall unless the person allowed installs."""
+    if not ALLOWED.is_set():
+        raise NeedsInstall(what)
+
+
 WHEELS = "https://abetlen.github.io/llama-cpp-python/whl/"
 CUDA_WHEELS = (("cu125", (12, 5)), ("cu124", (12, 4)), ("cu123", (12, 3)), ("cu122", (12, 2)), ("cu121", (12, 1)))
 
@@ -78,6 +96,7 @@ def _import():
 
 def _pip(args, say, what, env=None):
     """Run pip with its lines going to `say`, so the install does not look stuck. -> (success, last line)."""
+    require(f"Python packages ({what})")
     proc = subprocess.Popen([sys.executable, "-m", "pip", "install", *args, "--prefer-binary", "--progress-bar", "off"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                             env={**os.environ, **(env or {})})
     last = ""
@@ -156,6 +175,7 @@ def install_toolkit(version, gaps, say) -> bool:
     apt = shutil.which("apt-get")
     if not apt or (hasattr(os, "geteuid") and os.geteuid() != 0):
         return False
+    require("the CUDA toolkit with apt (a few GB, once)")
     say(f"engine: the CUDA toolkit here lacks {', '.join(n for n, _ in gaps)}, which the build needs: installing the whole CUDA toolkit with apt (a few GB, once)")
     env = {**os.environ, "DEBIAN_FRONTEND": "noninteractive"}
 
@@ -184,6 +204,7 @@ def build_for_card(say, capability):
     exe, version = nvcc_version()
     if not exe:
         return False, "no CUDA toolkit (nvcc) was found, which a build for this card needs"
+    require("a build of llama.cpp made for this card (it takes a while, and may first install the CUDA toolkit with apt, a few GB)")
     need = TOOLKIT_FOR_12 if needs_own_build(capability) else (11, 0)
     if version < need:
         return False, f"the CUDA toolkit here is {version[0]}.{version[1]} (nvcc), too old for this card: it needs {need[0]}.{need[1]} or newer"
@@ -227,7 +248,8 @@ def ensure_llama(say=lambda text: None):
     fresh = not problem
     restarted = os.path.exists(_marker())
     if fresh:
-        say("GGUF models need llama-cpp-python, which is not installed yet: installing it now (a restart of ComfyUI may be needed afterwards)")
+        require("llama-cpp-python, the program that runs GGUF models" + (", and the CUDA runtime packages for the graphics card" if card else ""))
+        say("GGUF models need llama-cpp-python, which is not installed yet: installing it now (a restart of the backend may be needed afterwards)")
         built = False                                              # the prebuilt wheel first: it is tried in a separate process at load, and only a failure there makes a build
         for url in [index] + ([WHEELS + "cpu"] if card else []):
             done, last = _pip(["llama-cpp-python", "--only-binary=:all:", "--extra-index-url", url], say, "installing llama-cpp-python")
@@ -251,7 +273,7 @@ def ensure_llama(say=lambda text: None):
             open(_marker(), "w").close()
         except OSError:
             pass
-        raise RuntimeError("llama.cpp was installed but this running ComfyUI cannot load it yet. Restart the backend, then load the model again.")
+        raise RuntimeError("llama.cpp was installed but this running backend cannot load it yet. Restart the backend, then load the model again.")
     if card:                                                        # still failing after a restart: the processor build, slower but it runs
         say("the graphics-card build of llama.cpp does not load here: installing the processor build instead")
         _pip(["llama-cpp-python", "--force-reinstall", "--no-deps", "--only-binary=:all:", "--extra-index-url", WHEELS + "cpu"], say, "installing llama-cpp-python")
@@ -280,6 +302,8 @@ class Backend:
     """A loaded GGUF model. Stands in for both the model and the tokenizer of the engine (`chat_template` and `eos` are read from the file)."""
 
     gguf = True
+    funui_lookup = True                    # text_stream takes `lookup`
+    funui_lookup = True
     funui_precision = "llama.cpp"
 
     def __init__(self, llm, path):
@@ -315,12 +339,12 @@ class Backend:
 
     @classmethod
     def pngs(cls, image) -> list:
-        """One PNG per picture: the first frame of each ComfyUI IMAGE in a list, or of one IMAGE."""
+        """One PNG per picture: the first frame of each image tensor in a list, or of one."""
         return [cls.png(i) for i in (image if isinstance(image, (list, tuple)) else [image]) if i is not None]
 
     @staticmethod
     def png(image) -> bytes:
-        """The first picture of a ComfyUI IMAGE tensor (batch, height, width, channels; 0 to 1), as PNG bytes."""
+        """The first picture of an image tensor (batch, height, width, channels; 0 to 1), as PNG bytes."""
         import io
         import numpy as np
         from PIL import Image
@@ -452,10 +476,30 @@ class Backend:
                 position = len(ahead)
         return (tokens[position:], False) if position else (tokens, True)
 
+    @staticmethod
+    def _guess(llm, lookup) -> None:
+        lookup = max(0, int(lookup or 0))
+        have = getattr(llm, "draft_model", None)
+        if not lookup:
+            if have is not None and getattr(have, "funui_lookup", 0):
+                llm.draft_model = None
+            return
+        if have is not None and getattr(have, "funui_lookup", 0) == lookup:
+            return
+        try:
+            from llama_cpp.llama_speculative import LlamaPromptLookupDecoding
+            draft = LlamaPromptLookupDecoding(max_ngram_size=3, num_pred_tokens=lookup)
+            draft.funui_lookup = lookup
+            llm.draft_model = draft
+        except Exception:                                    # noqa: BLE001 -- this build has no prompt lookup: the plain way
+            pass
+
     def text_stream(self, text, *, max_new_tokens, temperature, top_p, top_k, min_p, repetition_penalty, presence_penalty, seed, greedy,
-                    stops=(), cancel=None, stats=None, picture=None):
-        """Yield the model's text as it forms (control tokens left in, as the engine's splitter expects). Reuses the start of the last prompt."""
+                    stops=(), cancel=None, stats=None, picture=None, lookup=0):
+        """Yield the model's text as it forms (control tokens left in, as the engine's splitter expects). Reuses the start of the last prompt.
+        `lookup`: words guessed from the text already there and checked in one pass (llama-cpp-python's prompt lookup; 0 = off)."""
         llm = self.llm
+        self._guess(llm, lookup)
         tokens = self.read_picture(text, picture) if picture else llm.tokenize(text.encode("utf-8"), add_bos=False, special=True)
         if stats is not None:
             stats["prompt"] = len(tokens)
@@ -574,7 +618,7 @@ def watch_native(llama_cpp, say):
                 lines = [x.strip() for x in open(tail, errors="replace").read().splitlines() if x.strip()][-6:]
             except OSError:
                 lines = []
-            say("engine: the last ComfyUI session ended abruptly while llama.cpp was loaded" + (("; its last lines: " + " | ".join(x[:160] for x in lines)) if lines else ""))
+            say("engine: the last backend session ended abruptly while llama.cpp was loaded" + (("; its last lines: " + " | ".join(x[:160] for x in lines)) if lines else ""))
     if not _KEEP:
         try:
             with open(marker, "w") as f:
@@ -615,7 +659,7 @@ def weight_bytes(path, projector=""):
 
 
 #: Set by the backend: lets go of the models a job keeps on the card, so a language model can have the room.
-FREE_CARD = lambda: None            # noqa: E731
+FREE_CARD = lambda needed: None            # noqa: E731
 
 
 def make_room(path, projector, say, margin=2 * 2 ** 30):
@@ -629,7 +673,7 @@ def make_room(path, projector, say, margin=2 * 2 ** 30):
         if free >= need:
             return
         say(f"engine: the model needs about {need / 2 ** 30:.0f} GB on the graphics card and {free / 2 ** 30:.0f} GB are free: unloading what the backend keeps there")
-        FREE_CARD()
+        FREE_CARD(need)
         torch.cuda.empty_cache()
         free, total = torch.cuda.mem_get_info()
     except Exception:                                               # noqa: BLE001 -- no card here: nothing to make room in
@@ -638,6 +682,18 @@ def make_room(path, projector, say, margin=2 * 2 ** 30):
         raise RuntimeError(f"the model files alone are {(need - margin) / 2 ** 30:.0f} GB and only {free / 2 ** 30:.0f} of {total / 2 ** 30:.0f} GB of the graphics card are free "
                            "even after the backend let go of its models. Pick a smaller quantization (Q4 or Q5), or free the card (something else is using it).")
     say(f"engine: {free / 2 ** 30:.0f} GB are free on the graphics card now")
+
+
+def make_room_for_torch(files, say, factor=1):
+    """The same room for a safetensors model, before its weights go to the card. `factor`: how many times the size of its files it takes there.
+    Nothing is refused: torch says itself when a model does not fit, and nothing else is lost by that."""
+    import torch
+    need = int(sum(os.path.getsize(f) for f in files if os.path.isfile(f)) * factor) + 2 * 2 ** 30
+    free, _ = torch.cuda.mem_get_info()
+    if free < need:
+        say(f"engine: the model needs about {need / 2 ** 30:.0f} GB on the graphics card and {free / 2 ** 30:.0f} GB are free: unloading what the backend keeps there")
+        FREE_CARD(need)
+        torch.cuda.empty_cache()
 
 
 def reinstall_prebuilt(say):
@@ -702,7 +758,7 @@ print("PROBE_OK")
 
 
 def probe(llama_cpp, path, projector, say, timeout=900):
-    """Load the model once in a throwaway process before it is loaded in ComfyUI's own: llama.cpp aborts the whole process when its build has no
+    """Load the model once in a throwaway process before it is loaded in the backend itself: llama.cpp aborts the whole process when its build has no
     kernels for the card (a CUDA 12.5 wheel on Blackwell, say), and this way that ends as an error message with its reason. A build that passed is
     remembered for this card, so later loads skip the extra pass."""
     try:
@@ -718,12 +774,12 @@ def probe(llama_cpp, path, projector, say, timeout=900):
             return
     except OSError:
         pass
-    say("engine: trying the graphics-card build of llama.cpp once in a separate process first (a bad build would otherwise stop ComfyUI itself)")
+    say("engine: trying the graphics-card build of llama.cpp once in a separate process first (a bad build would otherwise stop the backend itself)")
     started = time.time()
     try:
         import tempfile
         done = subprocess.run([sys.executable, "-c", PROBE, os.path.abspath(__file__), str(path), projector or ""], capture_output=True, text=True, timeout=timeout,
-                              cwd=tempfile.gettempdir())            # the same packages as ComfyUI's own process (the user's site included), and nothing of the current folder
+                              cwd=tempfile.gettempdir())            # the same packages as the backend's own process (the user's site included), and nothing of the current folder
         code, out = done.returncode, (done.stdout or "") + (done.stderr or "")
     except subprocess.TimeoutExpired:
         code, out = None, "no answer within the time allowed"
@@ -739,7 +795,7 @@ def probe(llama_cpp, path, projector, say, timeout=900):
     lines = [x.strip() for x in out.splitlines() if x.strip()][-8:]
     how = f"ended with signal {-code}" if code is not None and code < 0 else (f"ended with exit code {code}" if code is not None else out)
     error = RuntimeError(f"the graphics-card build of llama.cpp ({getattr(llama_cpp, '__version__', '?')}) stopped while loading the model on {card}: it {how}. "
-                       f"Last lines: {' | '.join(x[:160] for x in lines) or 'none'}. ComfyUI was not touched. "
+                       f"Last lines: {' | '.join(x[:160] for x in lines) or 'none'}. The backend was not touched. "
                        "A pack built for older cards is the usual reason on a new one: use a safetensors or fp8 model instead, or build llama-cpp-python from source "
                        "for this card (CMAKE_ARGS=\"-DGGML_CUDA=on\" pip install llama-cpp-python --no-binary llama-cpp-python --force-reinstall).")
     # only a crash or a CUDA complaint says the build is the fault; a file llama.cpp cannot read, or a missing package, is not a reason to compile anything
@@ -779,7 +835,7 @@ def load(path, *, cuda, context=0, say=lambda text: None):
             try:
                 rebuild_for_card(RuntimeError("this llama.cpp build has no graphics-card support."), say, force=True)
             except RuntimeError as exc:
-                if "Restart the backend" in str(exc):
+                if "Restart the backend" in str(exc) or isinstance(exc, NeedsInstall):
                     raise
                 say(f"engine: {exc}")
         make_room(path, projector, say)

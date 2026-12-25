@@ -12,19 +12,23 @@ import threading
 
 FIELDS = {
     "instructions": "What you do with each prompt you are given to rewrite.",
-    "marks_prompt": "How you keep (word:1.5) and [a|b] markup in a rewrite.",
+    "request_prompt": "Which part of a request is the prompt to rewrite, and which part is only reference.",
     "fixed_prompt": "How you treat the fixed text before and after the part you rewrite.",
     "reference_intro": "How you read the shortcut and lorebook entries sent along with a prompt.",
     "conversation_prompt": "The conversation rules when a plain encoder writes the rewrites.",
     "turns_prompt": "The conversation rules when the rewrites are written as real chat turns.",
-    "revision_prompt": "How you apply the user's comments when there is no conversation.",
     "rating_prefix": "The words in front of the user's rating.",
     "chat_prompt": "How you answer the user in the Chat tab.",
     "notes_prompt": "How you add and drop the user's standing Notes.",
     "compact_prompt": "How a long conversation is shortened into notes.",
+    "briefing_prompt": "How you decide on the one question you may ask the user before a rewrite.",
     "edit_prompt": "These rules about reading and changing your own rules.",
+    "edit_text_prompt": "The same, for a model without tool calls.",
+    "helper_prompt": "How you work as the Helper: how a project works and how to use the tools.",
+    "helper_text_prompt": "How the Helper writes a tool call when the model has none built in.",
+    "helper_compact_prompt": "How a long conversation with the Helper is shortened into notes.",
 }
-MAX_TEXT = 8000
+MAX_TEXT = 20000
 WAIT = 600                      # seconds a proposal waits for an answer before it counts as not allowed
 _DECISIONS = {}                 # proposal id -> {"event": Event, "allow": bool}
 _IDS = itertools.count(1)
@@ -60,13 +64,16 @@ def parse_edits(text):
     return re.sub(r"\n{3,}", "\n\n", clean).strip(), found
 
 
-def decide(proposal, allow, failed="") -> bool:
-    """The page's answer to a proposal. `failed`: why an allowed change could not be made. -> whether a proposal was waiting for it."""
+def decide(proposal, allow, failed="", told="", scenes=None) -> bool:
+    """The page's answer to a proposal. `failed`: why an allowed change could not be made. `told`: what the model has to know after it (how the
+    scenes are numbered now), with how many `scenes` there are. -> whether a proposal was waiting for it."""
     slot = _DECISIONS.get(str(proposal))
     if slot is None or slot["event"].is_set():              # one answer to a question: the first
         return False
     slot["allow"] = bool(allow)
     slot["failed"] = str(failed or "")[:300]
+    slot["told"] = str(told or "")
+    slot["scenes"] = scenes if isinstance(scenes, int) and not isinstance(scenes, bool) and scenes >= 0 else None
     slot["event"].set()
     return True
 

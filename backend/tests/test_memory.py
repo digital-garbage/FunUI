@@ -190,3 +190,159 @@ def test_nested_block_list_streams_and_working_room_shrinks_residency():
         assert torch.allclose(m(x), want)
     more = mem.report.streamed[-1]
     assert int(more.split(": ")[1].split()[0]) > int(few.split(": ")[1].split()[0])
+
+
+def test_a_holder_outside_the_manager_gives_the_card_back_when_a_part_would_not_fit():
+    net = Net()
+    size = sum(p.numel() * p.element_size() for p in net.parameters())
+    held = {"bytes": 10 * size}                              # what a loaded enhancer holds
+
+    def free(_device):
+        return 2 * size + (0 if held["bytes"] else 100 * size)
+    asked = []
+
+    def let_go():
+        asked.append(1)
+        held["bytes"] = 0
+        return True
+    mem = Memory(device="cpu", reserve_bytes=0, force_moves=True, free_bytes=free)
+    mem.add_yielder(let_go)
+    mem.register("net", net)
+    with mem.use("net", working_bytes=size):                 # 2 * size free is short of size + working_bytes + the weights streamed in turns
+        pass
+    assert asked, "the holder was never asked"
+    assert not mem.report.streamed                           # with the card given back, the whole model fits and nothing streams
+
+
+def test_a_holder_that_cannot_let_go_does_not_stop_the_run():
+    net = Net()
+    mem = Memory(device="cpu", reserve_bytes=0, force_moves=True, free_bytes=lambda d: 10 ** 9)
+    mem.add_yielder(lambda: 1 / 0)
+    mem.register("net", net)
+    with mem.use("net"):
+        pass
+
+
+def test_a_settled_part_nobody_uses_gives_the_card_back_when_the_working_part_needs_room():
+    big, work = Net(), Net()
+    size = sum(p.numel() * p.element_size() for p in big.parameters())
+    free = {"bytes": size}                                   # the card is full: one weight's worth is free
+
+    mem = Memory(device="cpu", reserve_bytes=0, force_moves=True, free_bytes=lambda d: free["bytes"])
+    mem.register("idle", big)
+    mem.register("work", work)
+    mem.parts["idle"].settled, mem.parts["idle"].on_device = True, True       # the card is the idle part's home
+    real = mem.unsettle
+
+    def unsettle(part):
+        real(part)
+        free["bytes"] += size
+    mem.unsettle = unsettle
+    with mem.use("work", working_bytes=size * 2):
+        pass
+    assert not mem.parts["idle"].settled, "the idle part kept the card while the working one needed room"
+
+
+def test_a_part_in_use_on_the_card_counts_against_settling(monkeypatch):
+    import torch
+    from backend.memory import Memory
+    mem = Memory(torch.device("cpu"))
+    mem.device = type("D", (), {"type": "cuda"})()
+    monkeypatch.setattr(mem, "_total_bytes", lambda d: 24 << 30)
+    a, b = torch.nn.Linear(1, 1), torch.nn.Linear(1, 1)
+    mem.register("a", a); mem.register("b", b)
+    mem.parts["a"].bytes, mem.parts["a"].on_device = 3 << 30, True
+    mem.parts["b"].bytes, mem.parts["b"].on_device = 19 << 30, True
+    idle = mem.can_settle("a", 3 << 30, 2 << 30)
+    mem.parts["b"].users = 1
+    assert mem.can_settle("a", 3 << 30, 2 << 30) == idle
+
+
+@pytest.mark.parametrize("gives", (True, False))
+def test_the_enhancer_goes_before_a_part_whose_only_copy_is_on_the_card(gives):
+    size = sum(p.numel() * p.element_size() for p in Net().parameters())
+    free, asked = {"bytes": 0}, []
+
+    def let_go():
+        asked.append(1)
+        free["bytes"] += 100 * size * gives
+        return gives
+    mem = Memory(device="cpu", reserve_bytes=0, force_moves=True, free_bytes=lambda d: free["bytes"])
+    mem.add_yielder(let_go)
+    mem.register("denoiser", Net())
+    mem.register("text", Net())
+    part = mem.parts["denoiser"]
+    part.settled, part.on_device = True, True
+    real = mem.unsettle
+
+    def unsettle(which):
+        real(which)
+        free["bytes"] += 100 * size
+    mem.unsettle = unsettle
+    with mem.use("text", working_bytes=size):
+        pass
+    assert asked and part.settled is gives
+
+
+def test_as_little_as_is_enough_leaves_the_card():
+    small, large, work = torch.nn.Linear(4, 4), torch.nn.Linear(64, 64), Net()
+    free = {"bytes": 0}
+    mem = Memory(device="cpu", reserve_bytes=0, force_moves=True, free_bytes=lambda d: free["bytes"])
+    for name, module in (("large", large), ("small", small), ("work", work)):
+        mem.register(name, module)
+    for name in ("large", "small"):
+        mem.parts[name].settled, mem.parts[name].on_device = True, True
+    mem.parts["small"].last_used = 9.                        # used last, and still the one to go: it is enough
+    real = mem.unsettle
+
+    def unsettle(part):
+        real(part)
+        free["bytes"] += part.bytes
+    mem.unsettle = unsettle
+    mem._make_room(mem.parts["small"].bytes, keep="work")
+    assert mem.parts["large"].settled and not mem.parts["small"].settled
+    mem._make_room(mem.parts["small"].bytes + 1, keep="work")
+    assert not mem.parts["large"].settled
+
+
+def test_a_part_whose_blocks_a_run_moved_itself_is_brought_whole_the_next_time(monkeypatch):
+    import backend.memory as memory
+    net, moved = Net(), []
+    mem = Memory(device="cpu", reserve_bytes=0, force_moves=True, free_bytes=lambda d: 1 << 40)
+    mem.register("dit", net)
+    monkeypatch.setattr(memory, "_move", lambda module, device: moved.append(module))
+    with mem.use("dit") as m:
+        mine = m.blocks[0][0].weight.data
+        m.blocks[0][0].weight.data = mine.clone()          # block swap: this block came back from the card as a copy
+        mem.take_back(m)
+        assert not mem.parts["dit"].on_device and m.blocks[0][0].weight.data is not mine and torch.equal(m.blocks[0][0].weight, mine)
+        assert m.blocks[0][0].weight.data.data_ptr() == mine.data_ptr(), "the copy is let go of: the file's own weight is used again"
+    with mem.use("dit"):
+        assert moved == [net, net], "all of it goes to the card again for the next run"
+
+
+def test_room_for_a_language_model_takes_settled_parts_too():
+    room, net = [0], Net()
+    mem = Memory(device="cpu", reserve_bytes=0, force_moves=True, free_bytes=lambda d: room[0])
+    part = mem.register("dit", net)
+    part.on_device, part.settled = True, True
+    mem.unsettle = lambda p: (setattr(p, "settled", False), room.__setitem__(0, 100))
+    mem.free_for_outside(50)
+    assert not part.settled and room[0] == 100
+
+
+def test_pieces_that_stay_home_never_visit_the_card_and_need_no_room_there():
+    net = Net()
+    size = block_size(net)
+    total = sum(p.numel() * p.element_size() for p in net.parameters()) + 4
+    moved = []
+    for i, block in enumerate(net.blocks):
+        block.to = (lambda i, real: lambda *a, **k: (moved.append((i, str(a[0]))), real(*a, **k))[1])(i, block.to)
+    free = {"now": total - 3 * size}
+    mem = Memory(device="meta", reserve_bytes=0, force_moves=True, free_bytes=lambda d: free["now"])
+    mem.register("dit", net)
+    moved.clear()
+    with mem.use("dit", working_bytes=0, stay=net.blocks[:3]) as m:
+        assert [next(b.parameters()).device.type for b in m.blocks] == ["cpu"] * 3 + ["meta"] * 3
+        assert m.inp.weight.device.type == m.scale.device.type == "meta"
+    assert not any(i < 3 and to == "meta" for i, to in moved)

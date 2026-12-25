@@ -1,6 +1,6 @@
 """Taste attention: tilt what chosen blocks' picture rows look FOR, toward what you liked.
 
-Ported from v5. Same learning as Taste steering (liked-minus-disliked on the Taste key), but on the attention queries instead
+Same learning as Taste steering (liked-minus-disliked on the Taste key), but on the attention queries instead
 of the block output. Only the query can move anything: a constant added to every key is cancelled by softmax, and one added to
 every value is just Taste steering again. Learned and applied where the rows are NOT yet position-rotated: an average of rotated
 rows mostly cancels, and a push added after rotation points somewhere different at every position (steering by WHERE, not
@@ -14,6 +14,7 @@ SIDE = "both"
 STATION = "sample"
 MOUNT = "generation.sampling"
 CATEGORY = "guidance"
+FAMILY = "Taste"
 STATUS = "experimental"
 REQUIRES = ["block_rows"]
 HOOKS = ["attention"]

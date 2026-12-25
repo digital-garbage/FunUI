@@ -7,7 +7,7 @@ const newId = () => "c" + Math.random().toString(36).slice(2, 10) + Date.now().t
 export function addVideoClip(p, asset, seconds) {
   if (!asset || asset.kind !== "video") return false;
   const id = newId(), fps = p.frame_rate || 25, dur = seconds > 0 ? seconds : null;
-  const sc = { id, gen_unit_id: id, text: "", transition_to_next: "", source: { type: "video", media_ref: asset.id }, source_dur: dur,
+  const sc = { id, gen_unit_id: id, text: "", source: { type: "video", media_ref: asset.id }, source_dur: dur,
     frames_mode: dur != null ? "timeline" : "project", frames: dur != null ? snapFrames(dur * fps) : null, excluded: false };
   p.scenes.push(sc);
   return sc;

@@ -26,6 +26,10 @@
  * standing invitation to a stale compositor layer, and one showed up as the
  * whole app painted twice, side by side, until a window resize forced a
  * repaint. */
+/* A window that walks through steps keeps one height, so its buttons stay where they are from step to step. */
+.cx-modal-steady-short { min-block-size: min(var(--modal-steps-h), 86vh); }
+.cx-modal-steady-tall { block-size: min(var(--settings-h), 86vh); }
+:is(.cx-modal-steady-short, .cx-modal-steady-tall) > .cx-modal-body { flex: 1 1 auto; }
 .cx-modal-stacked {
   box-shadow: 0 var(--sp-8) var(--shadow-blur-lg) color-mix(in srgb, var(--shadow-ink) 90%, transparent);
 }
@@ -63,10 +67,17 @@
   padding: var(--sp-7) var(--sp-9); border-top: var(--bw) solid var(--line);
   background: var(--elev-2);
 }
-.cx-modal-foot-buttons { display: flex; gap: var(--sp-5); margin-left: auto; }
+.cx-modal-foot-buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: var(--sp-5); margin-left: auto; }
+.cx-modal-foot-lead { display: flex; align-items: center; gap: var(--sp-5); }
+.cx-modal-foot-lead[hidden] { display: none; }
+/* A narrow window: the line of text stands above the buttons, so its length never moves them. */
+@media (max-width: 900px) { .cx-modal-foot { flex-wrap: wrap; } .cx-modal-foot > .cx-hint { flex: 1 1 100%; order: -1; } }
+
+.cx-outlined { outline: var(--sp-1) solid var(--accent); outline-offset: calc(-1 * var(--sp-1)); }
 
 .cx-choice-list { display: flex; flex-direction: column; gap: var(--sp-1); }
 .cx-choice-row {
+  overflow-wrap: anywhere;          /* a name without spaces wraps instead of running out of the window */
   display: flex; flex-direction: column; gap: var(--sp-1); text-align: left;
   padding: var(--sp-4) var(--sp-5);
   border: var(--bw) solid var(--line); border-radius: var(--r-3);
@@ -91,7 +102,12 @@
   overflow-wrap: anywhere;
   animation: cx-pop var(--dur-1) var(--ease-standard);
 }
-.cx-popover-menu { min-width: var(--menu-min-w); }
+.cx-popover-menu { min-width: var(--menu-min-w); max-height: var(--room, 60vh); }          /* a menu takes the room there is beside its button (popover.js) */
+/* a popover that holds a long read, such as the backend log */
+.cx-popover.cx-popover-narrow { --inset-min-w: 0; inline-size: min(90vw, var(--popover-narrow-w)); }
+.cx-popover.cx-popover-wide { inline-size: min(92vw, var(--popover-wide-w)); max-inline-size: min(92vw, var(--popover-wide-w)); max-height: 80vh; }
+.cx-popover-wide .cx-code-tall { block-size: 55vh; }          /* text that comes and goes does not move what is under it */
+.cx-popover-wide .cx-code-block { max-block-size: 55vh; overflow-y: auto; overflow-x: hidden; white-space: pre-wrap; overflow-wrap: anywhere; }
 /* a popover holding a panel (settings, fields), not a list of items, needs room to the sides */
 .cx-popover[role="dialog"] { padding: var(--sp-5) var(--sp-6); }
 
@@ -106,6 +122,11 @@
 .cx-menu-item:disabled { opacity: var(--disabled-opacity); cursor: default; }
 .cx-menu-item.cx-danger { color: var(--danger); }
 .cx-menu-label { flex: 1; }
+.cx-menu-item.cx-open { background: var(--hover); }
+.cx-menu-check { flex: none; display: inline-flex; width: var(--sp-6); color: var(--accent-text); }
+.cx-menu-more { flex: none; color: var(--muted); }
+/* a note under the rows it belongs to: read, not clicked */
+.cx-menu-text { padding: var(--sp-1) var(--sp-6) var(--sp-3); max-inline-size: var(--note-max-w); font-size: var(--fs-7); color: var(--muted); }
 .cx-menu-hint { font-size: var(--fs-7); color: var(--faint); }
 .cx-menu-icon { width: var(--sp-7); text-align: center; color: var(--muted); }
 .cx-menu-sep { height: 1px; background: var(--line); margin: var(--sp-2) 0; }
@@ -154,6 +175,8 @@
 /* The end space sits on the stack, not on the scroller: a scrolling flex column drops its own bottom padding in some browsers, which glued the last line to the window's edge. */
 .cx-window-body:has(> .cx-stack-fill) { padding-block-end: 0; }
 .cx-window-body > .cx-stack-fill { padding-block-end: var(--sp-5); }
+/* Beside a part that scrolls, the others keep their size: a long list never squeezes the box and the buttons under it. */
+.cx-window-body .cx-stack-fill:has(> .cx-stack-scroll) > :not(.cx-stack-scroll) { flex-shrink: 0; }
 .cx-rolled .cx-window-body, .cx-rolled .cx-window-grip { display: none; }
 .cx-window-grip {
   position: absolute; right: 0; bottom: 0; width: var(--sp-7); height: var(--sp-7);
@@ -184,3 +207,9 @@
   padding: var(--sp-5) var(--sp-6); border-bottom: var(--bw) solid var(--line);
 }
 .cx-slideover-body { flex: 1; overflow-y: auto; padding: var(--sp-6); }
+
+/* sheet: one surface. No bands or lines between title, content and buttons; the buttons sit on the window itself. */
+.cx-modal-sheet .cx-modal-head { border-bottom: 0; padding: var(--sp-8) var(--sp-9) var(--sp-3); }
+.cx-modal-sheet .cx-modal-body { padding: var(--sp-3) var(--sp-9); }
+.cx-modal-sheet .cx-modal-foot { border-top: 0; background: transparent; padding: var(--sp-5) var(--sp-9) var(--sp-8); }
+.cx-modal-sheet .cx-inset-rows { background: transparent; padding-inline: 0; border-radius: 0; }

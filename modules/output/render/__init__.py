@@ -1,20 +1,19 @@
 """Render: playing, previewing, exporting and finishing the clips on the timeline.
 
 Everything between "a clip was generated" and "a file you can keep": serving a render
-so a browser can seek in it, the trimmed preview segment each timeline clip plays,
+so a browser can seek in it, the cut and turned copy of a clip that plays backwards,
 exporting a selection, and the final stitch with its seams, effects, audio and
-overlays, plus the one node that upscales a finished file. This runs beside ComfyUI,
-on the files it wrote.
-
-Validated on a GPU rental; the ffmpeg parts are also tested against real ffmpeg.
+overlays. It runs inside the app on the files the backend sent; the ffmpeg parts are tested against real ffmpeg.
 """
+
+from ..._core import log_policy
 
 import asyncio
 import os
 import time
 
 from ..._core import jobs, log, media, projects
-from . import files, library, rtx, serving, stitch, upscale
+from . import files, library, serving, stitch
 
 try:
     from aiohttp import web
@@ -26,7 +25,6 @@ TITLE = "Render"
 STAGE = "post"
 CATEGORY = "post"
 STATUS = "experimental"
-NODES = [upscale.FunUIUpscaleVideo] if upscale.io is not None else []
 
 
 def routes(table, base, web):
@@ -59,6 +57,10 @@ def routes(table, base, web):
     async def _poster(req):
         return await serving.poster(req)
 
+    @table.get(base + "/peaks")
+    async def _peaks(req):
+        return web.json_response(await asyncio.to_thread(serving.peaks, dict(req.query)))
+
     @table.get(base + "/projects/{pid}/preview-segment/{scene_id}")
     async def _segment(req):
         return await serving.segment(req, project_of(req))
@@ -90,15 +92,19 @@ def routes(table, base, web):
         if not isinstance(scene_id, str) or not scene_id:
             return bad("Send {scene_id}.")
         frames = body.get("frames")
-        if isinstance(frames, bool) or not isinstance(frames, (int, float)) or not 1 <= frames:
+        if isinstance(frames, bool) or not isinstance(frames, (int, float)) or not 1 <= frames < float("inf"):
             return bad("`frames` is how many pictures to carry (1 or more).")
         video, audio = bool(body.get("video")), bool(body.get("audio"))
         if not (video or audio):
             return bad("Ask for `video`, `audio` or both.")
+        at_fps = body.get("at_fps")
+        if at_fps is not None and (type(at_fps) is not int or not 1 <= at_fps <= 120):
+            return bad("`at_fps` must be a whole number from 1 to 120.")
         render = body.get("render") if isinstance(body.get("render"), dict) and isinstance((body["render"].get("media") or None), dict) else None
         window = serving.query_window({"dur": body.get("dur"), "src_in": body.get("src_in")})
         try:
-            return web.json_response(await asyncio.to_thread(serving.tail, proj, scene_id, render, window, bool(body.get("reverse")), int(frames), video, audio))
+            return web.json_response(await asyncio.to_thread(serving.tail, proj, scene_id, render, window, bool(body.get("reverse")), int(frames), video, audio,
+                                                            at_fps=at_fps, mute_video=body.get("mute_video") is True))
         except KeyError as exc:
             return bad(f"No render for this scene ({exc}).", 404)
         except (files.ClipError, ValueError, OSError) as exc:
@@ -113,44 +119,13 @@ def routes(table, base, web):
         if not isinstance(scene_id, str) or not media.is_id(mid) or isinstance(ref, bool) or not isinstance(ref, int) or ref < 1:
             return bad("Send {scene_id, media_id, reference}.")
         entry = media.get(mid) or {}
-        log.info("Continuity", f"last frame of the clip before scene {projects.safe_part(scene_id)[:40]} ({proj.id[:8]}) -> reference {ref}: {entry.get('name', mid)} [{mid}]")
+        log_policy.detail(log, "Continuity", f"last frame of the clip before scene {projects.safe_part(scene_id)[:40]} ({proj.id[:8]}) -> reference {ref}: {entry.get('name', mid)} [{mid}]")
         return web.json_response({"ok": True})
-
-    @table.get(base + "/upscale_models")
-    async def _upscale_models(_req):
-        from ..._core import addons
-        return web.json_response({"models": upscale.models(), "rtx": {"name": rtx.NAME, "qualities": list(rtx.QUALITIES)} if addons.enabled("nvidia_vsr") else None,
-                                  "rtx_offered": any(a["id"] == "nvidia_vsr" for a in addons.listing())})   # offered = this machine could switch it on in Settings ▸ Modules
-
-    @table.post(base + "/upscale")
-    async def _upscale(req):
-        body = await body_of(req)
-        media, model = body.get("media"), body.get("model")
-        if not isinstance(media, dict) or not isinstance(media.get("filename"), str) or not media["filename"] or not isinstance(model, str) or not model:
-            return bad("Send {media: {filename, subfolder, type}, model, rtx_options}.")
-        if model != rtx.NAME and upscale.comfy_busy():
-            return bad(upscale.BUSY)
-        job = jobs.new(stoppable=True)
-        task = asyncio.create_task(jobs.run(job, upscale.run, media, model, body.get("rtx_options") or "{}", error=(RuntimeError, ValueError, files.ClipError), stoppable=True, exclusive=True))
-        if model != rtx.NAME:
-            upscale.MODEL_JOBS[0] += 1
-            task.add_done_callback(lambda _t: upscale.MODEL_JOBS.__setitem__(0, max(0, upscale.MODEL_JOBS[0] - 1)))
-        return web.json_response({"job_id": job})
-
-    @table.get(base + "/upscale_busy")
-    async def _upscale_busy(_req):
-        """Whether an upscale-model job is queued or running: Generate waits for it (they share ComfyUI's model memory)."""
-        return web.json_response({"busy": upscale.MODEL_JOBS[0] > 0})
 
     @table.post(base + "/jobs/{job}/stop")
     async def _stop_job(req):
-        """Stop an Upscale job (the page's Stop button); only jobs that check for it can be stopped."""
+        """Stop a job that checks for it (Upscale, Interpolate); a render or an export runs to its end."""
         return web.json_response({"stopped": jobs.stop(req.match_info["job"])})
-
-    @table.get(base + "/upscale/{job}")
-    async def _upscale_job(req):
-        job = jobs.get(req.match_info["job"])
-        return web.json_response(job) if job else bad("Upscale job not found (ComfyUI restarted?).", 404)
 
     @table.get(base + "/library")
     async def _library(_req):
@@ -165,26 +140,22 @@ def routes(table, base, web):
         if not clips and not stitch.has_graphics(proj):
             return bad("Nothing to render: add overlays, audio, or generated clips.")
         job = jobs.new()
-        asyncio.create_task(jobs.run(job, stitch.render, proj, clips, body.get("real_fps") is True, error=stitch.RenderError))
+        _under_way[proj.id] = job
+        asyncio.create_task(jobs.run(job, _made_and_kept, stitch.render, proj, clips, body.get("real_fps") is True, body.get("sound_only") is True, body.get("size"), error=stitch.RenderError))
         return web.json_response({"job_id": job})
+
+    @table.get(base + "/projects/{pid}/render")
+    async def _render_under_way(req):
+        """The render of this project that still runs, so a page that was loaded again shows it."""
+        job = _under_way.get(project_of(req).id)
+        running = job and (jobs.get(job) or {}).get("state") in ("queued", "running")
+        return web.json_response({"job_id": job if running else None})
 
     @table.get(base + "/projects/{pid}/render/{job}")
     async def _render_status(req):
         project_of(req)
         job = jobs.get(req.match_info["job"])
         return web.json_response(job) if job else bad("Render job not found.", 404)
-
-    @table.post(base + "/projects/{pid}/export-clip")
-    async def _export_clip(req):
-        project_of(req)
-        clip = (await body_of(req)).get("clip")
-        if not isinstance(clip, dict) or not (clip.get("filename") or clip.get("bin_media_ref")):
-            return bad("Missing clip filename.")
-        try:
-            out = await asyncio.to_thread(stitch.concat, [clip])
-        except stitch.RenderError as exc:
-            return bad(str(exc), 503)
-        return web.json_response({"media": out["media"]})
 
     @table.post(base + "/projects/{pid}/export-clips")
     async def _export_clips(req):
@@ -193,7 +164,7 @@ def routes(table, base, web):
         if not isinstance(clips, list) or not clips:
             return bad("Nothing to export.")
         job = jobs.new()
-        asyncio.create_task(jobs.run(job, stitch.concat, clips, error=stitch.RenderError))
+        asyncio.create_task(jobs.run(job, _made_and_kept, stitch.concat, clips, error=stitch.RenderError))
         return web.json_response({"job_id": job})
 
     @table.get(base + "/projects/{pid}/export-clips/{job}")
@@ -208,19 +179,42 @@ def routes(table, base, web):
         clip = body.get("clip")
         if not isinstance(clip, dict) or not (clip.get("bin_media_ref") or clip.get("filename")):
             return bad("Missing clip source.")
-        name = str(body.get("name") or "").strip()
-        if not name:        # no name given: a hash of which video it is, as every other saved render gets (never the project's name)
-            name = serving.saved_name("|".join(str(clip.get(k) or "") for k in ("bin_media_ref", "type", "subfolder", "filename", "in", "dur")), ".mp4")
-        if not name.lower().endswith((".mp4", ".webm", ".mov", ".mkv", ".avi")):
-            name += ".mp4"
         try:
-            data = await asyncio.to_thread(_clip_bytes, clip)
-            entry = media.save_upload(name, data, limit=None)      # our own render: a long one is over the upload limit
+            entry = await asyncio.to_thread(_keep, clip, str(body.get("name") or "").strip())
         except (files.ClipError, stitch.RenderError) as exc:
             return bad(str(exc), 400)
         except ValueError as exc:
             return bad(str(exc), 400)
+        except OSError as exc:                                     # a full or read-only disk
+            return bad(_not_saved(clip, exc), 507)
         return web.json_response({"media": entry})
+
+
+_under_way: dict[str, str] = {}          # project id -> its last render job
+
+
+def _keep(clip: dict, name: str = "") -> dict:
+    """Copy a clip or a finished render into the media bin, under Exports. -> its entry. Blocking."""
+    sound = str(clip.get("filename") or "").lower().endswith(".m4a")
+    if not name:            # no name given: a hash of which video it is, as every other saved render gets (never the project's name)
+        name = serving.saved_name("|".join(str(clip.get(k) or "") for k in ("bin_media_ref", "type", "subfolder", "filename", "in", "dur")), ".m4a" if sound else ".mp4")
+    if not name.lower().endswith((".m4a",) if sound else (".mp4", ".webm", ".mov", ".mkv", ".avi")):
+        name += ".m4a" if sound else ".mp4"
+    return media.save_upload(name, _clip_bytes(clip), limit=None, export=True)      # our own render: a long one is over the upload limit
+
+
+def _not_saved(clip: dict, exc: OSError) -> str:
+    where = f" It is still in the temp folder as {clip['filename']}." if clip.get("filename") else ""
+    return f"The video could not be saved in the media bin ({exc.strerror or exc}).{where}"
+
+
+def _made_and_kept(make, *args) -> dict:
+    """A render or a joined export, kept in the media bin by the job itself: a page that is closed or loaded again while it runs loses nothing."""
+    done = make(*args)
+    try:
+        return {**done, "kept": _keep(done["media"])}
+    except OSError as exc:                                         # a full or read-only disk
+        raise stitch.RenderError(_not_saved(done["media"], exc)) from exc
 
 
 def _clip_bytes(clip: dict) -> bytes:

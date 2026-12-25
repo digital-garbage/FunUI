@@ -1,4 +1,4 @@
-"""Shot camera on the backend: rewrites the [Shot N] blocks of the prompt before it is encoded."""
+"""Movement infusion on the backend: rewrites the [Shot N] blocks of the prompt before it is encoded."""
 
 import logging
 
@@ -9,7 +9,7 @@ CAMERA_SWITCHES = ("camera_moves", "shot_cuts", "cut_same_shot", "reframe_same_s
 
 
 def rewrites(values: dict, text: str) -> bool:
-    return bool(any(values.get(k) for k in CAMERA_SWITCHES) and engine.SHOT.search(text or ""))
+    return bool(any(values.get(k) for k in CAMERA_SWITCHES) and (text or "").strip())
 
 
 def rewrite(text: str, values: dict, seconds=None, pieces=(), project: str = ""):
@@ -69,48 +69,55 @@ def prepare(run) -> None:
     text = str(run.values.get("prompt") or "")
     values = run.settings
     if not rewrites(values, text):
+        reason = ("no camera options enabled" if not any(values.get(k) for k in CAMERA_SWITCHES)
+                  else "empty prompt")
+        run.note(f"Camera skipped, {reason}")
         return
-    pieces = (run.learned or {}).get("pieces") or []
-    try:
-        out, said, chose = rewrite(text, values, run.values.get("seconds"), pieces, "")
-    except Exception as exc:                                     # noqa: BLE001 -- a rewrite is never worth the run
-        run.note(f"left the prompt as written ({type(exc).__name__}: {exc})")
-        return
-    run.values["prompt"] = out
-    run.note(said)
+    # A plain prompt is a single shot. Keep the synthetic marker out of
+    # untouched prompts, including misses from the probability draws.
+    implicit = not engine.SHOT.search(text)
+    source = "[Shot 1] " + text if implicit else text
+    learned = run.learned or {}
+    pieces = learned.get("pieces") or []
     job = getattr(run.ctx, "job_id", None)
-    if job and (chose["views"] or chose["arms"] or chose.get("text") is not None):
+    # The memory belongs to the person's computer: this run works on the copy it was sent with and hands back what it changed.
+    with memory.using(learned.get("memory") or {}) as journal, engine.tagger_report() as status:
         try:
-            memory.record_run(job, chose)
-        except Exception as exc:                                 # noqa: BLE001 -- only the learning is lost
-            log.warning("shot camera could not remember this run: %s", exc)
-
-
-async def _memory(_request):
-    from aiohttp import web
-    return web.json_response(memory.summary())
-
-
-async def _forget(request):
-    from aiohttp import web
-    try:
-        body = await request.json()
-        gone = memory.forget(body.get("kind"), body.get("name"))
-    except (ValueError, AttributeError, TypeError) as exc:
-        return web.json_response({"why": str(exc)}, status=400)
-    return web.json_response({"forgotten": gone})
-
-
-async def _rating(request):
-    """A rating of a finished run, sent on by the app: what the camera chose then is learned from it."""
-    from aiohttp import web
-    try:
-        body = await request.json()
-        memory.on_rating(str(body["job"]), body["rating"], body.get("axis"))
-    except (KeyError, ValueError, TypeError) as exc:
-        return web.json_response({"why": str(exc)}, status=400)
-    return web.json_response({"ok": True})
+            out, said, chose = rewrite(source, values, run.values.get("seconds"), pieces, str(values.get("project") or ""))
+        except Exception as exc:                                 # noqa: BLE001 -- a rewrite is never worth the run
+            run.note(f"Camera skipped, rewrite failed ({type(exc).__name__}), {status['tagger']}")
+            run.note(f"left the prompt as written ({type(exc).__name__}: {exc})")
+            return
+        if implicit and out == source:
+            out = text
+            if chose["text"] is not None:
+                chose["text"] = text
+        run.values["prompt"] = out
+        mode = "single implicit shot" if implicit else "explicit shot markers"
+        # Detailed notes can contain prompt fragments. Keep the normal line
+        # limited to the outcome and counts, even when focus infusion ran.
+        if out != text:
+            import hashlib
+            choices = ([v["view"] for v in chose["views"]],
+                       [a for a in chose["arms"] if not a.startswith(("word:", "infused:"))])
+            run.values["camera_key"] = int.from_bytes(hashlib.blake2b(
+                repr(choices).encode(), digest_size=7).digest(), "big")
+            count = len(engine.SHOT.findall(out))
+            run.note(f"Camera applied, {mode} (shots={count}, views={len(chose['views'])}, "
+                     f"automatic moves={chose['arms'].count('move:yes')}), {status['tagger']}")
+        else:
+            run.note(f"Camera unchanged, {mode}, no eligible edit selected, {status['tagger']}")
+        run.note(said)
+        if job and (chose["views"] or chose["arms"] or chose.get("text") is not None):
+            try:
+                memory.record_run(job, chose)
+            except Exception as exc:                             # noqa: BLE001 -- only the learning is lost
+                log.warning("Movement infusion could not remember this run: %s", exc)
+    if journal:
+        import json
+        import torch
+        run.capture("journal", torch.frombuffer(bytearray(json.dumps(journal).encode("utf-8")), dtype=torch.uint8))
 
 
 def routes():
-    return "conditioning_shot_camera", [("GET", "/memory", _memory), ("POST", "/forget", _forget), ("POST", "/rating", _rating)]
+    return "conditioning_shot_camera", []          # the memory, its forgetting and its ratings are answered on the person's computer (client/shot_routes.py)

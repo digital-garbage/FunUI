@@ -125,3 +125,10 @@ def test_shared_imports_nothing_heavy():
                 names = [node.module or ""]
             for name in names:
                 assert name.split(".")[0] not in banned, f"{path.name} imports {name}"
+
+
+def test_a_family_groups_modules_and_must_be_text():
+    assert validate(decl(family="Taste")).to_public()["family"] == "Taste"
+    assert validate(decl()).to_public()["family"] == "", "no family is allowed: the module stands alone"
+    with pytest.raises(SchemaError, match="FAMILY"):
+        validate(decl(family=3))

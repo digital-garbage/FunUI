@@ -50,6 +50,31 @@ test("pictures, other origins and the page's own files stay as they were; a serv
   assert.ok(old.off());
 });
 
+test("a gateway's passing error is the answer, and the next call is wrapped again", async () => {
+  const seen = [], real = backend(() => [200, {}, [utf8("fine")]], seen);
+  let down = true, asked = 0;
+  const env = createEnvelope({ origin, plainFetch: async (...a) => { asked += 1; return down ? new Response("bad gateway", { status: 502 }) : real(...a); } });
+  assert.equal((await env.fetch("/fun/api/generate", { method: "POST", body: "{}" })).status, 502);
+  assert.equal(asked, 1, "not sent a second time");
+  assert.ok(!env.off());
+  down = false;
+  assert.equal(await (await env.fetch("/fun/api/health")).text(), "fine");
+  assert.ok(seen[0].meta);
+});
+
+test("an answer that broke off is asked again only for a call that changes nothing", async () => {
+  const wire = { status: 200, headers: { "Content-Type": "application/octet-stream" } }, plain = [];
+  const env = createEnvelope({ origin, plainFetch: async (input) => { if (String(input).endsWith("/fun/x")) return new Response(new Uint8Array([0, 0]), wire); plain.push(input); return new Response("plain"); } });
+  await assert.rejects(env.fetch("/fun/api/generate", { method: "POST", body: "{}" }), /could not be read/);
+  assert.deepEqual(plain, []);
+  assert.equal(await (await env.fetch("/fun/api/health")).text(), "plain");
+  assert.ok(!env.off(), "the connection broke, the address works");
+  const changed = cipher.frame(utf8("{}"), R); changed[changed.length - 1] ^= 1;
+  const mangled = createEnvelope({ origin, plainFetch: async (input) => (String(input).endsWith("/fun/x") ? new Response(changed.slice(), wire) : new Response("plain")) });
+  await assert.rejects(mangled.fetch("/fun/api/generate", { method: "POST", body: "{}" }));
+  assert.ok(mangled.off());
+});
+
 test("a form upload goes wrapped with its progress, and the answer is read", async () => {
   const form = new FormData(); form.append("image", new Blob([new Uint8Array(5000)], { type: "image/png" }), "a.png");
   let wire = null;

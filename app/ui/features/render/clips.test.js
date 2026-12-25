@@ -11,6 +11,8 @@ test("playing clips come out in order; scenes with nothing to play are counted, 
   assert.deepEqual(clips.map((c) => c.scene_id), ["a", "d", "v"]);
   assert.equal(missing, 1);                              // b has no render
   assert.equal(clips[0].in, 0.5);
+  assert.deepEqual(clips.map((c) => c.scene_no), [1, 4, 5], "the number the app shows for each scene");
+  assert.deepEqual(clips.map((c) => Math.round(c.at * 100) / 100), [0, 11.64, 17.02], "where the timeline has each clip, left out ones counted");
   assert.equal(clips[1].gap_after, 1.5, "a pause after a scene is the clip's gap_after");
   assert.deepEqual([clips[2].bin_media_ref, clips[2].in, clips[2].dur], ["m1", 1, 2]);
 });
@@ -37,4 +39,13 @@ test("a clip's effects and its seam transition reach the render spec (frames bec
   const [a, b] = clipSpecs(q).clips;
   assert.deepEqual([a.fx, a.transition, a.tdur], [{ flip_h: true }, "crossfade", 0.4]);
   assert.deepEqual([b.fx, b.transition, b.tdur], [{}, "", 0]);
+});
+
+test("the last clip says how long the left out clips behind it are; a pick by hand does not", () => {
+  const q = { num_frames_per_scene: 50, frame_rate: 25, scenes: [{ id: "a", gap_after_sec: 0.5 }, { id: "b", excluded: true }],
+    scene_renders: { a: { media: { filename: "a.mp4" } }, b: { media: { filename: "b.mp4" } } } };
+  assert.equal(Math.round(clipSpecs(q).clips.at(-1).left_after * 100) / 100, 2);
+  assert.equal("left_after" in clipSpecs(q, new Set(["a"])).clips[0], false);
+  q.scenes[1].excluded = false;
+  assert.equal(Math.round(clipSpecs(q).clips.at(-1).left_after * 100) / 100, 0);
 });

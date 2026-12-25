@@ -63,7 +63,7 @@ def test_the_title_is_in_the_top_left_corner(store):
 def test_a_long_label_is_cut_to_the_slot_width(store):
     from PIL import ImageDraw
     d = ImageDraw.Draw(Image.new("RGB", (10, 10)))
-    text, font = sheet._fit(d, "word " * 60, 28, 200)
+    text, font = sheet._fit(d, "word " * 60, 28, 200, set())
     assert text.endswith("…") and d.textlength(text, font=font) <= 200
 
 
@@ -142,3 +142,27 @@ def test_float_grey_with_a_missing_value_and_16_bit_grey_keep_their_tones():
     assert big.getpixel((0, 1))[0] == 255 and 120 <= big.getpixel((1, 0))[0] <= 135
     dim = sheet.cover(Image.fromarray(np.array([[0, 100], [200, 255]], dtype=np.uint16)), (2, 2))
     assert max(dim.getpixel((x, y))[0] for y in (0, 1) for x in (0, 1)) <= 2, "a 16-bit picture is read as 16 bits, whatever its brightest value"
+
+
+def test_large_pictures_are_kept_at_slot_size_and_a_slash_in_the_title_stays_in_the_name(store, monkeypatch):
+    big = [_add((1200, 900), (10 * i, 0, 0)) for i in range(3)]
+    held, real = [], refsheet._open
+    monkeypatch.setattr(refsheet, "_open", lambda *a: held.append(real(*a)) or held[-1])
+    entry, missing, unread = refsheet.build({"rows": 1, "cols": 3, "width": 128, "title": "Front / side", "slots": [{"picture": p} for p in big]})
+    assert [im.size for im in held] == [(128, 128)] * 3 and missing == [] and unread == []
+    assert entry["name"] == "Front - side.png"
+
+
+def test_labels_in_any_script_are_drawn_and_what_no_font_has_is_named(monkeypatch):
+    import pytest
+    from shared import fonts
+    word = "Привет \u2013 é"
+    font, missing = fonts.plain(word, 24)
+    if missing:
+        pytest.skip("no font with these letters on this computer")
+    unread = set()
+    page = sheet.make(1, 1, "1:1", 256, word, [{"label": word}], lambda _p: None, unread)
+    assert unread == set() and not fonts.lacks(font, word)
+    monkeypatch.setattr(fonts, "WIDE", [])
+    boxes = sheet.make(1, 1, "1:1", 256, word, [{"label": word}], lambda _p: None, unread)
+    assert "П" in unread and page != boxes

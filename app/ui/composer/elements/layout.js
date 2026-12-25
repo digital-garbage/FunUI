@@ -6,6 +6,8 @@
 
 import { define, lookup } from "../internals/register.js";
 import { el } from "../internals/el.js";
+import { glyphNode } from "../internals/icons.js";
+import { foldHints } from "../internals/hintmark.js";
 import { setText } from "../internals/text.js";
 import { uid } from "../internals/ids.js";
 import { swapping } from "../internals/swapping.js";
@@ -22,21 +24,23 @@ function nodeOf(control, where) {
 }
 
 /** Label above a control, with an optional hint and error beneath. */
-define("field", "default", ({ label, hint, control, error } = {}) => {
+// `under`: this field belongs to the switch right above it, so no line is drawn between the two.
+/** `place`: in an inset card a number, a choice or a button stands right of the label and everything else under it; "beside" and "below" say otherwise. */
+define("field", "default", ({ label, hint, control, error, under = false, place } = {}) => {
   const id = uid("field");
   const hintId = hint ? uid("hint") : null;
   const inner = nodeOf(control, "field.default");
   if (inner && !inner.id) inner.id = id;
   if (inner && hintId) inner.setAttribute("aria-describedby", hintId);
 
-  const node = el("div", { cls: "cx-field", children: [
+  const node = el("div", { cls: ["cx-field", under ? "cx-under" : null, place ? `cx-${place}` : null], children: [
     label ? el("label", { cls: "cx-label", text: label, attrs: { for: inner ? inner.id : undefined } }) : null,
     inner,
     hint ? el("p", { cls: "cx-hint", text: hint, attrs: { id: hintId } }) : null,
     error ? el("p", { cls: "cx-field-error", text: error, attrs: { role: "alert" } }) : null,
   ].filter(Boolean) });
 
-  return { node, control, destroy: () => node.remove() };
+  return { node: foldHints(node), control, destroy: () => node.remove() };
 });
 
 define("field", "row", ({ fields = [] } = {}) =>
@@ -44,21 +48,22 @@ define("field", "row", ({ fields = [] } = {}) =>
      destroy() { this.node.remove(); } }));
 
 /** Title and hint on the left, control on the right. The settings-window row. */
-define("settingsRow", "default", ({ label, hint, control, danger } = {}) => {
+define("settingsRow", "default", ({ label, hint, note, control, danger, under = false } = {}) => {      // `note`: a line that stays in view, for a state such as "3 updates waiting"
   const inner = nodeOf(control, "settingsRow.default");
   const hintId = hint ? uid("hint") : null;
   if (inner && hintId) inner.setAttribute("aria-describedby", hintId);
 
-  const node = el("div", { cls: ["cx-settings-row", danger ? "cx-danger" : null], children: [
+  const node = el("div", { cls: ["cx-settings-row", danger ? "cx-danger" : null, under ? "cx-under" : null], children: [
     el("div", { cls: "cx-settings-text", children: [
       el("div", { cls: "cx-settings-label", text: label }),
       hint ? el("p", { cls: "cx-hint", text: hint, attrs: { id: hintId } }) : null,
+      note ? el("p", { cls: "cx-hint cx-note", text: note }) : null,
     ].filter(Boolean) }),
     inner ? el("div", { cls: "cx-settings-control", children: inner }) : null,
   ].filter(Boolean) });
 
-  const hintNode = () => node.querySelector(".cx-hint");
-  return { node, setHint: (value) => { const h = hintNode(); if (h) setText(h, value); }, destroy: () => node.remove() };
+  const put = (at) => (value) => { const h = node.querySelector(at); if (h) setText(h, value); };
+  return { node: foldHints(node), setHint: put(".cx-hint:not(.cx-note)"), setNote: put(".cx-note"), destroy: () => node.remove() };
 });
 
 /** The mark, a big title and one line under it. The top of an About page. */
@@ -126,8 +131,8 @@ define("panel", "zone", panel("zone"));
 // Without it the shell reaches for the document to make a div of its own, and a
 // div the shell made is a div the shell has to lay out -- which is the one thing
 // that is supposed to live only here.
-define("region", "stack", ({ children = [], gap = "md", label, fill = false, sticky = false, scroll = false } = {}) => {
-  const node = el("div", { cls: ["cx-stack", `cx-stack-${gap}`, fill ? "cx-stack-fill" : null, sticky ? "cx-stack-sticky" : null, scroll ? "cx-stack-scroll" : null],
+define("region", "stack", ({ children = [], gap = "md", label, fill = false, sticky = false, scroll = false, padEnd = false } = {}) => {
+  const node = el("div", { cls: ["cx-stack", `cx-stack-${gap}`, padEnd ? "cx-stack-pad-end" : null, fill ? "cx-stack-fill" : null, sticky ? "cx-stack-sticky" : null, scroll ? "cx-stack-scroll" : null],
     attrs: { "aria-label": label } });
   const set = (next = []) => {
     // A redraw replaces the field under the caret (an arrow press commits, and the panel redraws): the caret moves to
@@ -152,8 +157,8 @@ define("region", "stack", ({ children = [], gap = "md", label, fill = false, sti
 });
 
 /** A bar has a start and an end: what you press, and what it tells you. */
-define("toolbar", "default", ({ items = [], trailing = [], label } = {}) =>
-  ({ node: el("div", { cls: "cx-toolbar", attrs: { role: "toolbar", "aria-label": label },
+define("toolbar", "default", ({ items = [], trailing = [], label, grow = false } = {}) =>
+  ({ node: el("div", { cls: ["cx-toolbar", grow ? "cx-toolbar-grow" : null], attrs: { role: "toolbar", "aria-label": label },
       children: [
         ...items.map((i) => nodeOf(i, "toolbar.default")),
         trailing.length
@@ -181,6 +186,19 @@ define("actionBar", "sticky", ({ lead = [], actions = [], note } = {}) =>
     ] }),
      destroy() { this.node.remove(); } }));
 
+/** Rows of fields with the column names said once on top, and a small remove button at the end of each row. `items`: [{ label, cells }]. */
+define("list", "columns", ({ columns = [], items = [], onRemove, empty = "Nothing here yet" } = {}) => {
+  const node = el("div", { cls: "cx-columns", children: !items.length ? el("p", { cls: "cx-list-empty", text: empty }) : [
+    ...columns.map((text) => el("span", { cls: "cx-label", text })), el("span"),
+    ...items.flatMap((item, index) => [
+      ...item.cells.map((cell) => nodeOf(cell, "list.columns item.cells")),
+      onRemove ? el("button", { cls: ["cx-icon-btn", "cx-icon-btn-sm", "cx-btn-ghost", "cx-focusable"], children: glyphNode("close", "cx-btn-icon"),
+        attrs: { type: "button", title: `Remove ${item.label}`, "aria-label": `Remove ${item.label}` }, on: { click: () => onRemove(item, index) } }) : el("span"),
+    ]),
+  ] });
+  return { node, destroy: () => node.remove() };
+});
+
 /** A reorderable list of rows: LoRA stacks, text encoders, anything repeatable. */
 define("list", "rows", ({ items = [], reorder = false, onRemove, onAdd, onReorder, addLabel = "Add", empty = "Nothing here yet" } = {}) => {
   const body = el("div", { cls: "cx-list" });
@@ -205,7 +223,7 @@ define("list", "rows", ({ items = [], reorder = false, onRemove, onAdd, onReorde
           on: { click: () => move(index, index + 1) } }));
       }
       if (onRemove) {
-        controls.push(el("button", { cls: ["cx-icon-btn", "cx-icon-btn-sm", "cx-focusable"], text: "✕",
+        controls.push(el("button", { cls: ["cx-icon-btn", "cx-icon-btn-sm", "cx-focusable"], children: glyphNode("close", "cx-btn-icon"),
           attrs: { type: "button", "aria-label": `Remove ${item.label}` },
           on: { click: () => onRemove(item, index) } }));
       }
@@ -502,7 +520,7 @@ define("sidebar", "rail", ({ items = [], value, onChange, label } = {}) => {
   const node = el("nav", { cls: "cx-rail", attrs: { "aria-label": label } });
   const buttons = items.map((item) => {
     const b = el("button", { cls: ["cx-rail-item", "cx-focusable"], attrs: { type: "button" }, children: [
-      el("span", { cls: "cx-rail-icon", text: item.icon, attrs: { "aria-hidden": "true" } }),
+      glyphNode(item.icon, "cx-rail-icon"),
       el("span", { cls: "cx-rail-label", text: item.label }),
     ] });
     b.classList.toggle("cx-on", item.value === current);
@@ -516,3 +534,6 @@ define("sidebar", "rail", ({ items = [], value, onChange, label } = {}) => {
   });
   return { node, get value() { return current; }, destroy: () => node.remove() };
 });
+
+/** The names of the rows and fields in an element, in order: what a search over a page looks through. */
+export const labelsIn = (handle) => [...nodeOf(handle, "labelsIn").querySelectorAll(".cx-settings-label, .cx-label, .cx-check-label")].map((n) => n.textContent.trim()).filter(Boolean);

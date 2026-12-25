@@ -3,10 +3,8 @@
 
 //
 // Kept out of boot.js because boot.js runs on import and needs a document, so
-// nothing in it could be driven by a test -- and both of the faults that lived
-// here were ordering faults in exactly that untested wiring: a button still
-// live during a round trip, and a socket listening before anyone knew which run
-// was ours.
+// nothing in it could be driven by a test. The order of its steps matters: a button must not stay live during a round trip, and a
+// socket must not listen before anyone knows which run is ours.
 
 import { DONE, FAILED, CANCELLED } from "./run.js";
 
@@ -65,7 +63,6 @@ export function createGenerator({ run, transport, check, ready, slots, values, i
     if (ready) await ready;
     if (starting || run.state.phase === "queued" || run.state.phase === "running") return false;
     starting = true;
-    transport.generate.setDisabled(true);
     try {
       let plan;
       try {
@@ -107,7 +104,7 @@ export function createGenerator({ run, transport, check, ready, slots, values, i
 
       try {
         // Where this run belongs, so a reload mid-generation can still find it
-        // -- omitted rather than sent empty, since ComfyUI stores whatever
+        // -- omitted rather than sent empty, since the server stores whatever
         // extra_data it is given verbatim.
         const meta = extra ? extra() : null;
         await run.start(plan.prompt, meta ? { extra: meta } : {});
@@ -117,9 +114,6 @@ export function createGenerator({ run, transport, check, ready, slots, values, i
       }
     } finally {
       starting = false;
-      // draw() owns the button from here; this only undoes the click-time
-      // disable for the paths that never reached a run at all.
-      transport.draw(run.state);
     }
   };
 }
@@ -138,30 +132,11 @@ export function createGenerator({ run, transport, check, ready, slots, values, i
  * Everything the page does on load, in the order it has to happen.
  *
  * Kept here rather than in boot.js because boot.js runs on import and needs a
- * document, so nothing in it can be driven by a test -- and every fault on this
- * path so far has been an ORDERING fault in exactly that untested wiring. The
+ * document, so nothing in it can be driven by a test. The order of the steps is what matters here. The
  * ordering is the thing under test, so the ordering lives where tests can reach
  * it.
  */
 export function wire({ run, page, check, id, queuedFor, finishedFor, slots, values, inputs, extra, onAdopt }) {
-  // One subscription draws everything a run affects. It lives here rather than
-  // beside it in boot.js because subscribe() delivers the CURRENT state at
-  // once, and doing that after the button was deliberately disabled handed it
-  // straight back -- live-looking, and doing nothing when pressed.
-  run.subscribe((state) => {
-    page.transport.draw(state);
-    // Whether ComfyUI is still there rides on the same state object, so it is
-    // drawn by the same subscription: two things watching the connection is two
-    // things that can disagree about whether the app is talking to anything.
-    if (page.connection) page.connection.draw(state);
-    // Results go to the BIN, and the bin decides what is on screen. Pointing
-    // the viewer at the newest image from here instead put two things in charge
-    // of it: every progress message re-showed the newest result, so clicking an
-    // older one in the bin held for as long as it took the next message to
-    // arrive.
-    if (page.bin) page.bin.absorb(state.images);
-  });
-
   // The socket opens at load, not at Generate. A generation queued before a
   // reload keeps running on the server, and a page that only listens once it
   // starts one of its own hears nothing about it.
@@ -210,7 +185,7 @@ export async function reattach(run, id, { queuedFor, finishedFor, onAdopt } = {}
         // sees this.
         const sceneIds = (queued.sceneIds && queued.sceneIds.length) ? queued.sceneIds
           : (sceneId ? [sceneId] : []);
-        if (onAdopt) onAdopt(sceneId, projectId, sceneIds);
+        if (onAdopt) onAdopt(sceneId, projectId, sceneIds, queued.made);
         run.adopt(queued.promptId, { running: queued.running });
         return { promptId: queued.promptId, sceneId, projectId };
       }
@@ -226,7 +201,7 @@ export async function reattach(run, id, { queuedFor, finishedFor, onAdopt } = {}
       const projectId = (meta && meta.funui_project_id) || null;
       const sceneIds = (meta && Array.isArray(meta.funui_scene_ids) && meta.funui_scene_ids.length)
         ? meta.funui_scene_ids : (sceneId ? [sceneId] : []);
-      if (onAdopt) onAdopt(sceneId, projectId, sceneIds);
+      if (onAdopt) onAdopt(sceneId, projectId, sceneIds, meta && meta.funui_made);
       run.adopt(finished);
       return { promptId: finished, sceneId, projectId };
     }

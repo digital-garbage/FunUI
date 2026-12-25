@@ -1,20 +1,68 @@
 // Changes to a project's scenes, as plain functions on the open project: `project.edit((p) => addScene(p))`.
 // Each mutates in place and answers truthy when it changed something. They know what a scene IS (gen units,
-// ghosts, the cut order) and nothing about the screen.
+// the cut order) and nothing about the screen.
 import { trackFor } from "./audio.js";
 import { segments } from "./scenes.js";
 import {
-  genUnitId, isVideoClip, isSubclip, effFps, effFrames, seconds, snapFrames, LTX_GRID,
+  UNIT_FIELDS, genUnitId, isVideoClip, isSubclip, effFps, seconds, snapFrames, LTX_GRID,
 } from "./scenes.js";
 
 const clone = (x) => JSON.parse(JSON.stringify(x));
 const newId = () => "c" + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
 const index = (p, id) => (p.scenes || []).findIndex((s) => s.id === id);
 
+/** What "all scenes" means for each picture a scene has one of: the project field that keeps it for the scenes still to come. */
+export const FOR_ALL = { source_image: "fixed_source_image", first_frame: "fixed_first_frame", last_frame: "fixed_last_frame" };
+
+/** The pictures and references every new scene starts with. */
+export function startsWith(p) {
+  const out = {};
+  for (const [key, fixed] of Object.entries(FOR_ALL)) if (p[fixed]) out[key] = p[fixed];
+  if ((p.every_references || []).length) out.references = [...p.every_references];
+  return out;
+}
+
+/** Give every scene, and each one added later, this picture as its `key`; when they have it already, take it off again: each scene gets back what
+ *  it had before (kept in `p.before_all`, by scene). -> { on, n, back }: scenes changed, and how many got a picture of their own back. */
+export function useForAll(p, key, id) {
+  const shared = p[FOR_ALL[key]], on = shared !== id, before = { ...((p.before_all || {})[key] || {}) }, out = { on, n: 0, back: 0 };
+  p[FOR_ALL[key]] = on ? id : null;
+  for (const s of p.scenes || []) {
+    if (on) {
+      if (!(s.id in before) || (shared && s[key] !== shared)) before[s.id] = s[key] && s[key] !== shared ? s[key] : null;       // what every scene had until now is not its own
+      if (s[key] === id) continue;
+      s[key] = id;
+    } else {
+      if (s[key] !== id || before[s.id] === id) continue;          // picked for this scene alone
+      s[key] = before[s.id] || (key === "source_image" ? "" : null);
+      if (before[s.id]) out.back += 1;
+    }
+    out.n += 1;
+  }
+  p.before_all = { ...(p.before_all || {}), [key]: on ? before : {} };
+  return out;
+}
+
+/** The same for a reference. `room(scene)` says whether the scene can take one more, `has(scene)` whether it has it already (a pinned one counts).
+ *  -> { on, n, have, full } */
+export function referenceForAll(p, id, { has, room }) {
+  const every = p.every_references || [], on = !every.includes(id), out = { on, n: 0, have: 0, full: 0 };
+  p.every_references = on ? [...every, id] : every.filter((x) => x !== id);
+  const own = { ...((p.before_all || {}).references || {}) }, had = own[id] || [];          // the scenes that had it by themselves keep it
+  if (on) own[id] = (p.scenes || []).filter((s) => (s.references || []).includes(id)).map((s) => s.id); else delete own[id];
+  p.before_all = { ...(p.before_all || {}), references: own };
+  for (const s of p.scenes || []) {
+    if (!on) { if ((s.references || []).includes(id) && !had.includes(s.id)) { s.references = s.references.filter((x) => x !== id); out.n += 1; } continue; }
+    if (has(s)) out.have += 1;
+    else if (!room(s)) out.full += 1;
+    else { s.references = [...(s.references || []), id]; out.n += 1; }
+  }
+  return out;
+}
+
 /** A fresh, empty scene on the end of the plan. */
 export function addScene(p, sourceType = "carry") {
-  const sc = { id: newId(), text: "", transition_to_next: "", source: { type: sourceType }, excluded: false, frames_mode: "project", fps_mode: "project" };
-  if (p.fixed_source_image) sc.source_image = p.fixed_source_image;       // a pinned aspect ratio source goes to every scene, new ones too
+  const sc = { id: newId(), text: "", source: { type: sourceType }, excluded: false, frames_mode: "project", fps_mode: "project", ...startsWith(p) };
   p.scenes.push(sc);
   return sc;
 }
@@ -24,31 +72,45 @@ export function allReferences(p) {
   return new Set((p.scenes || []).flatMap((s) => s.references || []));
 }
 
-/** Empty every scene's own reference list; the pins stay. -> how many pictures were in use (0: nothing changed). */
+/** Empty every scene's own reference list; the pins stay, and scenes added later start with none. -> how many pictures were in use (0: nothing changed). */
 export function clearReferences(p) {
   const n = allReferences(p).size;
   for (const s of p.scenes || []) if ((s.references || []).length) s.references = [];
+  if ((p.every_references || []).length) p.every_references = [];
+  if (p.before_all) p.before_all = { ...p.before_all, references: {} };
   return n;
 }
 
-// A scene that had a render leaves a ghost clip behind; one that never rendered just goes.
-function ghostOrDrop(p, sc, afterId, pending) {
-  const renders = p.scene_renders || (p.scene_renders = {});
-  const r = renders[sc.id];
-  delete renders[sc.id];
-  if (sc.reused) return;                                   // a reused copy is a copy: nothing to regenerate, so nothing to leave behind
-  p.scene_ghosts = (p.scene_ghosts || []).filter((g) => g.id !== sc.id);
-  if (!(r && r.media) && !pending) return;
-  p.scene_ghosts.push({
-    id: sc.id, afterSceneId: afterId || null, gen_unit_id: genUnitId(sc), text: sc.text || "",
-    frames: sc.frames, frames_mode: sc.frames_mode, fps: sc.fps, fps_mode: sc.fps_mode,
-    effects: clone(sc.effects || {}), audio_volume: sc.audio_volume,
-    media: (r && r.media) || null, inSec: (r && r.inSec) || 0, pendingGen: Boolean(pending && !(r && r.media)),
-  });
+/** Let go of every picture, clip and sound the project gives the model that `gone(id)` says is no longer in the media bin. -> whether anything went. */
+export function dropMedia(p, gone) {
+  let hit = false;
+  const lost = (id) => Boolean(id) && gone(id);
+  for (const [key, fixed] of Object.entries(FOR_ALL)) {
+    if (lost(p[fixed])) { p[fixed] = null; hit = true; }
+    const before = (p.before_all || {})[key] || {};
+    for (const id of Object.keys(before)) if (lost(before[id])) { before[id] = null; hit = true; }
+  }
+  if ((p.every_references || []).some(lost)) { p.every_references = p.every_references.filter((id) => !lost(id)); hit = true; }
+  const fixed = Object.entries(p.fixed_references || {}), kept = fixed.filter(([id]) => !lost(id));
+  if (kept.length < fixed.length) { p.fixed_references = Object.fromEntries(kept); hit = true; }
+  for (const s of p.scenes || []) {
+    if (lost(s.source_image)) { s.source_image = ""; hit = true; }
+    for (const key of ["first_frame", "last_frame"]) if (lost(s[key])) { s[key] = null; hit = true; }
+    if ((s.references || []).some(lost)) { s.references = s.references.filter((id) => !lost(id)); hit = true; }
+  }
+  return hit;
 }
 
-/** Remove one scene. A root that owned a cut unit hands its prompt, source and offset to the next cut. */
-export function removeScene(p, id, { pending = false } = {}) {
+/** What on the timeline plays a file of the media bin that `gone(id)` says is not there -> { videos, sounds, pictures }, counted. Nothing is removed. */
+export function missingMedia(p, gone) {
+  const count = (ids) => new Set(ids.filter((id) => id && gone(id))).size;
+  return { videos: count((p.scenes || []).map((s) => (s.source || {}).media_ref)),
+    sounds: count((p.audio_tracks || []).flatMap((t) => [t.media_ref, t.pinned_bin_ref])),
+    pictures: count((p.overlay_tracks || []).map((o) => o.media_ref)) };
+}
+
+/** Remove one scene. A root that owned a cut unit hands its prompt, pictures, source and offset to the next cut. */
+export function removeScene(p, id) {
   const at = index(p, id);
   if (at < 0) return false;
   const sc = p.scenes[at];
@@ -57,34 +119,26 @@ export function removeScene(p, id, { pending = false } = {}) {
   if (!isSubclip(sc) && mates.length > 1) {
     const next = mates.find((s) => s.id !== id);
     next.cut_offset_frames = 0;
-    next.text = sc.text || next.text;
+    for (const key of UNIT_FIELDS) { if (sc[key] === undefined) delete next[key]; else next[key] = clone(sc[key]); }
     if (sc.rating) { next.rating = sc.rating; next.rated = sc.rated || {}; }
     next.source = clone(sc.source || next.source || {});
     if (p.scene_variants && p.scene_variants[id]) { p.scene_variants[next.id] = p.scene_variants[id]; delete p.scene_variants[id]; }       // the takes follow the unit's new root
+    for (const own of Object.values(p.before_all || {})) {                // so does what it had before a picture for all scenes
+      if (id in own) { own[next.id] = own[id]; delete own[id]; }
+      else for (const list of Object.values(own)) if (Array.isArray(list) && list.includes(id)) list.splice(list.indexOf(id), 1, next.id);
+    }
     const removedFrames = sc.frames || 0;
     mates.filter((s) => s.id !== id && (s.cut_offset_frames || 0) > (sc.cut_offset_frames || 0))
       .forEach((s) => { s.cut_offset_frames = Math.max(0, s.cut_offset_frames - removedFrames); });
   }
   p.audio_tracks = (p.audio_tracks || []).filter((t) => !(t.kind === "separated" && t.scene_id === id));       // its sound goes with it: a lane with no clip could not be reached
-  const anchor = at > 0 ? p.scenes[at - 1].id : null;
-  p.scene_ghosts = (p.scene_ghosts || []).map((g) => (g.afterSceneId === id ? { ...g, afterSceneId: anchor } : g));
-  ghostOrDrop(p, sc, anchor, pending);
+  if (p.scene_renders) delete p.scene_renders[id];
   p.scenes = p.scenes.filter((s) => s.id !== id);
   if (p.timeline_order) p.timeline_order = p.timeline_order.filter((x) => x !== id);
   return true;
 }
 
-/** Out of the plan but still on the timeline: a unit that has a render is kept, excluded from generation. */
-export function removeFromPlan(p, id) {
-  const sc = p.scenes.find((s) => s.id === id);
-  if (!sc) return false;
-  const unit = p.scenes.filter((s) => genUnitId(s) === genUnitId(sc));
-  const rendered = isVideoClip(sc) || unit.some((s) => p.scene_renders && p.scene_renders[s.id] && p.scene_renders[s.id].media);
-  if (!rendered) return removeScene(p, id);
-  unit.forEach((s) => { s.excluded = true; s.removed_from_plan = true; });
-  return true;
-}
-
+/** Back into the plan: a unit an earlier build took out of it but kept on the timeline. */
 export function restoreToPlan(p, id) {
   const sc = p.scenes.find((s) => s.id === id);
   if (!sc) return false;
@@ -92,14 +146,13 @@ export function restoreToPlan(p, id) {
   return true;
 }
 
-/** Move a clip within the CUT (never the plan) to `to`, an index among the other clips. */
+/** Move a clip, or several together, within the CUT (never the plan) to `to`, an index among the other clips. Several keep their order. */
 export function reorder(p, id, to, order) {
-  const ids = order.slice();
-  const from = ids.indexOf(id);
-  if (from < 0) return false;
-  ids.splice(from, 1);
+  const moved = order.filter((x) => [].concat(id).includes(x));
+  if (!moved.length) return false;
+  const ids = order.filter((x) => !moved.includes(x));
   const at = Math.max(0, Math.min(ids.length, to));
-  ids.splice(at, 0, id);
+  ids.splice(at, 0, ...moved);
   if (ids.every((x, i) => x === order[i])) return false;
   p.timeline_order = ids;
   p.timeline_manually_ordered = true;     // from now on an edit to the plan must keep this order
@@ -113,7 +166,7 @@ export function nudge(p, id, startSec) {
   if (at < 0) return false;
   let i = at - 1;
   while (i >= 0 && segs[i].kind === "gap") i--;                // the pause already in front of it
-  const held = i >= 0 ? segs.slice(0, i + 1).reverse().find((s) => s.kind === "scene") : null;       // the pause lives on the last scene before it (ghosts sit between)
+  const held = i >= 0 ? segs.slice(0, i + 1).reverse().find((s) => s.kind === "scene") : null;       // the pause lives on the last scene before it
   if (!held) return false;
   const before = segs[at - 1] && segs[at - 1].kind === "gap" ? segs[at - 1].dur : 0;
   const ends = segs[at].start - before;
@@ -202,8 +255,7 @@ export function split(p, id, atFrames, grid = LTX_GRID) {
   if (at < 0) return false;
   const sc = p.scenes[at];
   const fps = effFps(sc, p);
-  let frames = effFrames(sc, p);
-  if (isVideoClip(sc) && sc.source_dur != null) frames = snapFrames(sc.source_dur * fps, "round", grid);
+  const frames = snapFrames(seconds(sc, p) * fps, "round", grid);          // as long as the clip shows: a render keeps the length it was made at
   const cut = snapFrames(atFrames != null ? atFrames : frames / 2, "round", grid);
   if (cut <= grid.step + grid.base || cut >= frames) return false;
   const cutSec = cut / fps;
@@ -219,7 +271,11 @@ export function split(p, id, atFrames, grid = LTX_GRID) {
   sc.gen_unit_id = unit;
   // The seam between the halves is an internal hard cut: the outgoing edge now belongs to the second half.
   sc.frames = cut;
-  sc.transition_to_next = ""; sc.transition_frames = null; sc.video_transition = "";
+  sc.transition_frames = null; sc.video_transition = "";
+  if (sc.gap_after_sec) sc.gap_after_sec = 0;            // so does the pause after the clip
+  // The clip still fades once: in at its start, out at its end. Zoom, reverse and the looks go with each half.
+  if (sc.effects) { sc.effects = { ...sc.effects }; delete sc.effects.fade_out; }
+  if (second.effects) delete second.effects.fade_in;
   modeToTimeline(sc); modeToTimeline(second);
   const playsFromSource = isVideoClip(sc) || (sc.source && sc.source.type === "v2v" && sc.source.media_ref);
   if (playsFromSource) {

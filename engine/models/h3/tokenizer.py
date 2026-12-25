@@ -78,7 +78,7 @@ class H3Tokenizer:
         self.tokenizer = build_tokenizer(directory, MINIMAX_EXTRA_TOKENS if extra_tokens else {})
 
     def encode_text(self, text):
-        # ComfyUI's SDTokenizer runs the text through its prompt-weight escaping even with
+        # the backend's SDTokenizer runs the text through its prompt-weight escaping even with
         # weights disabled, so "\(" and "\)" lose the backslash.
         text = _unescape_important(_escape_important(text))
         # It also splits the text before every "embedding:" that follows whitespace and

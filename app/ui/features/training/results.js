@@ -1,5 +1,6 @@
 // Step 4, Results: the runs that finished, with their loss graphs.
 import { composer as c } from "../../composer/composer.js";
+import { reach } from "../../shell/api.js";
 import { clock, fmt, monitor, seconds, stepTimes } from "./train.js";
 
 const STATES = { done: "Finished", error: "Failed", stopped: "Stopped", training: "Running" };
@@ -10,31 +11,35 @@ export function resultsStep({ app, ui }) {
   ui.monitorBox = live;
   if (!runs.length) return ui.run.shown ? live : c.emptyState.default({ title: "No runs yet", hint: "A run you start in the Train step is kept here, with its loss graph." });
   const chosen = runs.find((r) => r.run === ui.chosenRun) || runs[0];
-  const rows = runs.map((r) => ({ id: r.run, label: `${r.name || "LoRA"}  ·  ${STATES[r.state] || r.state}`, hint: `${r.set} · ${r.steps || 0} steps${r.final_loss != null ? ` · loss ${fmt(r.final_loss)}` : ""}` }));
+  const twice = new Set(runs.map((r) => r.name).filter((n, i, all) => all.indexOf(n) !== i));      // told apart by the file each one wrote
+  const rows = runs.map((r) => ({ id: r.run, label: `${(twice.has(r.name) && r.lora ? r.lora.replace(/\.safetensors$/, "") : r.name) || "LoRA"}  ·  ${STATES[r.state] || r.state}`, hint: `${r.set} · ${r.steps || 0} steps${r.final_loss != null ? ` · loss ${fmt(r.final_loss)}` : ""}` }));
   const list = c.gallery.rows({ items: rows, selection: [chosen.run], onActivate: (item) => { ui.chosenRun = item.id; ui.loadRecord(item.id); ui.redraw(); } });
   const rec = ui.record && ui.record.run === chosen.run ? ui.record : null;
+  if (!rec && ui.askedRecord !== chosen.run) { ui.askedRecord = chosen.run; ui.loadRecord(chosen.run); }       // the record of the run going on was loaded in its place
   const chart = c.chart.line({ series: rec && rec.loss ? [{ name: "loss", values: rec.loss, tone: "accent" }] : [], xLabel: "step", yLabel: "loss", height: "md", empty: rec ? "No loss was recorded" : "Loading" });
   const facts = rec ? [
     `${STATES[rec.state] || rec.state}`, `${rec.steps || 0} of ${rec.total || 0} steps`, rec.seconds ? `${clock(rec.seconds)} in all` : null, rec.step_seconds ? `${seconds(rec.step_seconds)} per step` : null,
     rec.final_loss != null ? `final loss ${fmt(rec.final_loss)}` : null, rec.set ? `from "${rec.set}"` : null,
   ].filter(Boolean).join(" · ") : "";
   const s = (rec && rec.settings) || {};
-  const settings = rec ? ["algorithm", "rank", "learning_rate", "optimizer", "loss", "resolution", "batch_size", "use"].filter((k) => s[k] !== undefined).map((k) => `${k.replace("_", " ")} ${s[k]}`).join(" · ") : "";
+  const settings = rec ? ["algorithm", "rank", "learning_rate", "optimizer", "loss", "resolution", "use"].filter((k) => s[k] !== undefined).map((k) => `${k.replace("_", " ")} ${s[k]}`).join(" · ") : "";
   return c.region.stack({ gap: "lg", children: [
     live,
     list,
     c.group.default({ label: chosen.name || "LoRA", rows: [c.region.stack({ gap: "lg", children: [
       c.hint.default({ text: facts }),
-      rec && rec.lora ? c.banner.info({ text: `File: ${rec.lora}. Pick it in a LoRA loader to use it.` }) : null,
+      rec && rec.lora ? c.banner.info({ text: `File: ${rec.lora}. Pick it in the LoRA module of Models & Pipeline to use it.` }) : null,
       rec && rec.error ? c.inlineError.default({ text: rec.error }) : null,
       rec && rec.resumable && ["error", "stopped"].includes(rec.state) ? c.banner.info({ text: `The state at step ${rec.steps || 0} or earlier is kept. Restore and continue picks the training up from it with the Train step's current settings.` }) : null,
       chart, stepTimes(rec && rec.times), c.hint.default({ text: settings }),
-      c.toolbar.default({ items: [...(rec ? downloads(app, ui, rec) : []), ...(rec && rec.resumable && !ui.run.active && !["training", "queued", "previewing", "paused"].includes(ui.run.state) ? [c.button.sm({ label: "Restore and continue", tone: "primary", title: "Carry on from the saved state", onClick: async () => { await ui.restore(chosen.run); } })] : [])], trailing: [c.button.sm({ label: "Delete this record", tone: "ghost", title: "Removes the record only, not the LoRA file", onClick: async () => { await app.api.trainForgetRun(chosen.run); ui.chosenRun = ""; await ui.loadRuns(); ui.redraw(); } })] }),
+      c.toolbar.default({ items: [...(rec ? downloads(app, ui, rec) : []), ...(rec && rec.resumable && !ui.run.active && !["training", "queued", "previewing", "paused"].includes(ui.run.state) ? [c.button.sm({ label: "Restore and continue", tone: "primary", title: "Carry on from the saved state", onClick: async () => { await ui.restore(chosen.run, chosen.set); } })] : [])], trailing: [c.button.sm({ label: "Delete this record", tone: "ghost", title: "Removes this run's record and its saved state. The LoRA files stay.", onClick: async () => {
+        if (!(await c.modal.dialogue({ title: "Delete this record?", message: `The record of “${chosen.name || "LoRA"}” and its loss graph are deleted${rec && rec.resumable ? ", and so is its saved state: this training can no longer be continued" : ""}. The LoRA files stay where they are. This cannot be undone.`, tone: "danger", confirmLabel: "Delete" }).result)) return;
+        try { await app.api.trainForgetRun(chosen.run); } catch (err) { c.toast.warn({ text: err.message }); return; } ui.chosenRun = ""; await ui.loadRuns(); ui.redraw(); } })] }),
     ].filter(Boolean) })] }),
   ] });
 }
 
-const nameOf = (file, rec) => file === rec.lora ? "Finished LoRA" : /_preview(_\d+)?\.safetensors$/.test(file) ? "Last preview" : `Step ${(/_step(\d+)/.exec(file) || [])[1]}`;
+const nameOf = (file, rec) => file === rec.lora ? "Finished LoRA" : /_preview(_\d+)?\.safetensors$/.test(file) ? "Last preview" : `Step ${(/_step(\d+)(?:_\d+)?\.safetensors$/.exec(file) || [])[1]}${/_step\d+_\d+\.safetensors$/.test(file) ? ` (${file})` : ""}`;          // saved twice at one step: told apart by the file
 
 /** Saves a LoRA of the run through the browser, to wherever the person keeps files: an instance's own disk is gone when it is. */
 function downloads(app, ui, rec) {
@@ -47,7 +52,7 @@ function downloads(app, ui, rec) {
   return [...pick, c.button.sm({ label: "Download LoRA", tone: "primary", title: `Save ${file} to this computer`, onClick: async () => {
     const file = chosen();
     try {
-      const res = await fetch(app.api.trainLoraUrl(rec.run, file === rec.lora ? "" : file));
+      const res = await reach(app.api.trainLoraUrl(rec.run, file === rec.lora ? "" : file));
       if (!res.ok) throw new Error((await res.json().catch(() => ({}))).why || `The server refused (${res.status}).`);
       app.dom.saveBlob(await res.blob(), file);
     } catch (err) { c.toast.warn({ text: err.message }); }

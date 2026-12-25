@@ -21,16 +21,14 @@ function onKeyDown(event) {
 
 function onPointerDown(event) {
   if (!stack.length) return;
-  const top = stack[stack.length - 1];
-  if (!top.closeOnOutside) return;
   if (event.target.closest && event.target.closest(".cx-toasts")) return;       // a toast belongs to no overlay
-  for (const node of top.nodes) {
-    // Guarded: an anchor can be a VIRTUAL point (a context menu is anchored to
-    // coordinates, not an element), and those have no .contains. Letting one
-    // through threw on the first click anywhere in the app.
-    if (node && typeof node.contains === "function" && node.contains(event.target)) return;
+  // From the top down: every overlay the click is outside of goes, until one that holds the click, or one that does not close on an outside click, is reached.
+  for (let i = stack.length - 1; i >= 0; i--) {
+    const entry = stack[i];
+    const inside = entry.nodes.some((node) => node && typeof node.contains === "function" && node.contains(event.target));      // a virtual anchor (a context menu's point) has no .contains
+    if (inside || !entry.closeOnOutside) return;
+    entry.dismiss("outside");
   }
-  top.dismiss("outside");
 }
 
 function listen() {

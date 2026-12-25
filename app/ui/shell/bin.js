@@ -4,8 +4,6 @@ export const names = new Map();
 export const subjects = new Map();
 /** What each file is (image, video, audio), as last seen: the kind decides which input a reference lands on. */
 export const kinds = new Map();
-/** Which videos carry a soundtrack, as last seen. */
-export const sounds = new Set();
 /** The size of each picture and video, as last seen: id -> [width, height]. */
 export const sizes = new Map();
 export const bin = { version: 0 };
@@ -15,8 +13,7 @@ export function learn(list) {
   names.clear();
   subjects.clear();
   kinds.clear();
-  sounds.clear();
   sizes.clear();
-  list.forEach((m) => { names.set(m.id, m.name); kinds.set(m.id, m.kind); if (m.sound) sounds.add(m.id); if (m.width > 0 && m.height > 0) sizes.set(m.id, [m.width, m.height]); if (m.subject) subjects.set(m.id, m.subject); });
+  list.forEach((m) => { names.set(m.id, m.name); kinds.set(m.id, m.kind); if (m.width > 0 && m.height > 0) sizes.set(m.id, [m.width, m.height]); if (m.subject) subjects.set(m.id, m.subject); });
   bin.version += 1;
 }

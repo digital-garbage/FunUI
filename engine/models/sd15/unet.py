@@ -136,10 +136,10 @@ class Step(nn.ModuleList):
         return x
 
 
-def sdpa(q, k, v, heads):
+def sdpa(q, k, v, heads, kernel=F.scaled_dot_product_attention):
     b, n, d = q.shape
     q, k, v = (t.view(b, -1, heads, d // heads).transpose(1, 2) for t in (q, k, v))
-    out = F.scaled_dot_product_attention(q, k, v)
+    out = kernel(q, k, v)
     return out.transpose(1, 2).reshape(b, n, d)
 
 
@@ -195,5 +195,6 @@ class UNet(nn.Module):
             hs.append(h)
         h = run(self.middle_block, h)
         for step in self.output_blocks:
-            h = run(step, torch.cat([h, hs.pop()], dim=1))
+            skip = hs.pop()
+            h = run(step, torch.cat([h[..., :skip.shape[-2], :skip.shape[-1]], skip], dim=1))         # halving an odd side rounds up, so doubling it back is one too many
         return self.out(h)
