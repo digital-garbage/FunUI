@@ -70,7 +70,7 @@ How does it do it?
 - **Learning from ratings:** rate your clips, and Attention steering leans the next ones towards what you liked. **Ideas** adds fitting things, actions, camera moves, sounds and light from your earlier prompts and shortcuts, or makes the video from them alone, and ratings decide which come back (experimental).
 - **LoRA training:** make a LoRA from your own pictures and clips, with captions written for you if you wish. It installs as an add-on.
 - **Reference sheet:** combine several pictures into one labelled sheet and use it as a single reference.
-- **Helper:** say in plain words what to change, and a language model changes the project for you. It asks before each change, and every change can be undone.
+- **Helper:** say in plain words what to change, and a language model changes the project for you. It asks before each change, and every change can be undone. Switch it on under **Editor** in Settings.
 - **Quick A/B:** make a clip again without the enhancements, at the same seed, and compare both side by side. Put it on the picker wheel in **Settings > Editor** to use it.
 - **Projects:** switch between different pipelines in one click.
 - **Controls:** fast access to sampler settings, project settings and customizable picker wheel - what's most used is most accessible.
