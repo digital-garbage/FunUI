@@ -28,7 +28,7 @@ def test_where_the_video_looks_at_an_idea_is_recorded(dtype):
 
 def test_the_module_declares_its_own_switch():
     ui = next(m for m in stations.ui_manifest({})["modules"] if m["id"] == ID)
-    assert ui["kind"] == "ideas" and list(ui["settings"]) == ["enabled", "only_tensor", "full_dictionary"]
+    assert ui["kind"] == "ideas" and list(ui["settings"]) == ["enabled", "use", "push", "first", "switch_at", "full_dictionary"]
     button = ui["settings"]["full_dictionary"]
     assert button["ui"] == "toggleButton" and button["default"] is False and button["off_label"] == "Read full dictionary"
 
@@ -86,7 +86,7 @@ def job():
     values = {"reader": lambda work: work(encoder, words), "encode": encode, "spoken": prompt, "prompt": first.embeds, "text_tags": first.token_tags,
               "sampling_manifest": {"seed": 1}, "placed": {"spans": [1]}}
     own = [["scene", "a red kite"], ["scene", "an old pier"], ["action", "opens a box"], ["sound", "distant thunder"]]
-    run = SimpleNamespace(values=values, learned={"ideas": {"own": own}}, settings={"enabled": True, "only_tensor": True}, notes=notes, note=notes.append,
+    run = SimpleNamespace(values=values, learned={"ideas": {"own": own}}, settings={"enabled": True, "use": "only"}, notes=notes, note=notes.append,
                           saved=saved, capture=lambda k, v: saved.update({k: v.numpy()}), told=told, first=first)
     return run
 
@@ -120,3 +120,31 @@ def test_words_the_model_never_read_get_no_credit():
         return {"reward": 1., "rows": {"said_v1": said, "ideas_v2": idea_votes.record([(12, "scene")]).numpy(), **({"prompt_dropped_v1": np.ones(1, np.uint8)} if dropped else {})}}
     assert set(idea_votes.collect([clip(False)], [])["votes"]) == {"11", "12"}
     assert set(idea_votes.collect([clip(True)], [])["votes"]) == {"12"}
+
+
+def test_exaggerate_moves_the_ideas_further_from_the_prompt_and_leaves_references(job):
+    job.settings = {"enabled": True, "use": "exaggerate", "push": 2.}
+    assert associations.add(job)
+    out = job.values["steered_prompt"]
+    assert out.dtype == torch.bfloat16 and job.values["prompt_dropped"] and (out[:, :2] == 7).all()
+    assert torch.allclose(out[:, 2:].float(), torch.tensor(3. + 2. * (3. - 5.))), "the ideas, then twice their distance from the prompt's rows"
+    assert any("exaggerated" in n for n in job.notes)
+    later = job.values["with_ideas"]("A dog runs.", job.first.embeds, job.first.token_tags)
+    assert torch.allclose(later[0][:, 2:].float(), torch.tensor(-1.))
+
+
+@pytest.mark.parametrize("goes,turns", [("ideas", [False, False, False, True, True, True, True, True, True, True]),
+                                         ("prompt", [True, True, True, False, False, False, False, False, False, False])])
+def test_switch_between_gives_the_prompt_its_share_of_the_steps(job, goes, turns):
+    job.hooks = RunHooks()
+    job.settings = {"enabled": True, "use": "switch", "first": goes, "switch_at": .3}
+    assert associations.add(job)
+    given = job.values["steered_prompt"]
+    assert "prompt_dropped" not in job.values and job.values["own_prompt"] is False and (given[:, 2:] == 3).all()
+    got = [job.hooks.text_switch(step, 10, given) for step in range(10)]
+    assert [g is not None for g in got] == turns
+    other = next(g for g in got if g is not None)
+    assert other[0] is job.first.embeds and other[1] is job.first.token_tags
+    assert job.hooks.text_switch(0, 10, torch.zeros(1)) is None, "a text it did not make is left alone"
+    one_step = job.hooks.text_switch(0, 1, given)
+    assert (one_step is None) == (goes == "ideas")

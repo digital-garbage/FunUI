@@ -271,7 +271,7 @@ def test_a_clip_made_of_ideas_alone_is_learned_under_the_ideas_and_counts_with_t
     def made(only):
         slots = stations.slots_for("h3", caps)
         slots, _ = stations.apply_inputs(slots, {"prompt": {"text": "a red kite over the sea"}})
-        wanted = {ID: {"enabled": True}, **({"ideas": {"enabled": True, "only_tensor": True}} if only else {})}
+        wanted = {ID: {"enabled": True}, **({"ideas": {"enabled": True, "use": "only"}} if only else {})}
         next(s for s in slots if s.get("hidden"))["inputs"]["settings"] = json.dumps(wanted)
         return stations.plan(slots, caps)["prompt"]
 

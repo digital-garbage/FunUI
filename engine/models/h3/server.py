@@ -384,6 +384,8 @@ class H3:
         if run_hooks is not None and run_hooks.has("block"):
             extra["block"] = [lambda i, x, inner: run_hooks.wrap_block(i, inner)(x)]
 
+        switched = {}                                      # a stage's payload -> the same for the other text of a module that switches
+
         def run_stage(shp, x, sig, step_fn, step_hooks, payload=payload, on_call=None):
             if state is not None:
                 state.payload = payload  # Resized pins and references give this stage its own block row layout.
@@ -404,13 +406,23 @@ class H3:
                         sigma_a = S.time_shift_sigma(sigma_v, ms.shift, ms.audio_shift)
                         audio_factor = ((sigma_v / sigma_a) / scale).to(xa)
                     xv, xa = motion_context.hold((xv, xa), held, audio_factor)
-                words = text
-                if run_hooks is not None and run_hooks.text_edits:       # a module changes the words the model reads (Taste prompt nudge, ...)
+                words, read = text, payload
+                other = None
+                if run_hooks is not None and run_hooks.text_switch is not None and state is not None:
+                    other = run_hooks.text_switch(state.step, state.steps, cond.embeds)     # another whole text for this step
+                if other is not None:
+                    words = self.denoiser.preprocess_text_embeds(other[0].to(device=device, dtype=self.denoiser.dtype or torch.float32))
+                    if id(payload) not in switched:                     # its own row layout: the other text may be longer or shorter
+                        switched[id(payload)] = {**{k: v for k, v in payload.items() if k != "layout"}, "text_token_tags": other[1].to(device)}
+                    read = switched[id(payload)]
+                if state is not None:
+                    state.payload = read
+                if other is None and run_hooks is not None and run_hooks.text_edits:       # a module changes the words the model reads (Taste prompt nudge, ...)
                     edited = cond.embeds.to(device=device, dtype=self.denoiser.dtype or torch.float32)
                     for edit in run_hooks.text_edits:
                         edited = edit(edited)
                     words = self.denoiser.preprocess_text_embeds(edited)
-                out, _ = S.pack_latents(self.denoiser(xv, xa, float(sigma.reshape(-1)[0]), words, payload,
+                out, _ = S.pack_latents(self.denoiser(xv, xa, float(sigma.reshape(-1)[0]), words, read,
                                                       sigma_shift_video=ms.shift, sigma_shift_audio=ms.audio_shift, **masks, **extra))
                 guess = ms.calculate_denoised(sigma.reshape(-1)[:1], out, xp)
                 if held is not None:

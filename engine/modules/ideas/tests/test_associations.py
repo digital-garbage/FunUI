@@ -866,7 +866,7 @@ def test_shortcut_paths_reach_h3_and_rating_record(monkeypatch, tmp_path, only):
     monkeypatch.setattr(taste, "ROOT", tmp_path / "taste")
     texts = ["A red balloon floats over a long table.", "An old desk stands in a bright office."]
     monkeypatch.setattr(shortcuts, "listing", lambda: [shortcuts.Shortcut(replacements=texts)])
-    settings = {"enabled": True, "full_dictionary": True, "only_tensor": only}
+    settings = {"enabled": True, "full_dictionary": True, "use": "only" if only else "add"}
     job = dict(manifest(5), plan=[{"module": ID}], settings={ID: settings}, taste={"key": "test"}, inputs={"prompt": "Still."})
     sent, _, _ = learning.prepare(job)
     encoder, tokenizer = tiny_reader()

@@ -63,6 +63,7 @@ class RunHooks:
         self.blocks: Dict[int, List[Callable]] = {}        # block(i) wrappers for one block; None key: every block
         self.state = RunState()
         self.text_edits: List[Callable] = []                 # fn(embeds [1, S, C]) -> embeds: changes the words the model reads, each model call
+        self.text_switch: Optional[Callable] = None          # fn(step, steps, embeds) -> (embeds, token tags) to read at this step instead, or None
         self.additions = WeightAdditions()
         self.merged: List[torch.nn.Module] = []
         self.merge_key: List[tuple] = []                              # (file, strength) of every change that may be folded in: what the merged weights are made of
@@ -195,6 +196,7 @@ class RunHooks:
         self.points.clear()
         self.blocks.clear()
         self.text_edits.clear()
+        self.text_switch = None
 
 
 def _chain(hooks, inner: Callable, *lead) -> Callable:

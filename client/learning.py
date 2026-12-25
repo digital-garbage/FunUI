@@ -129,7 +129,7 @@ def prepare(manifest: dict, titles: Optional[Dict[str, str]] = None) -> tuple:
     learned = {}
     rewritten = any(s.get("module") == "prompt_enhancer" for s in out.get("plan") or []) and bool(((out.get("settings") or {}).get("prompt_enhancer") or {}).get("enabled"))
     ideas = (out.get("settings") or {}).get("ideas") or {}
-    ideas_only = bool(ideas.get("enabled") and ideas.get("only_tensor")) and any(s.get("module") == "ideas" for s in out.get("plan") or [])
+    ideas_only = bool(ideas.get("enabled") and ideas.get("use") in ("only", "exaggerate")) and any(s.get("module") == "ideas" for s in out.get("plan") or [])
     for step in list(out.get("plan") or []):
         module_id = step.get("module")
         part = client_part(module_id)

@@ -810,6 +810,20 @@ def _ideas_apart(slots: List[dict]) -> List[dict]:
     return [dict(s, inputs={**(s.get("inputs") or {}), "settings": json.dumps(tree)}) if isinstance(s, dict) and s.get("node") == SETTINGS else s for s in slots]
 
 
+def _ideas_use(slots: List[dict]) -> List[dict]:
+    """A project saved with the switch "Only ideas tensor": that is one of the ways of "How ideas are used" now."""
+    import json
+    tree = tree_of(slots)
+    ideas = tree.get("ideas")
+    if not isinstance(ideas, dict) or "only_tensor" not in ideas:
+        return slots
+    kept = {k: v for k, v in ideas.items() if k != "only_tensor"}
+    if ideas["only_tensor"] is True:
+        kept.setdefault("use", "only")
+    tree = {**tree, "ideas": kept}
+    return [dict(s, inputs={**(s.get("inputs") or {}), "settings": json.dumps(tree)}) if isinstance(s, dict) and s.get("node") == SETTINGS else s for s in slots]
+
+
 def _all_loras(slot: dict) -> dict:
     """A project saved while the LoRA page still had "How many": a file past that number was not used, so it is taken out and stays unused."""
     inputs = slot.get("inputs")
@@ -826,7 +840,7 @@ def _all_loras(slot: dict) -> dict:
 def regroup(slots: List[dict], caps: dict) -> List[dict]:
     """The model's own stations in the app's four groups, whatever group an older saved layout gave them."""
     mods = modules(caps)
-    slots = _ideas_apart(_one_taste_key(slots))
+    slots = _ideas_use(_ideas_apart(_one_taste_key(slots)))
     out = []
     for slot in slots:
         node = slot.get("node") if isinstance(slot, dict) else None

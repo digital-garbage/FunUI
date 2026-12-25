@@ -1894,3 +1894,10 @@ def test_stop_with_no_backend_ends_the_run_and_is_passed_on_when_it_is_back(tmp_
         assert stopped == [("j", True)] and r.get("j")["state"] == "cancelled"
     finally:
         r.close()
+
+
+@pytest.mark.parametrize("old,new", [(True, "only"), (False, None)])
+def test_the_old_only_ideas_switch_becomes_a_way_of_using_ideas(old, new):
+    slots = [{"node": stations.SETTINGS, "inputs": {"settings": json.dumps({"ideas": {"enabled": True, "only_tensor": old}})}}]
+    got = json.loads(stations._ideas_use(slots)[0]["inputs"]["settings"])["ideas"]
+    assert "only_tensor" not in got and got.get("use") == new

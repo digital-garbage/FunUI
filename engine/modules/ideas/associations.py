@@ -713,7 +713,9 @@ def add(run):
     reader, prompt, x, tags = values.get("reader"), values.get("spoken"), values.get("prompt"), values.get("text_tags")
     if not callable(reader) or not prompt or x is None or tags is None:
         return []
-    encode = values.get("encode") if (getattr(run, "settings", None) or {}).get("only_tensor") else None      # the prompt is left out
+    settings = getattr(run, "settings", None) or {}
+    use = settings.get("use") or "add"
+    encode = values.get("encode") if use != "add" else None                  # the ideas are read as a text of their own
     options = values.get("options")
     if callable(options) and options():
         run.note("Ideas: none added, because [a|b] swaps the whole prompt while the clip is made")
@@ -851,7 +853,41 @@ def add(run):
         """From here on the video model reads no word of the prompt, so nothing may look for its words."""
         values.update(prompt_dropped=True, own_prompt=False, placed=None)
         run.capture("prompt_dropped_v1", torch.ones(1, dtype=torch.uint8, device="cpu"))
-        run.note("Ideas: Only ideas tensor left your prompt out, the video model reads the ideas and your references or pictures")
+        run.note("Ideas: your prompt is left out, the video model reads the ideas and your references or pictures")
+
+    others = []                                   # (the ideas' rows the model is given, the prompt's rows and tags): "Switch between"
+    said = []
+
+    def switch(step, steps, embeds):
+        """The prompt's conditioning at the steps where it has its turn, None where the ideas are read."""
+        values["prompt_turn"] = False
+        for given, prompt_rows, prompt_tags in others:
+            if given is embeds:
+                first = max(1, min(steps - 1, round(float(settings.get("switch_at", .3)) * steps)))
+                if (step < first) == (settings.get("first") == "prompt"):
+                    values["prompt_turn"] = True
+                    return prompt_rows, prompt_tags
+        return None
+
+    def mixed(rows, embeds, tags):
+        """The conditioning the model is given: what was drawn, put together with one prompt's rows the way the person chose."""
+        if rows is None or not torch.is_tensor(embeds) or torch.is_tensor(rows):
+            return join(rows, embeds, tags)
+        if use == "exaggerate":
+            told, size = pushed(rows.embeds, rows.token_tags, embeds, tags, float(settings.get("push", 1.)))
+            rows = rows._replace(embeds=told)
+            if not said:
+                said.append(size)
+                run.note(f"Ideas: exaggerated, every word moved {size:.0%} of its own size further from your prompt")
+        given, given_tags = join(rows, embeds, tags)
+        if use == "switch":
+            others.append((given, embeds, tags))
+            run.hooks.text_switch = switch
+            if not said:
+                said.append(True)
+                order = ("your prompt", "the ideas") if settings.get("first") == "prompt" else ("the ideas", "your prompt")
+                run.note(f"Ideas: {order[0]} first, {order[1]} after {float(settings.get('switch_at', .3)):.0%} of the steps")
+        return given, given_tags
 
     asked = {}
     rows = None
@@ -864,22 +900,37 @@ def add(run):
             try:
                 bring_back(text)
                 asked[text] = rows_for(text)
-                if encode and asked[text] is not None and not values.get("prompt_dropped"):
+                if encode and use != "switch" and asked[text] is not None and not values.get("prompt_dropped"):
                     drop_prompt()
             except Exception as exc:                     # noqa: BLE001 -- the clip is worth more than its ideas
                 asked[text] = None
                 run.note(f"Ideas: none added to a later prompt, it stopped with an error ({type(exc).__name__}: {str(exc)[:200]})")
-        return join(asked[text], embeds, token_tags)
+        return mixed(asked[text], embeds, token_tags)
 
     values["with_ideas"] = extend
     if rows is None:
         return []
-    values["steered_prompt"], values["steered_tags"] = join(rows, values.get("steered_prompt", x), tags)
-    if encode:
+    values["steered_prompt"], values["steered_tags"] = mixed(rows, values.get("steered_prompt", x), tags)
+    if encode and use == "switch":
+        values.update(own_prompt=False, placed=None)                        # at some steps the words of the prompt are not there
+    elif encode:
         drop_prompt()
         values["chunk_prompt"] = values["steered_prompt"]                      # what other modules take for the text of the clip
     values["ideas_added"] = list(used)
     return list(used)
+
+
+def pushed(ideas, tags, prompt, prompt_tags, strength):
+    """The ideas' conditioning moved further from the prompt's: every row of its text by the same step, the difference of the two texts'
+    average rows. -> (the new conditioning, how large that step is against an average row)"""
+    ideas, tags = ideas.to(device=prompt.device, dtype=torch.float32).clone(), tags.to(prompt.device)
+    mine, theirs = tags == 1, prompt_tags.to(prompt.device) == 1
+    if not mine.any() or not theirs.any():
+        return ideas, 0.
+    step = strength * (ideas[0, mine].mean(0) - prompt[0, theirs].float().mean(0))
+    size = float(step.norm() / ideas[0, mine].norm(dim=-1).mean().clamp_min(1e-8))
+    ideas[0, mine] += step
+    return ideas, size
 
 
 def join(rows, embeds, tags):

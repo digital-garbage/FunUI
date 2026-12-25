@@ -59,7 +59,8 @@ def sample(run):
             return
         if values.get("own_prompt", True):
             correction.measure(q, k, spans["text"], spans["video"], words, seen)
-        if values.get("own_prompt", True) or values.get("prompt_dropped") and "ideas_added" in values:
+        other_text = values.get("prompt_dropped") or "prompt_turn" in values          # the text read now is the ideas' own
+        if not values.get("prompt_turn") and (values.get("own_prompt", True) or other_text and "ideas_added" in values):
             looked_at(q, k, spans["text"], spans["video"], layout.signature[1:4], values.get("idea_rows") or [], seen)
 
     def report(i, x, denoised):
