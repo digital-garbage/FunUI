@@ -143,7 +143,7 @@ def build_filter(clips: list[dict], tracks: list[dict] | None = None, *, keep_or
     mix = [audio] if audio else []
     for j, t in enumerate(tracks):
         ms = int(max(0.0, _f(t.get("start_sec"))) * 1000)
-        chain = (f"[{base_input + j}:a:0]{STEREO},{files.IN_PLACE},volume={max(0.0, _f(t.get('volume'), 1.0)):.3f}"
+        chain = (f"[{base_input + j}:a:0]{STEREO},{files.IN_PLACE},volume={max(0.0, _f(t.get('volume'), 1.0)):.3f}{_fades(t, total)}"
                  + (f",adelay={ms}|{ms}" if ms > 0 else ""))
         parts.append(f"{chain}[at{j}]")
         mix.append(f"[at{j}]")
@@ -157,6 +157,21 @@ def build_filter(clips: list[dict], tracks: list[dict] | None = None, *, keep_or
         parts.append("".join(mix) + f"amix=inputs={len(mix)}:normalize=0:duration=longest[amx]")
         parts.append(f"[amx]atrim=0:{total:.3f},asetpts=PTS-STARTPTS[aout]")
     return ";".join(parts), True
+
+
+def _fades(track: dict, total: float) -> str:
+    """The filters for a lane's own fade in and fade out, counted from the lane's start. The fade out ends where the lane is last
+    heard: at its own end, or at the end of the render when it is longer."""
+    fade_in, fade_out = max(0.0, _f(track.get("fade_in"))), max(0.0, _f(track.get("fade_out")))
+    out = f",afade=t=in:st=0:d={fade_in:.3f}" if fade_in > 0.001 else ""
+    if fade_out > 0.001:
+        room = total - max(0.0, _f(track.get("start_sec")))
+        own = _f(track.get("source_dur"))
+        heard = min(own, room) if own > 0 else room
+        if heard > 0:
+            long = min(fade_out, heard)
+            out += f",afade=t=out:st={heard - long:.3f}:d={long:.3f}"
+    return out
 
 
 def _clip_audio(i: int, clip: dict, dur: float) -> str:
@@ -276,6 +291,7 @@ def _audio_tracks(project, clips_by_scene: dict, resolve, starts: dict | None = 
     clip's file. A lane whose file cannot be found is left out."""
     out = []
     for t in _live_tracks(project, clips_by_scene, stretch):
+        fades = {key: t[f"{key}_sec"] for key in ("fade_in", "fade_out") if t.get(f"{key}_sec")}
         separated = t.get("kind") == "separated" or (t.get("scene_id") and not t.get("media_ref")
                                                     and t.get("kind") != "overlay")
         start, vol = stretch(_f(t.get("start_sec")), _f(t.get("start_sec")))[0], _f(t.get("volume"), 1.0)
@@ -297,7 +313,7 @@ def _audio_tracks(project, clips_by_scene: dict, resolve, starts: dict | None = 
                 continue
             src_in = t.get("pinned_in_sec", t.get("source_in_sec"))
             src_dur = t.get("pinned_dur", t.get("source_dur"))
-            entry = {"path": path, "start_sec": start, "volume": vol,
+            entry = {"path": path, "start_sec": start, "volume": vol, **fades,
                      "source_in": _f(src_in if src_in is not None else clip.get("in")),
                      "source_dur": _f(src_dur if src_dur is not None else clip.get("dur"))}
             if not separated:
@@ -308,9 +324,11 @@ def _audio_tracks(project, clips_by_scene: dict, resolve, starts: dict | None = 
         found = media.path_for(ref) if isinstance(ref, str) and media.is_id(ref) else None
         if found is None or not files.has_audio(str(found)):
             continue
-        entry = {"path": str(found), "start_sec": start, "volume": vol}
+        entry = {"path": str(found), "start_sec": start, "volume": vol, **fades}
         if t.get("source_in_sec") is not None and t.get("source_dur") is not None:
             entry.update(source_in=_f(t["source_in_sec"]), source_dur=_f(t["source_dur"]))
+        elif fades.get("fade_out"):                        # a lane with no recorded length: the fade out needs the file's own
+            entry.update(source_in=0.0, source_dur=files.duration(str(found), sound=True) or 0.0)
         out.append(entry)
     return out
 

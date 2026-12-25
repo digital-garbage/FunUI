@@ -162,6 +162,7 @@ export function splitTrack(p, id, atSec) {
   const tail = { ...t, id: newId(), lane_id: laneId, start_sec: atSec, source_in_sec: (t.source_in_sec || 0) + cut, source_dur: t.source_dur - cut };
   t.lane_id = laneId;
   t.source_dur = cut;
+  delete tail.fade_in_sec; delete t.fade_out_sec;       // the sound still fades once: in at its start, out at its end
   p.audio_tracks = [...p.audio_tracks, tail];
   return tail;
 }

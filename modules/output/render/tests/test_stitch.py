@@ -100,6 +100,37 @@ def test_junk_clip_numbers_do_not_crash_the_graph():
     assert "[0:v:0]" in g
 
 
+def _levels(path, spans):
+    """How loud the sound is in each (start, length) stretch: ffmpeg's mean volume, in dB."""
+    out = []
+    for start, long in spans:
+        said = subprocess.run(["ffmpeg", "-hide_banner", "-ss", str(start), "-t", str(long), "-i", str(path), "-vn", "-af", "volumedetect", "-f", "null", "-"],
+                              capture_output=True, text=True, check=True).stderr
+        out.append(float(re.search(r"mean_volume: (-?[\d.]+) dB", said).group(1)))
+    return out
+
+
+@needs_ffmpeg
+def test_an_audio_lane_fades_in_and_out_and_fades_out_where_the_video_ends(comfy, monkeypatch):
+    from core import media
+    wav = comfy.root / "tone.wav"
+    subprocess.run(["ffmpeg", "-y", "-f", "lavfi", "-i", "sine=duration=10", str(wav)], check=True, capture_output=True)
+    monkeypatch.setattr(media, "path_for", lambda ref: wav)
+    monkeypatch.setattr(media, "is_id", lambda ref: True)
+    make_clip(comfy.output / "mute.mp4", 4.0, audio=False)
+    lane = {"id": "t", "media_ref": "aaaaaaaaaaaa", "start_sec": 0, "fade_in_sec": 1.5, "fade_out_sec": 1.5}
+    for extra in ({}, {"source_in_sec": 0, "source_dur": 10.0}):          # with and without a recorded length: the sound is longer than the video
+        out = stitch.render(projects.Project(width=160, height=120, audio_tracks=[{**lane, **extra}]), [clip("mute.mp4", dur=4.0)])
+        first, middle, last = _levels(comfy.temp / out["media"]["filename"], [(0, 0.3), (1.8, 0.4), (3.7, 0.3)])
+        assert first < middle - 10 and last < middle - 10, (first, middle, last)
+    plain = stitch.render(projects.Project(width=160, height=120, audio_tracks=[{**lane, "fade_in_sec": 0, "fade_out_sec": "junk"}]), [clip("mute.mp4", dur=4.0)])
+    first, middle, last = _levels(comfy.temp / plain["media"]["filename"], [(0, 0.3), (1.8, 0.4), (3.7, 0.3)])
+    assert abs(first - middle) < 2 and abs(last - middle) < 2
+    short = {**lane, "source_in_sec": 0, "source_dur": 2.0, "fade_in_sec": 0, "fade_out_sec": 30.0}          # longer than the sound: the whole of it falls
+    graph, _ = stitch.build_filter([clip("a.mp4", dur=4.0)], [{**short, "fade_out": 30.0, "start_sec": 1.0}], base_input=1)
+    assert "afade=t=out:st=0.000:d=2.000,adelay=1000|1000" in graph
+
+
 # --- overlays ---------------------------------------------------------------------
 
 

@@ -25,6 +25,7 @@ What is new in each version, in plain words. Newest first.
 - Generate makes the scenes in the order the timeline plays them, also after you moved clips by hand, so a scene that goes on from the one before it always has it. Scene numbers follow the timeline everywhere.
 - Scenes whose turn never came, because the page was loaded again or another project was open, stay listed in a notice with a button that makes only those.
 - A picked model file that is gone from the backend is named, and marked in Settings. A full disk during a render is said in plain words.
+- An audio track has its own Fade in and Fade out: the preview plays them and the render has them.
 - Adding clips or sounds from the media bin shows pictures, has a search, and numbers what you pick in playing order.
 - Closing the terminal of a backend, or a dropped SSH session, pauses a LoRA training as Ctrl+C does, so it can be carried on. A backend started with `nohup` keeps running.
 - A training setting the backend would refuse is said before the set is sent.
