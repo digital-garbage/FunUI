@@ -379,6 +379,7 @@ def test_a_server_that_is_told_to_leave_writes_the_training_down_first(rig, tmp_
     monkeypatch.setattr(entry, "stop_children", lambda **k: None)
     monkeypatch.setattr(entry, "_serve", serve)
     monkeypatch.setattr("backend.logfile.install", lambda root: None)
+    monkeypatch.setenv("FUNUI_REQUIREMENTS", "")          # main() sets it for the process: this puts it back when the test ends
     was = entry.signal.getsignal(entry.signal.SIGTERM)
     try:
         with pytest.raises(KeyboardInterrupt):

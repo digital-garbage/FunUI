@@ -62,7 +62,7 @@ def slow_int8_check():
     except ValueError:
         return None, f"torch's CUDA version {cuda!r} is not readable"
     return (f"torch is built for CUDA {cuda}: on this Blackwell GPU int8 models sample about 2x slower than on a CUDA 13 build. "
-            "Use the Switch button to move to the newest CUDA build this driver can run."), f"torch CUDA {cuda} on a Blackwell card (read by {how})"
+            "Press Fix on this notice to move to the newest CUDA build this driver can run."), f"torch CUDA {cuda} on a Blackwell card (read by {how})"
 
 
 _last_check: dict = {}

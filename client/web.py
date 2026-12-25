@@ -367,12 +367,12 @@ class Backend:
 
     def _note_lag(self, session) -> None:
         """A backend on other code than this app is only said so, in the connection's notes. It is never moved on its own: the person decides
-        (a chip beside Generate asks), because a backend that restarts for an update may not come back."""
+        (a notice asks), because a backend that restarts for an update may not come back."""
         try:
             from core import update as u
             from . import code_sync
             lag = code_sync.lag(self, u._current_branch(), u._current_commit())
-            say = f"{lag['say']} Switch it from the chip beside Generate." if lag.get("behind") else ""
+            say = f"{lag['say']} Press Update on this notice to switch it." if lag.get("behind") else ""
         except Exception:  # noqa: BLE001 -- never a reason to lose the connection
             return
         if say:

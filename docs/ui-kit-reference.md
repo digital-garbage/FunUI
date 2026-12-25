@@ -132,7 +132,7 @@ Variants are listed after the group. Props shown are the ones every use needs; t
 | `chip` | `neutral`, `good`, `warn`, `danger`, `info` | `label` |
 | `dot` | `default` | `tone`, `label` |
 | `inlineError` | `default` | `text` |
-| `toast` | `info`, `good`, `warn`, `danger` | `text`, `action`, `duration` (default 3200 ms) |
+| `toast` | `info`, `good`, `warn`, `danger` | `text`, `action`, `duration` (default 3200 ms, longer for a long text) |
 | `notice` | `post` | An entry of the corner card. `id` (posting it again replaces it), `tone`, `title`, `summary`, `text`, `body`, `action`, `duration` (0 stays), `onClose`. |
 | `progress` | `bar`, `indeterminate`, `inline` | `value`, `max`, `label`. `inline` is a short bar with a line of text beside it: `.setValue`, `.setText`, `.setHidden`. |
 | `spinner` | `md`, `sm` | `label` |
