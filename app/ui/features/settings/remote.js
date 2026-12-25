@@ -30,7 +30,7 @@ export const remote = (app) => function mount() {
       catch (err) { clean.setDisabled(false); c.toast.warn({ text: `Not cleaned: ${err.message}` }); }
     } });
     const total = c.hint.busy({ text: "Counting…" });
-    const row = c.settingsRow.default({ label: "Files on the backend", hint: "The results made there, and the pictures and clips sent to it. An update, a restart and Stop backend delete the results this computer has already. The rest stays until you press Clean.", control: c.toolbar.default({ items: [total], trailing: [clean] }) });
+    const row = c.settingsRow.default({ label: "Files on the backend", hint: "The results made there, and the pictures and clips sent to it. An update, Restart and clean and Stop backend delete the results this computer has already. The rest stays until you press Clean.", control: c.toolbar.default({ items: [total], trailing: [clean] }) });
     const show = (r) => { total.setText(r.files ? room(r.bytes) : "Empty"); clean.setDisabled(!r.files); };
     Promise.resolve().then(() => api.backendStorage()).then(show, () => { row.node.hidden = true; });
     return row;

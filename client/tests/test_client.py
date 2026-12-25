@@ -799,8 +799,9 @@ def test_results_go_from_the_backend_when_an_update_restarts_nothing(answer):
     assert calls[-1] == ("/api/storage/clean", {"done_with": ["a" * 64]})
 
 
-@pytest.mark.parametrize("path,asked", [("/fun/api/git/restart", "/api/restart"), ("/fun/api/backend/stop", "/api/stop")])
-def test_restart_and_stop_name_the_results_this_computer_has(tmp_path, path, asked):
+@pytest.mark.parametrize("path,sent,asked,named", [("/fun/api/git/restart", {"mode": "clean"}, "/api/restart", ["a" * 64]), ("/fun/api/git/restart", {"mode": "keep"}, "/api/restart", None),
+                                                   ("/fun/api/backend/stop", {}, "/api/stop", ["a" * 64])])
+def test_restart_and_clean_and_stop_let_go_of_the_results_here_and_restart_and_keep_does_not(tmp_path, path, sent, asked, named):
     import types
     from aiohttp.test_utils import TestClient, TestServer
     from client import web
@@ -817,6 +818,6 @@ def test_restart_and_stop_name_the_results_this_computer_has(tmp_path, path, ask
     async def go():
         async with TestClient(TestServer(app)) as tc:
             backend.session = types.SimpleNamespace(conn=types.SimpleNamespace(_json=_json, health=lambda: {}), mode="ssh", close=lambda: None, child=None)
-            await tc.post(path, json={})
+            await tc.post(path, json=sent)
     asyncio.run(go())
-    assert [b["done_with"] for p, b in calls if p == asked] == [["a" * 64]]
+    assert [b.get("done_with") for p, b in calls if p == asked] == [named]
