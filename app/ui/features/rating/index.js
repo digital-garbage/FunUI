@@ -3,20 +3,15 @@ import { composer as c } from "../../composer/composer.js";
 import { inPlace } from "../../shell/place.js";
 import { genUnitId, isGenerative, orderedScenes, sceneNo, unitRoot } from "../../shell/scenes.js";
 import { addComment, learnClock } from "../composer/chat.js";
-import { needsKey } from "../../shell/rating_keys.js";
 import { ASPECTS, detailedRating, faultsOf, CHOICES, FORGET, nameOf, tasteOf } from "./choices.js";
 
-/** What to say when a rating taught nothing, or "" when it did. The run captured nothing, a learner is on and no key is
- *  set: both are said. Any other reason is the server's own. */
+/** What to say when a rating taught nothing, or "" when it did. The reason is the server's own. */
 export function notTaught(r, ps) {
   if (!(r && r.why)) return "";
   const enhancer = (ps.slots && ps.slots() || []).find((slot) => slot.node === "FunUIEnhancePrompt");
   const enhancerInputs = (enhancer && enhancer.inputs) || {};
   if (enhancerInputs.enabled && enhancerInputs.to_chat && enhancerInputs.pass_rating) return "";
-  const taste = ps.modulesById && ps.modulesById().taste;
-  const keyless = r.reason === "nothing" && taste && needsKey(ps) && !String((ps.currentValues().taste || {}).key || "").trim();
-  // two facts, both true, not a claimed cause: the key on screen now may not be the one the run had
-  return keyless ? "Taste not taught: this run captured nothing, and no Taste key is set. Ratings teach only under a key: name one in Settings ▸ Models & Pipeline, under System ▸ Taste key." : `Taste not taught: ${r.why}.`;
+  return `Taste not taught: ${r.why}.`;
 }
 
 /** The project's scenes as menu entries, numbered as the timeline numbers them. */
@@ -79,10 +74,10 @@ export default {
           if (saved?.words || saved?.region) {
             const parts = [saved.words && (saved.words === 1 ? "1 word" : saved.words + " words"),
               saved.region && "1 region"].filter(Boolean);
-            c.toast.good({ text: "Attention steering saved " + parts.join(" and ") + "." });
+            c.toast.good({ text: "Marks saved: " + parts.join(" and ") + "." });
           } else if (marks?.words || marks?.cell != null) {
-            c.toast.warn({ text: "The scene was rated, but attention steering did not confirm saving the marks." });
-          } else if (marks?.clear && saved) c.toast.info({ text: "Steering marks cleared." });
+            c.toast.warn({ text: "The scene was rated, but the marks were not saved: neither Attention steering nor Ideas learns from this clip." });
+          } else if (marks?.clear && saved) c.toast.info({ text: "Marks cleared." });
         }
       } catch (err) { c.toast.warn({ text: "Rating saved to the scene, but learning failed. " + err.message }); }
       try {

@@ -97,12 +97,12 @@ test("the dictionary button displays its saved state and reverses it", async () 
     off_label: "Read full dictionary", on_label: "Full dictionary on" };
   const saved = [];
   for (const value of [false, true]) {
-    const row = settingRow("attention_steering", "full_dictionary", spec,
-      { attention_steering: { full_dictionary: value } }, (...args) => saved.push(args));
+    const row = settingRow("ideas", "full_dictionary", spec,
+      { ideas: { full_dictionary: value } }, (...args) => saved.push(args));
     const button = row.node.querySelector("button");
     assert.equal(button.getAttribute("aria-pressed"), String(value));
     assert.equal(button.textContent.trim(), value ? spec.on_label : spec.off_label);
     button.click();
   }
-  assert.deepEqual(saved, [["attention_steering", "full_dictionary", true], ["attention_steering", "full_dictionary", false]]);
+  assert.deepEqual(saved, [["ideas", "full_dictionary", true], ["ideas", "full_dictionary", false]]);
 });

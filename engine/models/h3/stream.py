@@ -218,8 +218,9 @@ def run(env: Env) -> dict:
 
     def cond_of(i):
         cond = chunk_cond(i)
-        env.sample_values["chunk_prompt"] = None if cond is env.cond else getattr(cond, "embeds", None)
-        env.sample_values["own_prompt"] = cond is env.cond       # a module that found words in the job's prompt must not look for them in another
+        own = cond is env.cond and not env.sample_values.get("prompt_dropped")
+        env.sample_values["chunk_prompt"] = None if own else getattr(cond, "embeds", None)
+        env.sample_values["own_prompt"] = own                    # a module that found words in the job's prompt must not look for them in another
         return cond
 
     def chunk_cond(i):

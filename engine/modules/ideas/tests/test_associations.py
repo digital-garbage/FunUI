@@ -6,7 +6,7 @@ import torch
 from types import SimpleNamespace
 
 from engine.models.h3.text_encoder import H3Config, H3TextEncoder, VisionConfig
-from engine.modules.attention_steering import associations, company, idea_votes, own_ideas, phrases
+from engine.modules.ideas import associations, company, idea_votes, own_ideas, phrases
 
 WIDTH = 32
 ALL = range(len(phrases.ALL))
@@ -598,12 +598,12 @@ def test_draw_is_independent_of_phrase_cache_order(reader):
 
 @pytest.mark.parametrize("opening", [True, False])
 def test_first_ideas_in_timed_prompt_can_be_rated(reader, opening):
-    from engine.modules.attention_steering import server
+    from engine.modules.ideas import server
     prompt = "A paper boat waits." if opening else "Still."
     run = run_for(reader, prompt, learned={"ideas": {"own": [], "typed": own_ideas.digest(prompt)}},
                   streaming=None)
     hooks = {}
-    run.settings = {"ideas_only": True}
+    run.settings = {}
     run.hooks = SimpleNamespace(state=SimpleNamespace(steps=8, step=7, probing=False), add=hooks.__setitem__)
     server.sample(run)
     run.values["timed_opening"] = opening
@@ -618,7 +618,6 @@ def test_first_ideas_in_timed_prompt_can_be_rated(reader, opening):
     assert added.shape[1] > x.shape[1]
     hooks["attention"](lambda *args: None, None, None, None, {"block_index": 10})
     hooks["step_after"](7, None, None)
-    assert not run.captures["focus"].any()
     assert not any(k == phrases.key("a paper boat") for k, _ in idea_votes.ideas_of({"rows": run.captures}))
 
 
@@ -856,17 +855,18 @@ def test_dead_ends_shared_targets_and_room():
     assert runs.count([4]) + runs.count([4, 6]) > 160
 
 
-def test_shortcut_paths_reach_h3_and_rating_record(monkeypatch, tmp_path):
+@pytest.mark.parametrize("only", [False, True])
+def test_shortcut_paths_reach_h3_and_rating_record(monkeypatch, tmp_path, only):
     from collections import namedtuple
     from client import learning, taste
     from core import shortcuts
-    from engine.modules.attention_steering import ID, server as steering
+    from engine.modules.ideas import ID, server as steering
     from engine.modules.streaming.tests.test_streaming import Fake, manifest, server, setup
 
     monkeypatch.setattr(taste, "ROOT", tmp_path / "taste")
     texts = ["A red balloon floats over a long table.", "An old desk stands in a bright office."]
     monkeypatch.setattr(shortcuts, "listing", lambda: [shortcuts.Shortcut(replacements=texts)])
-    settings = {"enabled": True, "ideas_only": True, "full_dictionary": True}
+    settings = {"enabled": True, "full_dictionary": True, "only_tensor": only}
     job = dict(manifest(5), plan=[{"module": ID}], settings={ID: settings}, taste={"key": "test"}, inputs={"prompt": "Still."})
     sent, _, _ = learning.prepare(job)
     encoder, tokenizer = tiny_reader()
@@ -876,7 +876,8 @@ def test_shortcut_paths_reach_h3_and_rating_record(monkeypatch, tmp_path):
     monkeypatch.setattr(Fake, "decode", lambda m, v, a, **kw: (m.decode_video(v), m.decode_sound(a)), raising=False)
     monkeypatch.setattr(Fake, "text_encoder", encoder, raising=False)
     monkeypatch.setattr(Fake, "tokenizer", tokenizer, raising=False)
-    monkeypatch.setattr(Fake, "encode", lambda *a, **kw: cond(torch.zeros(1, 2, WIDTH), torch.ones(2, dtype=torch.long)))
+    read = []
+    monkeypatch.setattr(Fake, "encode", lambda self, text, *a, **kw: read.append(text) or cond(torch.full((1, 2, WIDTH), float(len(read) - 1)), torch.ones(2, dtype=torch.long)))
     run = run_for((encoder, tokenizer), "Still.", learned=sent["learned"][ID])
     run.settings = settings
 
@@ -890,6 +891,11 @@ def test_shortcut_paths_reach_h3_and_rating_record(monkeypatch, tmp_path):
     received = Fake.seen[0]["cond"]
     rated = idea_votes.ideas_of({"rows": run.captures})
     assert any("pulled in" in n for n in run.notes), run.notes
+    if only:
+        assert read[0] == "Still." and len(read) == 2 and "still" not in read[1].lower()
+        assert received.embeds.shape == (1, 2, WIDTH) and (received.embeds == 1).all(), "the model gets the text made of ideas, not the prompt"
+        assert not run.values["own_prompt"] and torch.equal(run.values["chunk_prompt"], received.embeds)
+        return
     assert len(rated) == len(run.values["idea_rows"])
     assert received.embeds.shape[1] == received.token_tags.numel() == run.values["idea_rows"][-1][1]
     assert torch.equal(received.embeds, run.values["steered_prompt"])
@@ -899,7 +905,7 @@ def test_shortcut_paths_reach_h3_and_rating_record(monkeypatch, tmp_path):
 def test_prompt_cues_reach_actions_and_weather_before_any_chain(reader, monkeypatch, tmp_path):
     from client import taste
     from core import shortcuts
-    from engine.modules.attention_steering import client
+    from engine.modules.ideas import client
 
     monkeypatch.setattr(taste, "ROOT", tmp_path / "taste")
     texts = ["Two people are standing. They are hugging each other.", "An umbrella. Soundscape: rain.",
@@ -907,7 +913,7 @@ def test_prompt_cues_reach_actions_and_weather_before_any_chain(reader, monkeypa
     monkeypatch.setattr(shortcuts, "listing", lambda: [shortcuts.Shortcut(replacements=texts)])
     prompt = "They are standing under an umbrella."
     request = SimpleNamespace(taste=taste.Handle("test"), prompt=prompt, cond=None, note=lambda _: None,
-                              settings={"ideas_only": True, "full_dictionary": True})
+                              settings={"full_dictionary": True})
     plan = client.prepare(request)[0]["ideas"]
     held = associations.memory(*reader)
     held._forget()
@@ -953,12 +959,12 @@ def test_sentence_is_one_idea_from_shortcut_to_conditioning_and_rating(reader, m
 
 
 def test_all_24_ideas_keep_region_credit_and_older_clips_still_work():
-    from engine.modules.attention_steering import correction
+    from engine.modules.ideas import server
     assert idea_votes.ROOM == 24
     q, k = torch.zeros(2, 1, 1, 40, 4)
     q[0, 0, 29, 0] = k[0, 0, 23, 0] = 2.
     saved = {}
-    correction.looked_at(q, k, (0, 24), (24, 40), (1, 8, 8), [(i, i + 1) for i in range(24)], saved)
+    server.looked_at(q, k, (0, 24), (24, 40), (1, 8, 8), [(i, i + 1) for i in range(24)], saved)
     seen = saved["ideas_at_v1"].numpy()
     for size in (16, 24):
         ideas = [(i + 1, "action") for i in range(size)]

@@ -69,8 +69,8 @@ def select(rows, pair, gains, feedback, *, approved=None):
         key = d.get("match_v1")
         if getattr(key, "shape", None) == (16,) and key.dtype == np.uint8:
             # Same noise and prompt can still have different added ideas or action orders.
-            # Include the recorded draw so this works for already rated clips too.
-            ideas = tuple(d[name].tobytes() for name in ("ideas_v1", "ideas_v2", "order_v1") if name in d)
+            # Later clips have them in match_v1, older ones a digest of their draw.
+            ideas = tuple(d[name].tobytes() for name in ("ideas_had_v1",) if name in d)
             groups[key.tobytes(), ideas].append((examples[-1], label))
     if len(labels) < 2:
         return pair, PHASES[0], False, 0

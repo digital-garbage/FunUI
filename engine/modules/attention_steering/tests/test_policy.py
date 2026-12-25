@@ -110,10 +110,9 @@ def test_contrasts_require_same_ideas_in_same_order():
     def contrasts():
         return policy.select(rows, (.06, .03), [1.] * 36, client.feedback)[-1]
 
-    ideas = np.array([[11, 2], [12, 2]])
-    rows[0]["rows"]["ideas_v2"] = ideas
+    rows[0]["rows"]["ideas_had_v1"] = np.arange(16, dtype=np.uint8)
     assert contrasts() == 0
-    rows[1]["rows"]["ideas_v2"] = ideas[::-1]
+    rows[1]["rows"]["ideas_had_v1"] = np.arange(16, dtype=np.uint8)[::-1]
     assert contrasts() == 0
-    rows[1]["rows"]["ideas_v2"] = ideas
+    rows[1]["rows"]["ideas_had_v1"] = np.arange(16, dtype=np.uint8)
     assert contrasts() == 1

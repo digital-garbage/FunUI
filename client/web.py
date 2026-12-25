@@ -705,6 +705,10 @@ def build_app(backend: Backend, cache: Optional[Path] = None, key: str = "") -> 
     runs = Runs(temp, lambda: backend.session, broadcast, backend.delivered.add)
     from . import taste, taste_routes
     taste.ROOT = backend.state / "taste"
+    if alone:
+        taste.bring_up_to_date()
+        from engine.modules.shot_camera.client import bring_up_to_date
+        bring_up_to_date()
     taste_routes.register(table, P)
     from . import block_routes
     block_routes.register(table, P)

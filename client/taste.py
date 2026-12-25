@@ -45,6 +45,10 @@ RECENCY_DECAY = 0.9
 MIN_PER_GROUP = 2
 MAX_ROWS = 200
 FOCUS_ROWS = 2000
+DEFAULT = "default"          # the key everything learns under while none is typed
+STEERING, IDEAS = "attention_steering", "ideas"
+IDEA_ROWS = 2000
+MARKED = {STEERING: FOCUS_ROWS, IDEAS: IDEA_ROWS}      # the kinds that learn from marked words and regions, and how many rated rows they keep
 AXES = ("image", "composition")  # legacy single-axis feedback
 ISSUES = {
     "motion": ("missing", "little", "wrong", "excessive"),
@@ -208,16 +212,18 @@ def kind_path(key, kind):
     return _dir(key) / f"{kind}.npz"
 
 
+def _files(key, kind):
+    """All files of a kind: its rated rows, waiting captures, damaged files set aside, and what it keeps of the user's prompts."""
+    folder = _dir(key)
+    return [p for p in folder.iterdir() if p.is_file() and p.name.split(".", 1)[0] == kind and not p.name.endswith(".tmp")] if folder.is_dir() else []
+
+
 def clear_kind(key, kind):
-    """Forget every rated row and the waiting captures of one kind."""
+    """Forget everything one kind keeps under this key. Every Delete in the app that is about one feature ends here."""
     with _LOCK:
-        path = kind_path(key, kind)
-        path.unlink(missing_ok=True)
-        for name in ("phrases", "order", "scenes"):                             # what some kinds keep of the user's prompts
-            path.with_name(f"{kind}.{name}.json").unlink(missing_ok=True)
-        _loaded.pop(path, None)
-        for path in [_pending_path(key, kind), *_dir(key).glob(f"{kind}.*.pending.npz")]:
+        for path in _files(key, kind):
             path.unlink(missing_ok=True)
+        _loaded.pop(kind_path(key, kind), None)
         state = _read_latest()
         runs = state.get("runs", {})
         for pid, entry in list(runs.items()):
@@ -450,7 +456,7 @@ def rate(prompt_id, rating, axis=None, faults=None, marks=None):
                         r["reward"] = REWARD[rating]
                         r.pop("axis", None)
                         r.pop("faults", None)
-                        if path.stem == "attention_steering":
+                        if path.stem in MARKED:
                             save_targets(r)
                         if faults:
                             r["faults"] = faults
@@ -496,8 +502,8 @@ def rate(prompt_id, rating, axis=None, faults=None, marks=None):
                 shared = load(key, kind)
                 data = {**shared, "rows": list(shared.get("rows") or [])}          # a copy: a failed write must not leave a row in the cached one
                 keep = int(pending.get("keep", MAX_ROWS))
-                if kind == "attention_steering":
-                    keep = max(keep, FOCUS_ROWS)  # includes restored legacy captures
+                if kind in MARKED:
+                    keep = max(keep, MARKED[kind])  # includes restored legacy captures
                 if pending.get("only") == "liked" and rating != "liked":
                     # nothing here learns from it, but a changed mind may still like it
                     out.setdefault("skipped", []).append(kind)
@@ -508,13 +514,15 @@ def rate(prompt_id, rating, axis=None, faults=None, marks=None):
                     row["faults"] = faults
                 if axis:
                     row["axis"] = axis
-                if kind == "attention_steering":
+                if kind in MARKED:
                     save_targets(row)
                 data["rows"].append(row)
                 data["rows"] = data["rows"][-keep:]
                 _write(_dir(key) / f"{kind}.npz", data)
                 pending_path.unlink(missing_ok=True)
                 out["recorded"].append(kind)
+                if kind == STEERING:
+                    split_ideas(key, newest=True)             # a clip made before Ideas had a record of its own
         if out["updated"]:
             pass                    # the vote did land, so there is nothing to explain
         elif out.get("frozen") and not out["recorded"]:
@@ -523,6 +531,128 @@ def rate(prompt_id, rating, axis=None, faults=None, marks=None):
             out["why"] = ("this clip's capture was not kept (more runs waited than are kept, or it was "
                           "cleared); nothing was learned")
     return out
+
+
+# Ideas was a part of Attention steering, and without a typed key each model file had a record of its own. What was learned then moves along.
+IDEA_COLUMNS = ("said_v1", "ideas_v2", "ideas_later_v1", "ideas_at_v1", "order_v1")
+BOTH = ("cond", "terms_v1", "terms_k1", "scores_k1")           # what both need to know about a clip
+MODEL_RECORD = re.compile(r"\AH3-focus-[0-9a-f]{20}\Z")
+
+
+def _names(path):
+    """The names of what the rows of a file hold, read without its arrays."""
+    try:
+        with np.load(path, allow_pickle=False) as z:
+            return {n for row in json.loads(str(z["meta"])).get("rows", []) for n in row.get("names", [])}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, EOFError, zipfile.BadZipFile, zlib.error):
+        return set()                       # a damaged file is dealt with where it is read
+
+
+def _joined(older, newer):
+    """The rows of both, a clip that is in both once, no more than are kept."""
+    have = {r["prompt_id"] for r in newer}
+    rows = [r for r in older if r["prompt_id"] not in have] + newer
+    return rows[-max([MAX_ROWS, *(int(r.get("keep") or 0) for r in rows)]):]
+
+
+def split_ideas(key, newest=False):
+    """Give Ideas what Attention steering's rows know about them. `newest`: the row was rated just now. -> how many rows moved."""
+    import hashlib
+    with _LOCK:
+        folder, path = _dir(key), kind_path(key, STEERING)
+        for name in ("phrases", "order", "scenes"):
+            old, new = folder / f"{STEERING}.{name}.json", folder / f"{IDEAS}.{name}.json"
+            if old.is_file():
+                old.unlink() if new.exists() else os.replace(old, new)
+        (folder / f"{STEERING}.words.json").unlink(missing_ok=True)
+        if not path.is_file() or not _names(path) & {*IDEA_COLUMNS, "ideas_v1"}:
+            return 0
+        data, moved, left = _open(path, {"rows": []}), [], []
+        for row in data["rows"]:
+            held = row["rows"]
+            own = {n: held[n] for n in IDEA_COLUMNS if n in held}
+            rest = {n: v for n, v in held.items() if n not in IDEA_COLUMNS and n != "ideas_v1"}
+            if own:
+                moved.append({**row, "keep": IDEA_ROWS, "rows": {**own, **{n: held[n] for n in BOTH if n in held}}})
+            drawn = [np.asarray(held[n]).tobytes() for n in ("ideas_v1", "ideas_v2", "order_v1") if n in held]
+            if drawn:                      # two clips are only compared when they had the same ideas
+                rest["ideas_had_v1"] = np.frombuffer(hashlib.blake2b(b"/".join(drawn), digest_size=16).digest(), dtype=np.uint8)
+            left.append({**row, "rows": rest})
+        have = list(load(key, IDEAS)["rows"])
+        if moved:
+            _write(kind_path(key, IDEAS), {"rows": _joined(have, moved) if newest else _joined(moved, have)})
+        _write(path, {**data, "rows": left})
+        return len(moved)
+
+
+def _joined_json(name, old, new):
+    """Two lists of what a kind keeps of prompts as one, the newer entries last."""
+    if name == "order":
+        seen = {(a, b): n for a, b, n in old}
+        for a, b, n in new:
+            seen[a, b] = max(n, seen.get((a, b), 0))
+        return [[a, b, n] for (a, b), n in seen.items()]
+    have = {tuple(x) for x in new}
+    return [x for x in old if tuple(x) not in have] + new
+
+
+def join_model_records():
+    """Move the records kept for single model files into the default key. A record goes only once everything in it is there. -> how many went."""
+    done = 0
+    with _LOCK:
+        for old in sorted((k for k in keys() if MODEL_RECORD.match(k)), key=lambda k: _dir(k).stat().st_mtime_ns):
+            try:
+                split_ideas(old)
+                _join(old)
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                log.alert("FunUI ratings", f"What was learned for one model file could not be moved to the Taste key {DEFAULT} ({exc}). It stays where it is.")
+                continue
+            done += 1
+    return done
+
+
+def _join(old):
+    folder = _dir(old)
+    _dir(DEFAULT).mkdir(parents=True, exist_ok=True)
+    for path in sorted(folder.glob("*.npz")):
+        kind = path.name.split(".", 1)[0]
+        if path.name.endswith(".pending.npz"):
+            waiting = _open(path, None)
+            if waiting and _PID.match(str(waiting.get("prompt_id"))):
+                _write(_pending_path(DEFAULT, kind, waiting["prompt_id"]), waiting)
+            continue
+        data = _open(path, {"rows": []})
+        have = load(DEFAULT, kind)
+        _write(kind_path(DEFAULT, kind), {**data, **have, "rows": _joined(data["rows"], list(have["rows"]))})
+    for path in folder.glob("*.json"):
+        target = _dir(DEFAULT) / path.name
+        try:
+            old_list, new_list = json.loads(path.read_text(encoding="utf-8")), json.loads(target.read_text(encoding="utf-8")) if target.is_file() else []
+        except ValueError:
+            continue                       # unreadable for its feature too
+        tmp = target.with_suffix(".tmp")
+        tmp.write_text(json.dumps(_joined_json(path.name.split(".")[1], old_list, new_list), ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, target)
+    for path in folder.glob("*.bad*"):         # damaged files that were set aside
+        os.replace(path, _dir(DEFAULT) / f"{path.name}.{old[-6:]}")
+    state = _read_latest()
+    if state:
+        for entry in state.get("runs", {}).values():
+            if old in entry:
+                entry[DEFAULT] = list(dict.fromkeys([*entry.get(DEFAULT, []), *entry.pop(old)]))
+        if state.get("key") == old:
+            state["key"] = DEFAULT
+        _write_latest(state)
+    shutil.rmtree(folder)
+    for path in [p for p in _loaded if p.parent == folder]:
+        _loaded.pop(path)
+
+
+def bring_up_to_date():
+    """Once when the app starts."""
+    join_model_records()
+    for key in keys():
+        split_ideas(key)
 
 
 def counts(key, kind, name=None):
@@ -697,6 +827,7 @@ def import_key(key, zip_path, overwrite=False):
                 os.replace(stage, dest)
                 # Anything waiting to be rated under this name died with the old folder.
                 _forget_key_runs(key)
+                split_ideas(key)                      # a key exported while Ideas was a part of Attention steering
                 return len(infos)
         finally:
             shutil.rmtree(stage, ignore_errors=True)
@@ -748,6 +879,8 @@ class Handle:
 # What each kind of learning is for, for the Files panel. Kinds are written by modules; an unknown kind shows its name.
 KIND_INFO = {
     "attention_steering": ("Attention steering", "Prompt and previous-frame focus tried on rated clips"),
+    "ideas": ("Ideas", "Phrases from your prompts, and which ideas were in liked and disliked clips"),
+    "shot_camera": ("Movement infusion", "Camera moves, views and words your prompts and ratings taught"),
     "attention_bandit": ("Attention explorer", "Which attention changes per depth group were liked or disliked"),
     "output_guidance": ("Taste guidance, finish only", "What the finished clips of liked and disliked runs looked like"),
     "trajectory_guidance": ("Taste guidance", "What each quarter of liked and disliked runs looked like"),
@@ -772,21 +905,25 @@ def key_kinds(key):
     if not folder.is_dir():
         return []
     found = {}
-    for path in folder.glob("*.npz"):
+    for path in folder.iterdir():
         kind = path.name.split(".", 1)[0]
-        if _KIND.match(kind):
+        if path.is_file() and _KIND.match(kind) and not path.name.endswith(".tmp"):
             found[kind] = found.get(kind, 0) + path.stat().st_size
     out = []
     for kind in sorted(found):
         title, hint = KIND_INFO.get(kind, (kind, "Learned from ratings"))
         entry = {"kind": kind, "title": title, "hint": hint, "bytes": found[kind]}
-        if kind == "attention_steering":
+        if kind in MARKED:
             path = kind_path(key, kind)
             if path.is_file():
                 rows = load(key, kind)["rows"]
-                entry.update(file=path.name, fileBytes=path.stat().st_size, ratings=len(rows),
-                             observations=sum("paths_v1" in r["rows"] for r in rows),
-                             trajectories=sum("motion_v1" in r["rows"] for r in rows),
-                             forecasts=sum("forecast_v1" in r["rows"] for r in rows))
+                if not path.is_file():                 # it was damaged, and is set aside now
+                    out.append(entry)
+                    continue
+                entry.update(file=path.name, fileBytes=path.stat().st_size, ratings=len(rows))
+                if kind == STEERING:
+                    entry.update(observations=sum("paths_v1" in r["rows"] for r in rows),
+                                 trajectories=sum("motion_v1" in r["rows"] for r in rows),
+                                 forecasts=sum("forecast_v1" in r["rows"] for r in rows))
         out.append(entry)
     return out

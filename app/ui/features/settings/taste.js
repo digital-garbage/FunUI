@@ -3,7 +3,7 @@
 import { composer as c } from "../../composer/composer.js";
 import { reach } from "../../shell/api.js";
 import { loadState } from "../../shell/load_state.js";
-import { modelRecords } from "../../shell/rating_keys.js";
+import { deleteKey, tasteKey } from "../../shell/rating_keys.js";
 
 const rated = (r) => Boolean(r) && !String(r).startsWith("-");          // "Just forget it" is no rating
 
@@ -31,12 +31,7 @@ export const taste = (app) => function mount() {
     try { keys = (await app.api.tasteKeys()).keys || []; error = ""; } catch (err) { keys = []; error = err.message; }
     draw();
   }
-  const records = modelRecords(app.pipeline), called = (name) => (records.automatic(name) ? records.model(name) || name : name);       // as the list calls it
-  const remove = async (name) => {
-    if (!(await c.modal.dialogue({ title: "Delete refinement key", message: `Delete “${called(name)}” and everything it learned? This cannot be undone.`, tone: "danger", confirmLabel: "Delete" }).result)) return;
-    try { await app.api.deleteTasteKey(name); } catch (err) { tell(err.message); }
-    refresh();
-  };
+  const remove = async (name) => { if (await deleteKey(app, name)) refresh(); };
   const exportKey = async (name) => {         // fetched first, so a refusal is said instead of navigating the page to its JSON
     try {
       const r = await reach(app.api.tasteKeyUrl(name));
@@ -45,7 +40,7 @@ export const taste = (app) => function mount() {
     } catch (err) { tell(err.message); }
   };
   async function bring([file]) {
-    const name = await c.modal.prompt({ title: "Import refinement key", label: "Name", value: file.name.replace(/\.zip$/i, ""), confirmLabel: "Import",
+    const name = await c.modal.prompt({ title: "Import Taste key", label: "Name", value: file.name.replace(/\.zip$/i, ""), confirmLabel: "Import",
       validate: (text) => (/^[A-Za-z0-9][A-Za-z0-9 _.-]{0,63}$/.test(text.trim()) && !/(\.|\.json)$/i.test(text.trim()) ? null : "Use letters, digits, spaces, dots, - and _, up to 64, beginning with a letter or digit and not ending in a dot or .json.") }).result;
     if (!name || !name.trim()) return;
     try {
@@ -80,7 +75,7 @@ export const taste = (app) => function mount() {
       error ? c.banner.warn({ text: `Could not read the keys: ${error}` }) : null,
       keys === null ? loadState("Loading saved keys from the backend…") : null,
       keys && !keys.length && !error ? c.emptyState.default({ icon: "sparkles", title: "No keys yet", hint: "A key appears once you rate a render with learning on." }) : null,
-      ...(keys || []).map((name) => c.settingsRow.default({ label: called(name), hint: records.automatic(name) ? "What your ratings taught for this model file, without a Taste key" : "Taste key: what your ratings taught under this name", control: c.toolbar.default({ items: [
+      ...(keys || []).map((name) => c.settingsRow.default({ label: name, hint: "Taste key: what your ratings taught under this name", control: c.toolbar.default({ items: [
         c.button.sm({ label: "⤓ Export", tone: "ghost", onClick: () => exportKey(name) }),
         c.button.sm({ label: "Delete", tone: "danger", onClick: () => remove(name) })] }) })),
       c.label.section({ text: "This project" }),
@@ -109,8 +104,8 @@ export const taste = (app) => function mount() {
   async function refreshResearch() {
     try {
       // Separately: a failed report must not hide the switch, or the user cannot turn recording off.
-      const state = await app.api.blockInfluence("default").catch((err) => ({ error: err.message }));
-      const four = await app.api.blockInfluenceGroups("default").catch((err) => ({ error: err.message }));
+      const state = await app.api.blockInfluence(tasteKey(app.pipeline)).catch((err) => ({ error: err.message }));
+      const four = await app.api.blockInfluenceGroups(tasteKey(app.pipeline)).catch((err) => ({ error: err.message }));
       influence = { state: state.error ? null : state, four: four.error ? null : four, error: [state.error, four.error].filter(Boolean).join("; ") };
     } catch (err) { influence = { state: null, four: null, error: err.message }; }
     drawResearch();
@@ -119,7 +114,7 @@ export const taste = (app) => function mount() {
     const rows = [c.label.section({ text: "Block influence (research)" })];
     if (influence && influence.error) rows.push(c.banner.warn({ text: `Could not read the recording: ${influence.error}` }));
     // The switch is always here, even when the report could not be read: a failed read must not take away the way to turn recording off.
-    rows.push(c.toggle.default({ label: "Record block influence", hint: "On: each run on a Taste key is measured, and kept once you rate it. Off: nothing is recorded.",
+    rows.push(c.toggle.default({ label: "Record block influence", hint: "On: each run is measured, and kept once you rate it. Off: nothing is recorded.",
       checked: influence && influence.state ? !!influence.state.enabled : false,
       onChange: async (on) => { try { await app.api.setBlockInfluence(on); } catch (err) { tell(err.message); } refreshResearch(); } }));
     if (influence && influence.state) {

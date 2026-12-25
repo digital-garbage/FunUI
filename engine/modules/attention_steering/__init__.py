@@ -1,5 +1,4 @@
-"""Lead H3 toward what was liked: ideas a prompt already lights up in its text reader join the prompt (associations.py), and prompt and
-previous-frame attention are adjusted together in blocks 10 through 45 throughout sampling."""
+"""Lead H3 toward what was liked: prompt and previous-frame attention are adjusted together in blocks 10 through 45 throughout sampling."""
 
 CONTRACT = 2
 ID = "attention_steering"
@@ -25,25 +24,18 @@ def logit_limit(prompt, temporal):
 
 SETTINGS = {
     "enabled": {"type": "bool", "default": False, "label": "Attention steering",
-                "hint": "Adds things, actions, camera moves, looks and sounds that belong with your prompt, and learns from your ratings which kinds to bring back and which to leave out. "
-                        "The worker, including a rented GPU server, normally receives up to 2,048 readable phrases from earlier prompts and enabled shortcuts, even ones you have never used. The log names the ideas added. Your prompt stays as it is. Uses up to 2,000 ratings of the model file or Taste key and gives more weight to similar scenes. "
+                "hint": "Changes how closely the video follows your prompt and the frame before, and learns the amounts from your ratings. "
+                        "Uses up to 2,000 ratings of the Taste key and gives more weight to similar scenes. "
                         "Variability feedback adjusts how widely it explores. Experimental."},
-    "ideas_only": {"type": "bool", "default": False, "label": "Ideas only",
-                   "hint": "Adds the ideas and nothing else: no pull to the prompt or the previous frame, no change to words or marked regions. "
-                           "Ratings still teach which ideas to bring back.", "when": {"enabled": True}},
-    "full_dictionary": {"type": "bool", "default": False, "label": "Ideas dictionary", "ui": "toggleButton",
-                        "on_label": "Full dictionary on", "off_label": "Read full dictionary",
-                        "hint": "From the next generation until switched off, send all eligible phrases from this Taste key and enabled shortcuts to the worker, including a remote one. Wait for all batches before choosing ideas. Large dictionaries take more time and memory.",
-                        "when": {"enabled": True}},
     "force": {"type": "bool", "default": False, "label": "Forced strength",
               "hint": "A test of how far steering can go. Uses the two strengths below instead of what your ratings taught, "
-                      "adds no ideas, and learns nothing from the clip.", "when": {"enabled": True, "ideas_only": False}},
+                      "and learns nothing from the clip.", "when": {"enabled": True}},
     "force_prompt": {"type": "float", "default": 0., "min": -8., "max": 8., "step": .02, "ui": "slider", "label": "Pull to the prompt",
                      "hint": "Above 0 follows the prompt more, below 0 less. Learned steering stays between -0.24 and 0.24.",
-                     "when": {"enabled": True, "ideas_only": False, "force": True}},
+                     "when": {"enabled": True, "force": True}},
     "force_previous": {"type": "float", "default": 0., "min": -8., "max": 8., "step": .02, "ui": "slider", "label": "Pull to the previous frame",
                        "hint": "Above 0 keeps closer to the frame before, below 0 moves away from it. Learned steering stays between -0.24 and 0.24.",
-                       "when": {"enabled": True, "ideas_only": False, "force": True}},
+                       "when": {"enabled": True, "force": True}},
 }
 
 # Both directions can vary independently. Include single-control trials too.

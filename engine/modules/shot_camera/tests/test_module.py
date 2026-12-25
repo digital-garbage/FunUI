@@ -42,7 +42,7 @@ def test_the_memory_is_answered_on_the_persons_computer_not_by_the_backend():
     assert not any("conditioning_shot_camera" in p for _m, p in served)
 
 
-def test_a_run_works_on_the_memory_it_was_sent_with_and_hands_back_what_it_changed(tmp_path):
+def test_a_run_works_on_the_memory_it_was_sent_with_and_hands_back_what_it_changed(tmp_path, monkeypatch):
     from engine.modules.shot_camera import client, memory
     memory.set_path(tmp_path / "local" / "focus_memory.json")
     try:
@@ -56,11 +56,37 @@ def test_a_run_works_on_the_memory_it_was_sent_with_and_hands_back_what_it_chang
         assert [c for c, _a in journal] == ["observe", "record_run"]
         import json, numpy as np
         raw = np.frombuffer(json.dumps(journal).encode(), dtype=np.uint8)
-        client.received("job1", {"journal": raw})
-        mine = memory._read()
-        assert mine["seen"] == {"cat": 1, "dog": 1} and "job1" in mine["runs"]
+        from client import taste
+        monkeypatch.setattr(taste, "ROOT", tmp_path / "taste")
+        client.received("job1", {"journal": raw}, "fox")
+        def mine(key="fox"):
+            with client.memory(key) as held:
+                return held._read()
+        assert mine()["seen"] == {"cat": 1, "dog": 1} and "job1" in mine()["runs"] and mine("default") == {}
+        taste.set_frozen("fox", True)
+        client.received("job2", {"journal": raw}, "fox")
+        client.rate("job1", "liked")
+        assert "rated" not in mine() and "job2" not in mine()["runs"], "a frozen key learns nothing"
+        taste.set_frozen("fox", False)
+        client.rate("job1", "liked")
+        assert mine()["rated"] == {"job1": 1}
+        assert [k["kind"] for k in taste.key_kinds("fox")] == ["shot_camera"]
+        taste.clear_kind("fox", "shot_camera")
+        assert mine() == {}
     finally:
         memory.set_path(None)
+
+
+def test_the_memory_kept_beside_the_keys_moves_into_the_default_one(tmp_path, monkeypatch):
+    from client import taste
+    from engine.modules.shot_camera import client
+    monkeypatch.setattr(taste, "ROOT", tmp_path / "taste")
+    (tmp_path / "shot_camera").mkdir()
+    (tmp_path / "shot_camera" / "focus_memory.json").write_text('{"seen": {"dog": 5}}')
+    client.bring_up_to_date()
+    client.bring_up_to_date()
+    with client.memory("default") as held:
+        assert held._read()["seen"] == {"dog": 5}
 
 
 def test_editor_switch_reaches_prepare_and_normal_log(monkeypatch, caplog):

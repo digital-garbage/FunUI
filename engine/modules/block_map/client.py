@@ -71,7 +71,7 @@ def prepare(run):
     return {"maps": maps(), "profile": enabled()}, {}
 
 
-def received(job_id, arrays):
+def received(job_id, arrays, key=None):
     """A profile run's map is saved here and the switch goes off (one profile per switch); a run that measured nothing says why."""
     got = arrays.get("map")
     if got is not None:

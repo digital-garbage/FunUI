@@ -39,16 +39,19 @@ test("a taste key splits into its kinds, each with what it is for and its own de
   assert.ok([...page.node.querySelectorAll("button")].some((b) => /Delete key/.test(b.textContent)));
 });
 
-test("automatic attention ratings show the actual file and checkpoint without a manual Taste module", async () => {
-  const page = files({
-    hasModule: (id) => id === "attention_steering",
-    pipeline: { activeModules: () => [{ id: "attention_steering", ratingKeys: { "merge.safetensors": "H3-focus-abc" } }] },
-    api: { libraryFiles: async () => ({ dir: "/x", files: [] }), tasteKeys: async () => ({ keys: ["H3-focus-abc"] }),
-      tasteKindsOf: async () => ({ kinds: [{ kind: "attention_steering", title: "Attention steering",
-        file: "attention_steering.npz", fileBytes: 2048, ratings: 15, observations: 13, forecasts: 1, trajectories: 7 }] }) },
-  });
-  await new Promise((r) => setTimeout(r, 0));
-  assert.match(page.node.textContent, /Attention steering ratings.*attention_steering\.npz.*For merge\.safetensors.*15 ratings.*13 observations.*1 prediction.*7 motion records.*2\.0 KB/);
-  assert.doesNotMatch(page.node.textContent, /Taste keys|Delete key/);
-  assert.match(page.node.textContent, /Clear ratings/);
+test("a feature is deleted the same way as in its own panel, and says how many ratings it holds", async () => {
+  const cleared = [], wait = () => new Promise((r) => setTimeout(r, 10));
+  const page = files({ api: { libraryFiles: async () => ({ dir: "/x", files: [] }), tasteKeys: async () => ({ keys: ["default"] }),
+    tasteKindsOf: async () => ({ kinds: [{ kind: "attention_steering", title: "Attention steering", hint: "Focus", bytes: 2048,
+      file: "attention_steering.npz", fileBytes: 2048, ratings: 15, observations: 13, forecasts: 1, trajectories: 7 }] }),
+    clearTasteKind: async (...a) => cleared.push(a) } });
+  document.body.append(page.node);
+  await wait();
+  assert.match(page.node.textContent, /Taste keys.*default.*Attention steering.*15 ratings.*13 observations.*1 prediction.*7 motion records.*2\.0 KB/);
+  [...page.node.querySelectorAll("button")].find((b) => b.textContent.trim() === "Delete").click();
+  await wait();
+  assert.match(document.body.textContent, /everything Attention steering learned under the Taste key “default”/);
+  [...document.querySelectorAll("[role=dialog] button, .cx-modal button")].findLast((b) => b.textContent.trim() === "Delete").click();
+  await wait();
+  assert.deepEqual(cleared, [["default", "attention_steering"]]);
 });

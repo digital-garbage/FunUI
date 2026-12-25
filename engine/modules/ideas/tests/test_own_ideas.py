@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 
 from client import taste
-from engine.modules.attention_steering import client, idea_votes, own_ideas, phrases
+from engine.modules.ideas import client, idea_votes, own_ideas, phrases
 
 FULL = """Subjects: <Subject 1> is a tall woman with a red scarf, <Subject 2> is Marco, a man in a grey coat. Summary: They meet in an old harbor.
 [Shot 1] <Subject 1> opens a wooden box, looks up and smiles at <Subject 2>. The camera slowly circles around <Subject 1>.
@@ -92,11 +92,11 @@ def test_children_are_never_carried_to_another_video():
 def test_the_words_stay_out_of_an_exported_key_and_go_when_it_is_cleared(store, tmp_path):
     import zipfile
     own_ideas.learn(store, "There is a small box.")
-    taste.capture("key", "attention_steering", {"focus": [.01, .01]}, prompt_id="one")
+    taste.capture("key", "ideas", {"ideas_v2": np.zeros((24, 2), np.int64)}, prompt_id="one")
     taste.rate("one", "liked")
     taste.export_key("key", tmp_path / "out.zip")
-    assert zipfile.ZipFile(tmp_path / "out.zip").namelist() == ["attention_steering.npz"]
-    taste.clear_kind("key", "attention_steering")
+    assert zipfile.ZipFile(tmp_path / "out.zip").namelist() == ["ideas.npz"]
+    taste.clear_kind("key", "ideas")
     assert own_ideas.read(store) == []
 
 
@@ -104,7 +104,7 @@ def test_a_rating_also_counts_for_what_the_prompt_said(store):
     run = SimpleNamespace(taste=store, prompt="There is a small box.", cond=None, note=lambda _: None)
     plan, capture = client.prepare(run)
     assert capture["said_v1"].shape == (own_ideas.SAID,) and plan["ideas"]["own"] == [["scene", "a small box"]]      # from the first run on
-    taste.capture("key", "attention_steering", {"focus": [.01, .01], **capture}, prompt_id="one")
+    taste.capture("key", "ideas", {"ideas_v2": np.zeros((24, 2), np.int64), **capture}, prompt_id="one")
     taste.rate("one", "disliked")
     run.prompt = "A dog runs on a beach."
     plan, _ = client.prepare(run)
@@ -130,10 +130,10 @@ def test_missing_words_find_their_piece():
 
 def test_a_rewritten_prompt_fills_the_list_and_leaves_no_text(tmp_path, monkeypatch):
     from client import learning, taste
-    from engine.modules.attention_steering import ID
+    from engine.modules.ideas import ID
     monkeypatch.setattr(taste, "ROOT", tmp_path)
     text = "A paper boat drifts past a rusty pier."
-    captures = {ID: {"focus": learning.pack_array(np.zeros(2, np.float32)), "prompt_text": learning.pack_array(np.frombuffer(text.encode(), np.uint8))}}
+    captures = {ID: {"ideas_v2": learning.pack_array(np.ones((24, 2), np.int64)), "prompt_text": learning.pack_array(np.frombuffer(text.encode(), np.uint8))}}
     learning.finish("job", {"key": "k", "kinds": {ID: (ID, {"said_v1": own_ideas.numbers([])}, {})}, "prompt": "A boat."}, {"captures": captures})
     pieces = own_ideas.read(taste.Handle("k"))
     assert ["scene", "a paper boat"] in pieces
@@ -144,7 +144,7 @@ def test_a_rewritten_prompt_fills_the_list_and_leaves_no_text(tmp_path, monkeypa
 
 def test_with_the_enhancer_on_only_its_text_is_read(tmp_path, monkeypatch):
     from client import learning, taste
-    from engine.modules.attention_steering import ID
+    from engine.modules.ideas import ID
     monkeypatch.setattr(taste, "ROOT", tmp_path)
     def send(on):
         manifest = {"plan": [{"module": "prompt_enhancer"}, {"module": ID}], "inputs": {"prompt": "A paper boat waits."}, "taste": {"key": "k"},
@@ -154,7 +154,7 @@ def test_with_the_enhancer_on_only_its_text_is_read(tmp_path, monkeypatch):
     plan = out["learned"][ID]["ideas"]
     assert plan["own"] == [] and plan["typed"] == "" and own_ideas.read(taste.Handle("k")) == []
     text = "A rusty pier glows."
-    learning.finish("job", pending, {"captures": {ID: {"focus": learning.pack_array(np.zeros(2, np.float32)), "prompt_text": learning.pack_array(np.frombuffer(text.encode(), np.uint8))}}})
+    learning.finish("job", pending, {"captures": {ID: {"ideas_v2": learning.pack_array(np.ones((24, 2), np.int64)), "prompt_text": learning.pack_array(np.frombuffer(text.encode(), np.uint8))}}})
     assert ["scene", "a rusty pier"] in own_ideas.read(taste.Handle("k"))
     assert ["scene", "a paper boat"] in send(False)[0]["learned"][ID]["ideas"]["own"]
 
@@ -171,7 +171,7 @@ def test_the_order_of_actions_is_kept_and_cleared(store):
     order = client.prepare(run)[0]["ideas"]["order"]
     assert [acts[0], acts[1]] in [x[:2] for x in order]
     json.dumps(order)
-    taste.clear_kind("key", "attention_steering")
+    taste.clear_kind("key", "ideas")
     assert own_ideas.order(store) == {} == {k: v for k, v in own_ideas.order(store).items()} and own_ideas.read(store) == []
 
 
@@ -189,7 +189,7 @@ def test_what_a_prompt_mentions_together_is_kept_once_and_cleared(store):
     ideas = client.prepare(run)[0]["ideas"]
     sent = [{phrases.key(ideas["own"][i][1]) for i in s} for s in json.loads(json.dumps(ideas["together"]))]
     assert key[party] in sent and key[office] in sent
-    taste.clear_kind("key", "attention_steering")
+    taste.clear_kind("key", "ideas")
     assert own_ideas.scenes(store) == []
 
 
@@ -222,11 +222,11 @@ def test_worker_gets_a_rotating_subset_without_trimming_local_history(store):
 
 def test_unused_opening_gets_no_word_credit_or_prompt_match(store):
     from client import learning, rating_context
-    from engine.modules.attention_steering import ID
+    from engine.modules.ideas import ID
     original, actual = "A paper boat waits.", "A rusty pier glows."
     _, pending, _ = learning.prepare({"plan": [{"module": ID}], "inputs": {"prompt": original},
-                                      "taste": {"key": "key"}, "settings": {ID: {"ideas_only": True}}})
-    captures = {"focus": np.zeros(2, np.float32), "timed_opening": np.ones(1, np.uint8),
+                                      "taste": {"key": "key"}, "settings": {ID: {}}})
+    captures = {"ideas_v2": np.ones((24, 2), np.int64), "timed_opening": np.ones(1, np.uint8),
                 "prompt_text": np.frombuffer(actual.encode(), np.uint8)}
     learning.finish("timed", pending, {"captures": {ID: {k: learning.pack_array(v) for k, v in captures.items()}}})
     taste.rate("timed", "liked")
@@ -240,12 +240,12 @@ def test_unused_opening_gets_no_word_credit_or_prompt_match(store):
 def test_unused_shortcuts_enter_ideas_without_becoming_rated_history(store, monkeypatch):
     from core import shortcuts
     from client import learning
-    from engine.modules.attention_steering import ID
+    from engine.modules.ideas import ID
     items = [shortcuts.Shortcut(name="label", triggers=["trigger"], replacements=["A paper boat waits.", "Soundscape: soft rain", "thunder"]),
              shortcuts.Shortcut(enabled=False, replacements=["a silver kite"])]
     monkeypatch.setattr(shortcuts, "listing", lambda: items)
     manifest = {"inputs": {"prompt": "Still."}, "plan": [{"module": ID}], "taste": {"key": store.key},
-                "settings": {ID: {"ideas_only": True}}, "seed": 1}
+                "settings": {ID: {}}, "seed": 1}
 
     def plan():
         sent, pending, _ = learning.prepare(manifest)
@@ -286,7 +286,7 @@ def test_full_dictionary_includes_history_and_all_shortcut_groups(store, monkeyp
     own_ideas._file(store).parent.mkdir(parents=True, exist_ok=True)
     own_ideas._write(own_ideas._file(store), history)
     run = SimpleNamespace(taste=store, prompt="Still.", cond=None, note=lambda _: None,
-                          settings={"ideas_only": True, "full_dictionary": True})
+                          settings={"full_dictionary": True})
     plan = client.prepare(run)[0]["ideas"]
     assert plan["full_dictionary"] and plan["own"] == history + [groups[0][0], groups[1][0]]
     run.prompt = "A child waits."
@@ -301,7 +301,7 @@ def test_shortcut_alternatives_stay_separate_in_the_graph(store, monkeypatch):
     assert all(len(s) >= 2 for s in expected) and expected[0].isdisjoint(expected[1])
     for full in (False, True):
         run = SimpleNamespace(taste=store, prompt="Still.", cond=None, note=lambda _: None,
-                              settings={"ideas_only": True, "full_dictionary": full})
+                              settings={"full_dictionary": full})
         ideas = client.prepare(run)[0]["ideas"]
         assert {p for _, p in ideas["own"]} == set.union(*expected)
         assert [{ideas["own"][i][1] for i in scene} for scene in ideas["together"]] == expected
@@ -314,7 +314,7 @@ def test_full_dictionary_keeps_all_links_and_default_shares_budget(store, monkey
     monkeypatch.setattr(shortcuts, "listing", lambda: [shortcuts.Shortcut(replacements=[replacement])])
     for prompt in ("A red balloon floats over a long table.", "A grey cat sleeps on a warm stove."):
         own_ideas.learn(store, prompt)
-    run = SimpleNamespace(taste=store, prompt="Still.", cond=None, note=lambda _: None, settings={"ideas_only": True})
+    run = SimpleNamespace(taste=store, prompt="Still.", cond=None, note=lambda _: None, settings={})
     for full, count in ((False, 2), (True, 3)):
         run.settings["full_dictionary"] = full
         ideas = client.prepare(run)[0]["ideas"]

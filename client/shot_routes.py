@@ -8,19 +8,26 @@ from aiohttp import web
 def register(table, base: str) -> None:
     base = base + "/api/m/conditioning_shot_camera"
 
-    def memory():
-        from engine.modules.shot_camera import client as part
-        return part.memory()
+    from engine.modules.shot_camera import client as part
+    from . import taste
+
+    def key_of(req):
+        return str(req.rel_url.query.get("key") or "").strip() or taste.DEFAULT
 
     @table.get(base + "/memory")
-    async def _memory(_req):
-        return web.json_response(memory().summary())
+    async def _memory(req):
+        try:
+            with part.memory(key_of(req)) as memory:
+                return web.json_response(memory.summary())
+        except ValueError as exc:
+            return web.json_response({"why": str(exc)}, status=400)
 
     @table.post(base + "/forget")
     async def _forget(req):
         try:
             body = await req.json()
-            gone = memory().forget(body.get("kind"), body.get("name"))
+            with part.memory(key_of(req)) as memory:
+                gone = memory.forget(body.get("kind"), body.get("name"))
         except (ValueError, AttributeError, TypeError) as exc:
             return web.json_response({"why": str(exc)}, status=400)
         return web.json_response({"forgotten": gone})
@@ -33,7 +40,7 @@ def register(table, base: str) -> None:
             faults = body.get("faults")
             if faults is not None and (not valid_faults(faults) or body["rating"] != "disliked" or body.get("axis")):
                 raise ValueError("Invalid detailed camera rating")
-            await asyncio.to_thread(memory().on_rating, str(body["job"]), body["rating"], body.get("axis"), faults)
+            await asyncio.to_thread(part.rate, str(body["job"]), body["rating"], body.get("axis"), faults)
         except (KeyError, ValueError, TypeError) as exc:
             return web.json_response({"why": str(exc)}, status=400)
         return web.json_response({"ok": True})

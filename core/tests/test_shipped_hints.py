@@ -91,7 +91,7 @@ def test_no_long_dashes_in_texts_and_code():
     import subprocess
     root = Path(__file__).resolve().parents[2]
     names = subprocess.run(["git", "ls-files", "-co", "--exclude-standard"], cwd=root, capture_output=True, text=True).stdout.split("\n")
-    texts = [n for n in names if n.endswith((".py", ".js", ".md", ".css", ".html", ".sh")) and not n.startswith("engine/modules/attention_steering/")]          # that one reads such dashes in prompts
+    texts = [n for n in names if n.endswith((".py", ".js", ".md", ".css", ".html", ".sh")) and not n.startswith("engine/modules/ideas/")]          # that one reads such dashes in prompts
     if not texts:
         pytest.skip("not a git checkout")
     found = [n for n in texts if (root / n).is_file() and set((root / n).read_text(encoding="utf-8", errors="ignore")) & {chr(0x2013), chr(0x2014)}]

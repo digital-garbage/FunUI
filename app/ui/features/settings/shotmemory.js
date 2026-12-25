@@ -1,4 +1,5 @@
 // Movement infusion memory: the words and views the camera has learned from your prompts and ratings, to read and forget.
+import { deleteKind, tasteKey } from "../../shell/rating_keys.js";
 import { composer as c } from "../../composer/composer.js";
 
 export const shotMemory = (app) => function mount() {
@@ -6,13 +7,13 @@ export const shotMemory = (app) => function mount() {
   let data = null, error = "";
 
   async function refresh() {
-    try { data = await app.api.shotMemory(); error = ""; } catch (err) { data = null; error = err.message; }
+    try { data = await app.api.shotMemory(tasteKey(app.pipeline)); error = ""; } catch (err) { data = null; error = err.message; }
     draw();
   }
   async function forget(kind, name) {
-    const what = kind === "all" ? "everything the camera has learned" : `“${name}”`;
-    if (!(await c.modal.dialogue({ title: "Forget", message: `Forget ${what}? This cannot be undone.`, tone: "danger", confirmLabel: "Forget" }).result)) return;
-    try { await app.api.forgetShotMemory(kind, name); } catch (err) { c.toast.warn({ text: err.message }); }
+    if (kind === "all") { if (await deleteKind(app, tasteKey(app.pipeline), "shot_camera", "Movement infusion")) refresh(); return; }
+    if (!(await c.modal.dialogue({ title: "Forget", message: `Forget “${name}”? This cannot be undone.`, tone: "danger", confirmLabel: "Forget" }).result)) return;
+    try { await app.api.forgetShotMemory(kind, name, tasteKey(app.pipeline)); } catch (err) { c.toast.warn({ text: err.message }); }
     refresh();
   }
   const row = (label, hint, kind, name) => c.settingsRow.default({ label, hint, control: c.button.sm({ label: "Forget", tone: "danger", onClick: () => forget(kind, name) }) });

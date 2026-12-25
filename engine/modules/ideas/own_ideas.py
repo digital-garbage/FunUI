@@ -348,7 +348,7 @@ def digest(text):
 
 def _file(taste):
     from client import taste as store
-    return store._dir(taste.key) / "attention_steering.phrases.json"
+    return store._dir(taste.key) / "ideas.phrases.json"
 
 
 def read(taste):
@@ -368,7 +368,7 @@ def pairs(keys):
 def order(taste):
     """{(number, number): in how many prompts the first action came before the second}, at most OFTEN."""
     try:
-        return {(int(a), int(b)): int(n) for a, b, n in json.loads(_file(taste).with_name("attention_steering.order.json").read_text(encoding="utf-8"))}
+        return {(int(a), int(b)): int(n) for a, b, n in json.loads(_file(taste).with_name("ideas.order.json").read_text(encoding="utf-8"))}
     except (OSError, ValueError, TypeError):
         return {}
 
@@ -376,7 +376,7 @@ def order(taste):
 def scenes(taste):
     """The phrase numbers of each prompt, the latest last: what was mentioned together."""
     try:
-        return [[int(k) for k in s] for s in json.loads(_file(taste).with_name("attention_steering.scenes.json").read_text(encoding="utf-8"))]
+        return [[int(k) for k in s] for s in json.loads(_file(taste).with_name("ideas.scenes.json").read_text(encoding="utf-8"))]
     except (OSError, ValueError, TypeError):
         return []
 
@@ -404,15 +404,14 @@ def learn(taste, prompt):
         path = _file(taste)
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.with_name("attention_steering.words.json").unlink(missing_ok=True)          # cut by older rules, some of them half phrases
             _write(path, others + [list(x) for x in own])
             found = pairs([phrases.key(p) for k, p in own if k == "action" and not p.endswith(".")])
             if found:
                 known = order(taste)
                 known.update({x: min(OFTEN, known.get(x, 0) + 1) for x in found})
-                _write(path.with_name("attention_steering.order.json"), [[a, b, n] for (a, b), n in known.items()])
+                _write(path.with_name("ideas.order.json"), [[a, b, n] for (a, b), n in known.items()])
             if not about_children(prompt):
-                _write(path.with_name("attention_steering.scenes.json"), with_scene(scenes(taste), [phrases.key(p) for _, p in own]))
+                _write(path.with_name("ideas.scenes.json"), with_scene(scenes(taste), [phrases.key(p) for _, p in own]))
         except OSError as exc:                                                 # the run is worth more than its pieces
             log.warning("could not keep the phrases of this prompt: %s", exc)
     return others, own

@@ -1850,3 +1850,21 @@ def test_every_picked_module_file_is_found_again_when_its_twin_comes_or_goes():
             assert stations._listed_names({key: "a/x.safetensors"}, decl, {"models": [alone]}) == {key: "x.safetensors"}
             assert stations._listed_names({key: "x.safetensors"}, decl, {"models": [mine, twin]}) == {key: "x.safetensors"}
     assert seen > 5
+
+
+@pytest.mark.parametrize("old, steering, ideas", [
+    ({"enabled": True, "ideas_only": False, "full_dictionary": True}, True, True),
+    ({"enabled": True, "ideas_only": True, "force": True}, False, True),
+    ({"enabled": True, "force": True}, True, False),
+    ({"enabled": False, "ideas_only": True}, False, False)])
+def test_a_project_from_before_ideas_had_a_switch_keeps_working_the_same(old, steering, ideas):
+    import json
+    def slots(tree):
+        return [{"id": "settings", "node": stations.SETTINGS, "inputs": {"settings": json.dumps(tree)}}]
+    now = stations.tree_of(stations.regroup(slots({"attention_steering": old, "_off": {"modules": ["attention_steering"]}}), {}))
+    assert now["attention_steering"]["enabled"] is steering and now["ideas"]["enabled"] is ideas
+    assert now["ideas"]["full_dictionary"] is old.get("full_dictionary", False) and now["_off"]["modules"] == ["attention_steering", "ideas"]
+    assert "ideas_only" not in now["attention_steering"]
+    assert stations.tree_of(stations.regroup(slots(now), {})) == now
+    new = {"attention_steering": {"enabled": True}, "ideas": {"enabled": False}}
+    assert stations.tree_of(stations.regroup(slots(new), {})) == new

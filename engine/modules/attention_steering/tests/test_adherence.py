@@ -6,7 +6,7 @@ import torch
 
 from backend.hooks import RunHooks
 from client import taste
-from engine.modules.attention_steering import ID, adherence, correction, idea_votes, server
+from engine.modules.attention_steering import ID, adherence, correction, server
 
 
 def test_rating_marks_are_reversible(tmp_path, monkeypatch):
@@ -115,51 +115,6 @@ def test_marked_words_reach_next_plan_after_reload_and_rerating(tmp_path, monkey
     assert [idx for key, idx in spans if key in targets] == [[1]]
     assert save("missing", {"clear": True}) == {"words": 0, "region": False}
     assert "correction" not in plan()
-
-
-@pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16])
-def test_where_the_video_looks_at_an_idea_is_recorded(dtype):
-    q, k = torch.zeros(2, 1, 2, 38, 8, dtype=dtype)
-    k[:, :, 4, 0] = 1.                                       # the second idea
-    q[:, :, 6 + 5, 0] = q[:, :, 6 + 16 + 5, 0] = 2.          # one place in both frames
-    saved = {}
-    correction.looked_at(q, k, (0, 6), (6, 38), (2, 8, 8), [(2, 4), (4, 6)], saved)
-    seen = saved["ideas_at_v1"]
-    assert seen.shape == (idea_votes.ROOM, 16) and seen[1].argmax() == 5 and int((seen != 0).sum()) == 1
-    correction.looked_at(q, k, (0, 6), (6, 38), (2, 8, 8), [(2, 9)], untouched := {})
-    assert not untouched
-
-
-def test_ideas_only_leaves_everything_else_alone(monkeypatch):
-    from engine.modules.attention_steering import associations
-    hooks = RunHooks()
-    hooks.state.steps, hooks.state.step = 3, 1
-    key = taste._marks({"adherence": "missing"}, {"words": "kite"})["words"]
-    values = dict(spoken="Blue kite", text_tags=torch.tensor([0, 1, 1]), prompt=torch.randn(1, 3, 32), prompt_offsets=lambda: (1, [(0, 4), (4, 9)]))
-    seen, saved, notes = [], {}, []
-    monkeypatch.setattr(associations, "add", lambda run: seen.append(run.learned) or run.values.update(idea_rows=[(2, 3)]) or [7])
-    learned = {"prompt": .2, "temporal": .2, "gains": [1.5]*36, "correction": dict(words=key, cell=5, direction=[1.]+[0.]*31), "recipes": {"0/0": [.1, .1]},
-               "ideas": {"clips": 1}}
-    run = SimpleNamespace(hooks=hooks, learned=learned, values=values, settings={"enabled": True, "ideas_only": True, "force": True, "force_prompt": 8.},
-                          capture=saved.__setitem__, note=notes.append)
-    server.sample(run)
-    attend = hooks.wrap("attention", lambda q, k, v, info: (q, k, v))
-    layout = SimpleNamespace(signature=(3, 2, 8, 8, 0), segments=[(0, 3, "text"), (3, 35, "video")])
-    given = torch.randn(3, 1, 2, 35, 32)
-    for block in (10, 25, 45):
-        assert all(torch.equal(a, b) for a, b in zip(attend(*given, {"block_index": block, "layout": layout}), given))
-    hooks.stepper()["step_after"][0](2, None, None)
-    assert seen[0]["ideas"] == {"clips": 1} and "steered_prompt" not in values
-    assert saved["focus"].tolist() == [0., 0.] and saved["ideas_at_v1"][0].any()          # rated like any other clip, and marks still find the idea
-    assert "only the added ideas" in notes[-1]
-
-
-def test_ideas_only_sends_only_ideas(tmp_path, monkeypatch):
-    from engine.modules.attention_steering import client
-    monkeypatch.setattr(taste, "ROOT", tmp_path)
-    run = SimpleNamespace(taste=taste.Handle("k"), prompt="A paper boat waits.", cond=None, note=lambda _: None, settings={"ideas_only": True, "force": True})
-    plan, capture = client.prepare(run)
-    assert list(plan) == ["ideas"] and "said_v1" in capture
 
 
 def test_missing_ratings_tighten_the_pull_to_the_prompt(tmp_path, monkeypatch):

@@ -1,17 +1,21 @@
-// The names ratings are learned under: a Taste key the person typed, or a record of its own for each model file.
+// The Taste key ratings are learned under, and the one way to delete what was learned, wherever the button stands.
+import { composer as c } from "../composer/composer.js";
 
-/** The Taste key of the open project, "" when none is typed. */
-export const typedKey = (ps) => String(((ps.currentValues() || {}).taste || {}).key || "").trim();
+/** The Taste key of the open project: the one typed in the settings, else "default". */
+export const tasteKey = (ps) => String(((ps?.currentValues?.() || {}).taste || {}).key || "").trim() || "default";
 
-/** Whether a feature that is switched on learns under a typed Taste key only. */
-export function needsKey(ps) {
-  const values = ps.currentValues() || {};
-  return ps.activeModules().some((m) => m.needs_key && (values[m.id] || {}).enabled === true && ps.useful(m));
+async function gone(title, message, work) {
+  if (!(await c.modal.dialogue({ title, message: `${message} This cannot be undone.`, tone: "danger", confirmLabel: "Delete" }).result)) return false;
+  try { await work(); } catch (err) { c.toast.warn({ text: err.message }); return false; }
+  return true;
 }
 
-/** -> { automatic(key), model(key) }: whether a key is a model file's own record, and which file that is ("" when the file is not here). */
-export function modelRecords(ps) {
-  const files = ps?.activeModules?.().find((m) => m.id === "attention_steering")?.ratingKeys || {};
-  const model = (key) => Object.keys(files).find((name) => files[name] === key) || "";
-  return { model, automatic: (key) => /^H3-focus-[a-f0-9]{20}$/.test(key) || Boolean(model(key)) };
-}
+/** Deletes what one feature learned under one key, after asking. -> whether it is gone. */
+export const deleteKind = (app, key, kind, title) => gone("Delete what was learned?",
+  `Forget everything ${title} learned under the Taste key “${key}”, in all projects on this computer? The key's other learning and your scene ratings stay.`,
+  () => app.api.clearTasteKind(key, kind));
+
+/** Deletes a whole key, after asking. -> whether it is gone. */
+export const deleteKey = (app, key) => gone("Delete Taste key?",
+  `Forget everything all features learned under “${key}”, in all projects on this computer? Your scene ratings stay.`,
+  () => app.api.deleteTasteKey(key));

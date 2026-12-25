@@ -102,9 +102,11 @@ def match(run):
     # Keep the exact layout draw, other modules and conditioning edits fixed.
     config = dict(manifest)
     config["learned"] = {k: v for k, v in (manifest.get("learned") or {}).items()
-                         if k not in ("attention_steering", "shot_camera")}
+                         if k not in ("attention_steering", "shot_camera", "ideas")}
     payload = [config, values.get("spoken"), values.get("camera_key"), values.get("layout_key"),
                (run.learned or {}).get("directions"), (run.learned or {}).get("correction")]
+    if values.get("ideas_added"):                        # what was drawn, not the votes it was drawn with
+        payload.append(values["ideas_added"])
     try:
         raw = json.dumps(payload, sort_keys=True, allow_nan=False).encode()
     except (TypeError, ValueError):

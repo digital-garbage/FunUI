@@ -1,7 +1,7 @@
 // "Sampler": the pipeline's steps, sampler and scheduler (the inputs its preset marks as sampling) and Engine ▸ Sampling's
 // settings, one click away in a thin window over the timeline. Same pipeline and values tree as those pages, so they cannot
 // disagree. Absent when the pipeline marks no sampling input and no module has a sampling setting.
-import { typedKey } from "../../shell/rating_keys.js";
+import { deleteKind, tasteKey } from "../../shell/rating_keys.js";
 import { offer } from "../../shell/actions.js";
 import { composer as c } from "../../composer/composer.js";
 import { seedMode, settingRow, settingsShown, stepsNote } from "../settings/field.js";
@@ -93,22 +93,11 @@ export default {
       const moduleRows = (m) => {
         const controls = settingsShown(values, m.id, m.settings)
           .map(([name, spec]) => settingRow(m.id, name, spec, values, change));
-        if (m.id === "attention_steering" || m.id === "shot_memory") {
-          const title = m.id === "shot_memory" ? "Shot memory" : "Attention steering";
-          const model = (ps.slots() || []).find((s) => s.id === "model")?.inputs?.denoiser;
-          const typed = typedKey(ps), key = typed || m.ratingKeys?.[model], where = typed ? `the Taste key “${typed}”` : `“${model}”`;
-          const reset = c.button.sm({ icon: "trash", label: "Delete stored ratings", tone: "danger",
-            disabled: !key, title: key ? `Forgets what ${title} learned for ${where}` : "Select a model first",
-            onClick: async () => {
-              if (!key || !(await c.modal.dialogue({ title: "Delete stored ratings?",
-                message: `Forget ${title} ratings and pending examples for ${where} across all projects on this computer? Scene ratings and everything else learned stay unchanged. This cannot be undone.`,
-                tone: "danger", confirmLabel: "Delete" }).result)) return;
-              try {
-                await app.api.clearTasteKind(key, m.id);
-                c.toast.info({ text: `${title} will start fresh for ${where}.` });
-              } catch (err) { c.toast.warn({ text: err.message }); }
-            } });
-          controls.push(c.toolbar.default({ items: [reset], label: `${title} ratings` }));
+        if (m.kind) {
+          const title = m.title || m.id, key = tasteKey(ps);
+          controls.push(c.toolbar.default({ label: `${title} ratings`, items: [c.button.sm({ icon: "trash", label: "Delete stored ratings", tone: "danger",
+            title: `Forgets what ${title} learned under the Taste key “${key}”`,
+            onClick: async () => { if (await deleteKind(app, key, m.kind, title)) c.toast.info({ text: `${title} will start fresh under “${key}”.` }); } })] }));
         }
         return controls;
       };

@@ -353,27 +353,22 @@ def test_replacing_a_frozen_key_leaves_it_frozen(tmp_path):
     assert store.is_frozen("fox") and store.counts("fox", "reins") == (1, 0)
 
 
-def test_a_named_key_is_what_every_learner_uses_and_without_one_only_those_with_a_record_per_model_run():
+def test_every_learner_uses_the_typed_key_or_the_default_one():
     from client import learning
-    from engine.modules.attention_steering.client import automatic_key
     def job(**chosen):
-        on = ("attention_steering", "trajectory_guidance")
+        on = ("attention_steering", "ideas", "trajectory_guidance", "shot_memory")
         return {"model": {"files": {"denoiser": {"sha256": "a" * 64}}}, "inputs": {"prompt": "a fox"}, "plan": [{"module": m} for m in on],
                 "settings": {m: {} for m in on}, **({"taste": chosen} if chosen else {})}
 
-    sent, pending, _ = learning.prepare(job(key="fox", freeze=False))
-    assert [s["module"] for s in sent["plan"]] == ["attention_steering", "trajectory_guidance"]
-    assert pending["key"] == "fox" and "module_keys" not in pending
-
-    sent, pending, notes = learning.prepare(job())
-    own = automatic_key(job())
-    assert [s["module"] for s in sent["plan"]] == ["attention_steering"] and any("Taste key" in n for n in notes)
-    assert pending["key"] is None and pending["module_keys"] == {"attention_steering": own}
+    for chosen, key in ((dict(key="fox", freeze=False), "fox"), ({}, "default")):
+        sent, pending, notes = learning.prepare(job(**chosen))
+        assert len(sent["plan"]) == 4 and pending["key"] == key and not any("set a Taste key" in n for n in notes)
+        assert store.keys() == sorted({"fox", key}), "no key is made that nobody typed, but the default one"
 
     learning.prepare(job(key="", freeze=True))
-    assert store.is_frozen(own) and not store.is_frozen("fox"), "Freeze also stops what is learned for the model file"
+    assert store.is_frozen("default") and not store.is_frozen("fox")
     learning.prepare(job())
-    assert not store.is_frozen(own)
+    assert not store.is_frozen("default")
 
 
 def test_the_list_of_waiting_runs_is_written_whole(tmp_path, monkeypatch):
@@ -389,3 +384,84 @@ def test_the_list_of_waiting_runs_is_written_whole(tmp_path, monkeypatch):
     with pytest.raises(OSError):
         taste._write_latest({"runs": {"b": {}}})
     assert taste._read_latest() == {"runs": {"a": {}}}
+
+
+def _old_clip(i, ideas=True):
+    """What Attention steering kept beside a clip while Ideas was a part of it."""
+    row = {"focus": np.array([.03, .03], np.float32), "cond": np.full(4, i, np.float16), "terms_v1": np.arange(256, dtype=np.uint64)}
+    if ideas:
+        drawn = np.zeros((24, 2), np.int64)
+        drawn[0] = 7, 1
+        row.update(said_v1=np.arange(48, dtype=np.int64), ideas_v2=drawn, terms_k1=np.zeros(64, np.int64), scores_k1=np.zeros(64, np.float32))
+    return row
+
+
+def test_what_ideas_learned_moves_out_of_attention_steering(tmp_path):
+    import json
+    for i in range(3):
+        store.capture("fox", "attention_steering", _old_clip(i, i < 2), prompt_id=f"p{i}")
+        store.rate(f"p{i}", "disliked", faults={"adherence": "missing"}, marks={"words": "kite"})
+        if i == 0:                                                # already split by the rating: put it back the old way
+            assert store.counts("fox", "ideas") == (0, 1)
+    rows = store.load("fox", "ideas")["rows"]
+    assert [r["prompt_id"] for r in rows] == ["p0", "p1"] and all(r["marks"]["words"] and r["keep"] == store.IDEA_ROWS for r in rows)
+    assert set(rows[0]["rows"]) == {"said_v1", "ideas_v2", "cond", "terms_v1", "terms_k1", "scores_k1"}
+    left = store.load("fox", "attention_steering")["rows"]
+    assert len(left) == 3 and set(left[0]["rows"]) == {"focus", "cond", "terms_v1", "terms_k1", "scores_k1", "ideas_had_v1"} and "ideas_had_v1" not in left[2]["rows"]
+    assert store.split_ideas("fox") == 0
+
+    folder = store._dir("fox")
+    (folder / "attention_steering.phrases.json").write_text(json.dumps([["scene", "a kite"]]))
+    store.bring_up_to_date()
+    assert json.loads((folder / "ideas.phrases.json").read_text()) == [["scene", "a kite"]]
+    store.rate("p1", "liked")
+    assert store.counts("fox", "ideas") == (1, 1) and store.counts("fox", "attention_steering") == (1, 2)
+    store.clear_kind("fox", "ideas")
+    store.bring_up_to_date()
+    assert [k["kind"] for k in store.key_kinds("fox")] == ["attention_steering"], "deleted ideas do not come back"
+
+
+def test_records_of_single_model_files_join_the_default_key(tmp_path):
+    import json
+    old, other = "H3-focus-" + "a" * 20, "H3-focus-" + "b" * 20
+    for key, names in ((old, ("p0", "p1")), (other, ("p2",)), ("default", ("p3",)), ("fox", ("p4",))):
+        for name in names:
+            store.capture(key, "attention_steering", _old_clip(1), prompt_id=name)
+            store.capture(key, "shot_memory", {"grid": np.zeros(3, np.float32)}, prompt_id=name)
+            store.rate(name, "liked")
+        (store._dir(key) / "ideas.phrases.json").write_text(json.dumps([["scene", "a kite"], ["scene", f"a {key[-1]}"]]))
+        (store._dir(key) / "ideas.order.json").write_text(json.dumps([[1, 2, 1]]))
+    store.capture(old, "attention_steering", _old_clip(5), prompt_id="waits")
+    store.bring_up_to_date()
+    store.bring_up_to_date()
+    assert store.keys() == ["default", "fox"]
+    for kind in ("attention_steering", "ideas", "shot_memory"):
+        ids = [r["prompt_id"] for r in store.load("default", kind)["rows"]]
+        assert sorted(ids) == ["p0", "p1", "p2", "p3"] and ids[-1] == "p3", kind
+    assert [p for _, p in json.loads((store._dir("default") / "ideas.phrases.json").read_text())][-2:] == ["a kite", "a t"]
+    assert json.loads((store._dir("default") / "ideas.order.json").read_text()) == [[1, 2, 1]]
+    assert store.rate("waits", "liked")["recorded"] == ["attention_steering"], "a clip made before the move can still be rated"
+    assert "waits" in [r["prompt_id"] for r in store.load("default", "ideas")["rows"]]
+
+
+def test_a_record_that_cannot_be_moved_stays(tmp_path, monkeypatch):
+    old = "H3-focus-" + "a" * 20
+    store.capture(old, "attention_steering", _old_clip(1, False), prompt_id="p")
+    store.rate("p", "liked")
+    def full(*_):
+        raise OSError("disk full")
+    with monkeypatch.context() as m:
+        m.setattr(store, "_write", full)
+        assert store.join_model_records() == 0
+    assert store.counts(old, "attention_steering") == (1, 0)
+    assert store.join_model_records() == 1 and store.counts("default", "attention_steering") == (1, 0)
+
+
+def test_a_delete_takes_every_file_of_the_feature_and_no_other(tmp_path):
+    folder = store._dir("fox")
+    folder.mkdir(parents=True)
+    for name in ("ideas.npz", "ideas.npz.bad", "ideas.phrases.json", "ideas.scenes.json", "ideas.p1.pending.npz", "ideas_two.npz", "shot_memory.npz"):
+        (folder / name).write_bytes(b"x")
+    assert {k["kind"]: k["bytes"] for k in store.key_kinds("fox") if k["kind"] != "ideas"} == {"ideas_two": 1, "shot_memory": 1}
+    store.clear_kind("fox", "ideas")
+    assert sorted(p.name for p in folder.iterdir()) == ["ideas_two.npz", "shot_memory.npz"]

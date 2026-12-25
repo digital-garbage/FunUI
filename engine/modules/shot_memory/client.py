@@ -6,7 +6,6 @@ import random
 import numpy as np
 
 from client import learning, rating_context
-from engine.modules.attention_steering.client import automatic_key as automatic_key
 
 REQUIRED_CAPTURE = "coarse"
 

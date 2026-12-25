@@ -22,16 +22,14 @@ def test_toggle_ratings_and_reset(tmp_path, monkeypatch):
             "modules": sorted(modules), "models": [{"name": n, "kind": k, "sha256": c * 64} for n, k, c in
             (("dit", "denoiser", "b"), ("te", "text_encoder", "c"), ("vv", "vae", "d"))]}
     ui = next(m for m in stations.ui_manifest(caps)["modules"] if m["id"] == ID)
-    assert ui["learns"] and ui["category"] == "sampling" and list(ui["settings"]) == ["enabled", "ideas_only", "full_dictionary", "force", "force_prompt", "force_previous"]
-    button = ui["settings"]["full_dictionary"]
-    assert button["ui"] == "toggleButton" and button["default"] is False and button["off_label"] == "Read full dictionary"
-    key = ui["ratingKeys"]["dit"]
+    assert ui["learns"] and ui["category"] == "sampling" and list(ui["settings"]) == ["enabled", "force", "force_prompt", "force_previous"]
+    key = taste.DEFAULT
     slots = stations.slots_for("h3", caps)
     slots, _ = stations.apply_inputs(slots, {"prompt": {"text": "test"}})
     assert ID not in [s["module"] for s in stations.plan(slots, caps)["prompt"]["plan"]]
     next(s for s in slots if s.get("hidden"))["inputs"]["settings"] = json.dumps({ID: {"enabled": True}})
     manifest = stations.plan(slots, caps)["prompt"]
-    assert "taste" not in manifest and client.automatic_key(manifest) == key
+    assert "taste" not in manifest
     sent, pending, _ = learning.prepare(manifest)
     assert sent["learned"][ID] == dict(zip(("prompt", "temporal"), START))
     job, hooks = Stations(sent, modules), RunHooks()
@@ -203,8 +201,8 @@ def test_predictions_learn_only_executed_paths_and_ignore_old_records():
 def test_forecast_lives_with_ratings_and_clears_with_them(tmp_path, monkeypatch):
     import numpy as np
     monkeypatch.setattr(taste, "ROOT", tmp_path)
-    key = client.key_for("test")
-    pending = {"module_keys": {ID: key}, "kinds": {ID: (ID, {}, {})}}
+    key = "test"
+    pending = {"key": key, "kinds": {ID: (ID, {}, {})}}
     for i in range(13):
         name = f"clip{i}"
         data = {"paths_v1": learning.pack_array(np.full((13, 12), i % 2, np.float32)),

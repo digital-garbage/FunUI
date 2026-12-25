@@ -4,8 +4,7 @@ A feature module (SIDE "both" opens the Taste key; a "server" one may also have 
 is sent, `prepare` reads the Taste key's ratings and returns (learned, capture): `learned` goes into the job
 request under `learned.<module>` (the server applies exactly that), `capture` waits here. When the job
 finishes, the server's own captures for that module are added and the whole record waits for a rating
-under the Taste key (client/taste.py). Without a Taste key a module with an `automatic_key` learns under that one
-(a key made from the model file); any other is taken out of the run, and the Log says why.
+under the Taste key (client/taste.py): the one typed in the settings, or `default` while none is.
 """
 
 import base64
@@ -121,13 +120,11 @@ def prepare(manifest: dict, titles: Optional[Dict[str, str]] = None) -> tuple:
     titles = titles or {}
     notes, pending = [], {"key": None, "kinds": {}, "prompt": (manifest.get("inputs") or {}).get("prompt") or ""}
     chosen = out.pop("taste", None) or {}
-    key = str(chosen.get("key") or "").strip()
-    handle = None
-    if key:
-        handle = taste.Handle(key)                      # a bad name is the user's to fix: ValueError says so
-        if bool(chosen.get("freeze")) != taste.is_frozen(key):
-            taste.set_frozen(key, bool(chosen.get("freeze")))
-        pending["key"] = key
+    key = str(chosen.get("key") or "").strip() or taste.DEFAULT
+    handle = taste.Handle(key)                          # a bad name is the user's to fix: ValueError says so
+    if bool(chosen.get("freeze")) != taste.is_frozen(key):
+        taste.set_frozen(key, bool(chosen.get("freeze")))
+    pending["key"] = key
     learned = {}
     rewritten = any(s.get("module") == "prompt_enhancer" for s in out.get("plan") or []) and bool(((out.get("settings") or {}).get("prompt_enhancer") or {}).get("enabled"))
     for step in list(out.get("plan") or []):
@@ -136,13 +133,7 @@ def prepare(manifest: dict, titles: Optional[Dict[str, str]] = None) -> tuple:
         if part is None or not hasattr(part, "prepare"):
             continue
         title = titles.get(module_id, module_id)
-        # Without a Taste key, a learner may own a store for this model file. Never grant this
-        # handle to modules that require an explicit Taste key.
-        automatic = None if key else getattr(part, "automatic_key", None)
-        local = taste.Handle(automatic(out)) if automatic else handle
-        if automatic and bool(chosen.get("freeze")) != local.frozen:
-            taste.set_frozen(local.key, bool(chosen.get("freeze")))
-        run = PrepareRun(module_id, dict((out.get("settings") or {}).get(module_id) or {}), local,
+        run = PrepareRun(module_id, dict((out.get("settings") or {}).get(module_id) or {}), handle,
                          known_cond(pending["prompt"]), prompt=pending["prompt"], size=dict(out.get("size") or {}), rewritten=rewritten, seed=out.get('seed'))
         try:
             got, capture = part.prepare(run)
@@ -153,9 +144,7 @@ def prepare(manifest: dict, titles: Optional[Dict[str, str]] = None) -> tuple:
             continue
         notes.extend(f"{title}: {n}" for n in run.notes)
         learned[module_id] = got
-        if local is not None and getattr(part, "KIND", None):
-            if automatic:
-                pending.setdefault("module_keys", {})[module_id] = local.key
+        if getattr(part, "KIND", None):
             pending["kinds"][module_id] = (part.KIND, dict(capture or {}), {"keep": getattr(part, "KEEP", taste.MAX_ROWS), "mixed": bool(getattr(part, "MIXED", False)), "only": getattr(part, "ONLY", None)})
     if learned:
         out["learned"] = learned
@@ -178,11 +167,11 @@ def finish(job_id: str, pending: Optional[dict], job: dict) -> None:
             part = client_part(module_id)
             if part is not None and hasattr(part, "received") and isinstance(entries, dict):
                 try:
-                    part.received(job_id, {n: decode_array(e) for n, e in entries.items()})        # a module that keeps its result apart from the ratings
+                    part.received(job_id, {n: decode_array(e) for n, e in entries.items()}, pending.get("key"))        # a module that keeps its result apart from the ratings
                 except (KeyError, ValueError, TypeError, OSError) as exc:
                     log.warning("result of %s unreadable: %s", module_id, exc)
         for module_id, (kind, rows, how) in pending.get("kinds", {}).items():
-            key = pending.get("module_keys", {}).get(module_id) or pending.get("key")
+            key = pending.get("key")
             if not key:
                 continue
             rows = dict(rows)

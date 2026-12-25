@@ -5,7 +5,7 @@ import torch
 
 from . import PHASES, MAX_RANGE, START, logit_limit, trajectory, blend
 from .observe import compare
-from . import associations, context, correction, forced
+from . import context, correction, forced
 
 
 def steer(q, k, layout, prompt, temporal, stats=None, limit=None):
@@ -80,15 +80,12 @@ def sample(run):
         return forced.sample(run, *pushed)
     state = run.hooks.state
     learned = run.learned or {}
-    only = bool((getattr(run, "settings", None) or {}).get("ideas_only"))
-    if only:                                         # everything but the ideas stays as H3 made it; what is measured for ratings is still measured
-        learned = {"ideas": learned.get("ideas"), "prompt": 0., "temporal": 0., "gains": [0.] * 36}
     prompt = float(learned.get("prompt", START[0]))
     temporal = float(learned.get("temporal", START[1]))
     if not (abs(prompt) <= MAX_RANGE and abs(temporal) <= MAX_RANGE):
         raise ValueError(f"Attention steering amounts must be within ±{MAX_RANGE}.")
-    targets = "ideas only" if only else f"prompt {prompt:+.4f}, temporal {temporal:+.4f}"
-    if not (prompt or temporal or only):
+    targets = f"prompt {prompt:+.4f}, temporal {temporal:+.4f}"
+    if not (prompt or temporal):
         run.note(f"Steering skipped, {targets}, both targets zero")
         return
     gains = learned.get("gains", [1.] * 36)
@@ -113,18 +110,6 @@ def sample(run):
     raised_rows = []
     observed_correction = {}
     edits = context.condition(run, learned.get("directions", {}))
-    ideas = []
-
-    def prepare_ideas():
-        try:
-            ideas.extend(associations.add(run))
-        except Exception as exc:                         # noqa: BLE001 -- the clip is worth more than its ideas
-            run.note(f"Ideas: none added, it stopped with an error ({type(exc).__name__}: {str(exc)[:200]})")
-
-    if "streaming" in values and callable(values.get("reader")):
-        values["prepare_ideas"] = prepare_ideas
-    else:
-        prepare_ideas()
 
     joint = None
     recalled = False
@@ -143,7 +128,7 @@ def sample(run):
         if not state.probing and state.steps > 0 and isinstance(bi, int):
             seen.add(bi)
             checkpoints = (0, state.steps // 2, state.steps - 1)
-            snapshot = not only and not reported and state.steps >= 3 and state.step in checkpoints
+            snapshot = not reported and state.steps >= 3 and state.step in checkpoints
             if snapshot and bi in trajectory.BLOCKS and (state.step, bi) not in motion:
                 layout = info.get("layout")
                 key = (state.step, v.device)
@@ -187,7 +172,6 @@ def sample(run):
                         # One fixed place keeps the measurements of different clips comparable.
                         if text and values.get("own_prompt", True):
                             correction.measure(original, k, text, spans["video"], words, observed_correction)
-                            correction.looked_at(original, k, text, spans["video"], layout.signature[1:4], values.get("idea_rows") or [], observed_correction)
                         # The direction belongs to this block's own values, so it is applied only here.
                         v = correction.suppress(v, spans["video"], layout.signature[1:4], plan, observed_correction)
                 if gain:
@@ -219,7 +203,7 @@ def sample(run):
         raised = sum(int(torch.stack([c for c in raised_rows if c.device == device]).sum())
                      for device in {c.device for c in raised_rows})
         suppressed = int(observed_correction.pop("suppressed", 0))
-        if not stats["rows"] and not (raised or suppressed or ideas):
+        if not stats["rows"] and not (raised or suppressed):
             why = ("no indexed sampling attention calls" if not seen else
                    f"no blocks in 10-45 (saw {min(seen)}-{max(seen)})")
             if stats["skips"]:
@@ -241,8 +225,8 @@ def sample(run):
                 if c:
                     observed_gains[block] = gains[block]
                     applied_phases.add(phase)
-        active = changed or raised or suppressed or ideas
-        status = "applied" if changed else "applied, only to the marked words or region" if raised or suppressed else "applied, only the added ideas" if ideas else "skipped"
+        active = changed or raised or suppressed
+        status = "applied" if changed else "applied, only to the marked words or region" if raised or suppressed else "skipped"
         observed = sum(x is not None for x in samples.values())
         if changed and observed == 3:
             paths = torch.cat([samples[i].cpu() for i in sorted(samples)], dim=1)
@@ -274,7 +258,9 @@ def sample(run):
                  f"semantic words {captured}/{eligible}, history {semantic.get('history', 0)}, "
                  f"opposing votes {semantic.get('supported', 0)}, contrast passed {semantic.get('passed', 0)}, "
                  f"marked words boosted in {len(raised_rows)} attention calls ({raised} head-token pairs), suppression {suppressed} video rows")
-        if active:
+        if active and values.get("prompt_dropped"):
+            run.note("Nothing is learned from this clip: Only ideas tensor left your prompt out, so its rating says little about following it")
+        elif active:
             embeds = (getattr(run, "values", None) or {}).get("prompt")
             if not values.get("timed_opening") and torch.is_tensor(embeds) and embeds.ndim >= 2:
                 pooled = embeds.reshape(-1, embeds.shape[-1]).mean(0, dtype=torch.float32).half().cpu()
@@ -294,7 +280,6 @@ def sample(run):
             run.capture("joint_v1", torch.tensor(joint, dtype=torch.long, device="cpu"))
             # The clip is kept for its marks. Zero amounts tell the learner that only the marked words or region ran.
             run.capture("focus", torch.tensor([prompt, temporal] if changed else [0., 0.], device="cpu"))
-            values["focus_recorded"] = True
 
     run.hooks.add("attention", attention)
     run.hooks.add("step_after", report)

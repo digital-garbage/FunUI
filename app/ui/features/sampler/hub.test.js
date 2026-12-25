@@ -206,9 +206,9 @@ test("Randomize puts a new random seed into the seed input and stops the fresh s
   assert.equal(saved[saved.length - 1], 7);
 });
 
-test("Attention steering offers a single switch and confirms a model-specific reset", async () => {
+test("Attention steering offers a single switch and confirms a reset of the Taste key in use", async () => {
   const cleared = [], saved = [];
-  const m = { id: "attention_steering", title: "Attention steering", category: "sampling", ratingKeys: { "test.safetensors": "model-key" },
+  const m = { id: "attention_steering", title: "Attention steering", category: "sampling", kind: "attention_steering",
     settings: { enabled: { type: "bool", default: false, label: "Attention steering" } } };
   const ps = { slots: () => [{ id: "model", inputs: { denoiser: "test.safetensors" } }], activeModules: () => [m],
     usefulness: () => () => true, currentValues: () => ({}), loading: () => false, loadError: () => null,
@@ -229,10 +229,10 @@ test("Attention steering offers a single switch and confirms a model-specific re
   assert.deepEqual(saved, [["attention_steering", "enabled", true]]);
   button("Delete stored ratings").click();
   await wait();
-  assert.match(document.body.textContent, /test\.safetensors/);
+  assert.match(document.body.textContent, /Taste key “default”/);
   assert.equal(cleared.length, 0);
   button("Delete").click();
   await wait();
-  assert.deepEqual(cleared, [["model-key", "attention_steering"]]);
+  assert.deepEqual(cleared, [["default", "attention_steering"]]);
   dispose();
 });

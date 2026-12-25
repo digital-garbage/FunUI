@@ -121,7 +121,7 @@ export function shortcuts(app, own) {
           };
           return picked(await app.dom.pickFile(".json,application/json"));
         }
-        if (await c.modal.dialogue({ title: "Delete all shortcuts", message: "Delete every shortcut in the library? Export first if you might want them back.", tone: "danger", confirmLabel: "Delete all" }).result) did(app.api.clearShortcuts());
+        if (await c.modal.dialogue({ title: "Delete all shortcuts", message: "Delete every shortcut and category in the library? Export first if you might want them back.", tone: "danger", confirmLabel: "Delete all" }).result) did(app.api.clearShortcuts());
       } });
   }
 

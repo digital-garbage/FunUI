@@ -124,7 +124,7 @@ def state(key, fallback=True) -> dict:
     rows = taste.load(key, KIND)["rows"]
     prof = profile(rows)
     on = _switch().enabled()
-    return {"key": key, "enabled": on, "runs": len(rows), "problem": None if not on or taste.keys() else "no Taste key is set, so nothing is measured or kept: set a Taste key",
+    return {"key": key, "enabled": on, "runs": len(rows), "problem": None,
             "skipped": len(rows) - prof["used"], "min_per_group": MIN_PER_GROUP, **prof}
 
 

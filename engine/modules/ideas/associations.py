@@ -667,12 +667,53 @@ def _strength(link):
     return "strong" if link >= 2.5 else "medium" if link >= 1.2 else "weak"
 
 
+TOLD = ("scene", "look", "action", "camera", "sound", "style")                # the order of a prompt made of ideas
+
+
+def as_prompt(ideas):
+    """[(kind, phrase)], in the order of TOLD -> (a prompt made of them alone, [(first character, last + 1) of each])."""
+    begin = {"look": "The subject ", "action": "The subject ", "sound": "The sound of ", "style": "The video has "}
+    text, at, open_ = "", [], None
+    for kind, phrase in ideas:
+        whole = phrase.endswith(".")                                          # a sentence stands for itself
+        if whole or kind != open_ or kind == "camera":
+            text += (". " if open_ else " " if text else "") + ("" if whole else begin.get(kind, ""))
+            if whole or kind not in begin:
+                phrase = phrase[:1].upper() + phrase[1:]
+        else:
+            text += ", then " if kind == "action" else ", "
+        at.append((len(text), len(text) + len(phrase)))
+        text += phrase
+        open_ = None if whole else kind
+    return text + ("." if open_ else ""), at
+
+
+def spans_in(tokenizer, text, at, rows):
+    """Where the pieces of a text stand among the rows it was encoded to, [] when that cannot be told."""
+    from engine.models.h3.placing import place
+    try:
+        placed = place(tokenizer, text, rows, verify=True)
+    except (AttributeError, TypeError):
+        placed = None
+    if placed is None:
+        return []
+    base, offsets = placed
+    out = []
+    for a, b in at:
+        own = [i for i, (x, y) in enumerate(offsets) if x < b and y > a]
+        if not own:
+            return []
+        out.append((base + own[0], base + own[-1] + 1))
+    return out
+
+
 def add(run):
-    """Add the drawn ideas to this run's prompt. -> the numbers of the phrases, [] when none were added."""
+    """Add the drawn ideas to this run's prompt, or put a prompt made of them in its place. -> the numbers of the phrases, [] when there are none."""
     values = getattr(run, "values", None) or {}
     reader, prompt, x, tags = values.get("reader"), values.get("spoken"), values.get("prompt"), values.get("text_tags")
     if not callable(reader) or not prompt or x is None or tags is None:
         return []
+    encode = values.get("encode") if (getattr(run, "settings", None) or {}).get("only_tensor") else None      # the prompt is left out
     options = values.get("options")
     if callable(options) and options():
         run.note("Ideas: none added, because [a|b] swaps the whole prompt while the clip is made")
@@ -720,7 +761,8 @@ def add(run):
         return [(k, p) for k, p in missing if set(re.findall(r"[^\W\d_]+", p.casefold())) - {"is", "has", "looks", "someone", "a", "an", "the", "subject"} <= asked_for]
 
     def rows_for(text):
-        """The rows of the ideas for one prompt, None when there are none. A streamed clip asks again for each new prompt."""
+        """The rows of the ideas for one prompt, or the whole conditioning that takes its place; None when there are no ideas.
+        A streamed clip asks again for each new prompt."""
         later, trails, began = [], [], time.monotonic()
 
         def work(encoder, tokenizer):
@@ -749,8 +791,10 @@ def add(run):
                                          order=order, chain_fit=chain_fit)
             trails.append([" > ".join(held.names[i] for i in path) for path in paths])
             chosen, acts = arrange(chosen, held, order)
+            if encode:
+                chosen = sorted(chosen, key=lambda x: TOLD.index(held.kinds[x[0]]))
             rows = {i: held.rows[i] for i, *_ in chosen}
-            if len(acts) > 1:
+            if len(acts) > 1 and not encode:
                 rows.update(zip([i for i, *_ in acts], held.chain(encoder, tokenizer, [i for i, *_ in acts])))
             return held, chosen, must, rows, [held.keys[i] for i, *_ in acts]
 
@@ -787,6 +831,13 @@ def add(run):
         # The words are the user's own, so they stand on a line of their own: the one above can be shared without them.
         run.note("Idea words from your prompts: " + "; ".join(held.names[i] for i, *_ in chosen)
                  + (". One led to the next: " + " | ".join(trails[-1]) if trails[-1] else ""))
+        if encode:
+            told, at = as_prompt([(held.kinds[i], held.names[i]) for i, *_ in chosen])
+            cond = encode(told)
+            if "idea_rows" not in values:
+                with torch.no_grad():
+                    values["idea_rows"] = reader(lambda _, tokenizer: spans_in(tokenizer, told, at, cond.embeds.shape[1]))
+            return cond
         if "idea_rows" not in values:                                           # where the rating looks for what caused it
             at = values["prompt"].shape[1]
             values["idea_rows"] = []
@@ -794,6 +845,12 @@ def add(run):
                 values["idea_rows"].append((at, at + len(states[i])))
                 at += len(states[i])
         return torch.cat([states[i] for i, *_ in chosen])
+
+    def drop_prompt():
+        """From here on the video model reads no word of the prompt, so nothing may look for its words."""
+        values.update(prompt_dropped=True, own_prompt=False, placed=None)
+        run.capture("prompt_dropped_v1", torch.ones(1, dtype=torch.uint8, device="cpu"))
+        run.note("Ideas: Only ideas tensor left your prompt out, the video model reads the ideas and your references or pictures")
 
     asked = {}
     rows = None
@@ -806,11 +863,8 @@ def add(run):
             try:
                 bring_back(text)
                 asked[text] = rows_for(text)
-                if asked[text] is not None and len(first) == 1:
-                    # The first chunk may have finished without ideas. A later
-                    # draw still needs a rating record. Preserve real gains.
-                    if not values.get("focus_recorded"):
-                        run.capture("focus", torch.zeros(2, device="cpu"))
+                if encode and asked[text] is not None and not values.get("prompt_dropped"):
+                    drop_prompt()
             except Exception as exc:                     # noqa: BLE001 -- the clip is worth more than its ideas
                 asked[text] = None
                 run.note(f"Ideas: none added to a later prompt, it stopped with an error ({type(exc).__name__}: {str(exc)[:200]})")
@@ -820,11 +874,18 @@ def add(run):
     if rows is None:
         return []
     values["steered_prompt"], values["steered_tags"] = join(rows, values.get("steered_prompt", x), tags)
+    if encode:
+        drop_prompt()
+        values["chunk_prompt"] = values["steered_prompt"]                      # what other modules take for the text of the clip
+    values["ideas_added"] = list(used)
     return list(used)
 
 
 def join(rows, embeds, tags):
+    """rows: those of the ideas, or a whole conditioning that takes the place of the prompt's."""
     if rows is None:
         return embeds, tags
+    if not torch.is_tensor(rows):
+        return rows.embeds.to(device=embeds.device, dtype=embeds.dtype), rows.token_tags.to(device=tags.device, dtype=tags.dtype)
     rows = rows.to(device=embeds.device, dtype=embeds.dtype)
     return torch.cat([embeds, rows.unsqueeze(0)], 1), torch.cat([tags, tags.new_ones(len(rows))])

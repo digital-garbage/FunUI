@@ -40,6 +40,11 @@ def ideas_of(row):
     return [(int(key), phrases.KINDS[int(kind) - 1]) for key, kind in held if key and 0 < kind <= len(phrases.KINDS)] or None
 
 
+def shown(row):
+    """Whether the video model read the clip's own prompt."""
+    return "prompt_dropped_v1" not in row["rows"]
+
+
 def vote(row, kind):
     """1, -1, PARTLY, or 0 when the rating says nothing about ideas of this kind."""
     faults = row.get("faults") or {}
@@ -116,7 +121,7 @@ def collect(rows, local):
             continue
         said = row["rows"].get("said_v1")
         v = 0 if "adherence" in (row.get("faults") or {}) else vote(row, None)      # what the prompt asked for is not to blame
-        if said is not None and v:
+        if said is not None and v and shown(row):
             for key in said.ravel():
                 if key:
                     count(int(key), v, SAID * OTHERS * 2 ** (-age / MEMORY))
@@ -156,7 +161,7 @@ def orders(rows, local, actions, written, sentences=()):
         if not row["reward"] or not v:
             continue
         weight = (1. if id(row) in near else OTHERS) * 2 ** (-age / MEMORY)
-        added, said = row["rows"].get("order_v1"), row["rows"].get("said_v1")
+        added, said = row["rows"].get("order_v1"), row["rows"].get("said_v1") if shown(row) else None
         # Sentences extracted alongside their parts are alternatives, not later
         # actions. Only actual draws teach their position in a sequence.
         for keys, part, omit in ((added, 1., ()), (said, SAID, sentences)):
@@ -226,7 +231,7 @@ def around(rows, offered):
         if not row["reward"] or said is None or len(out) == AROUND:
             continue
         ideas = ideas_of(row) or []
-        out.append([[place[int(k)] for k in said.ravel() if int(k) in place], 0 if "adherence" in (row.get("faults") or {}) else vote(row, None)])
+        out.append([[place[int(k)] for k in said.ravel() if int(k) in place], 0 if "adherence" in (row.get("faults") or {}) or not shown(row) else vote(row, None)])
         clips.append(([k for k, _ in ideas], [vote(row, kind) for _, kind in ideas], _there(row, len(ideas)), 1.))
     shares = []
     _credit(clips, shares)

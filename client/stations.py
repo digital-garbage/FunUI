@@ -67,7 +67,7 @@ LOCAL_TITLES = {"taste": "Taste key"}
 LOCAL_CATEGORY = {"taste": "system"}
 LOCAL_SETTINGS = {"taste": {
     "key": {"type": "text", "default": "", "label": "Taste key",
-            "hint": "Names what your ratings teach, for example a style. Attention steering and Shot memory then learn under this name. Empty: they learn for each model file, and Taste guidance stays off."},
+            "hint": "Names what your ratings teach, for example a style. Everything that learns from your ratings keeps it under this name. Empty: the name is default."},
     "freeze": {"type": "bool", "default": False, "label": "Freeze learning",
                "hint": "Features keep using what they learned so far. New ratings are kept but change nothing until you switch this off."}}}
 
@@ -81,11 +81,12 @@ def _learns(module_id: str) -> bool:
     return bool(part is not None and getattr(part, "KIND", None))
 
 
-def _needs_key(module_id: str) -> bool:
-    """Whether the module learns under a Taste key only (the others fall back to a record for each model file)."""
+def _kind(module_id: str) -> str:
+    """The name of what the module keeps under a Taste key, "" when it learns nothing."""
+    if module_id == "shot_camera":
+        return "shot_camera"
     from . import learning
-    part = learning.client_part(module_id)
-    return bool(getattr(part, "KIND", None) and not getattr(part, "automatic_key", None))
+    return getattr(learning.client_part(module_id), "KIND", None) or ""
 
 
 #: Modules that only an NVIDIA card can run at all, however small it is.
@@ -114,12 +115,8 @@ def ui_manifest(caps: dict, local=()) -> dict:
                     "settings": settings, "requires": list(public.get("requires") or ()), "uses": list(public.get("uses") or ()),
                     "uses_when": dict(public.get("uses_when") or {}), "roles": list(public.get("roles") or ()),
                     "after": [], "before": [], "stage": "", "category": public.get("category", ""), "family": public.get("family", ""), "status": public.get("status", "experimental"),
-                    "learns": _learns(module_id), "needs_key": _needs_key(module_id),
+                    "learns": _learns(module_id), "kind": _kind(module_id),
                     "nodes": [NODE_NAMES.get(module_id, MODULE + module_id)] if station else []})
-        if module_id in ("attention_steering", "shot_memory"):
-            from engine.modules.attention_steering.client import key_for
-            out[-1]["ratingKeys"] = {f["name"]: key_for(f["sha256"]) for f in _model_files("denoiser", caps)
-                                     if f.get("name") and f.get("sha256")}
         if caps.get("no_card") and module_id in NEEDS_CARD:
             out[-1]["blocked"] = "Needs an NVIDIA card, and this backend has none."
         unfit = [family for family, model in known.items() if decl and decl.joins_jobs and not _usable(decl, model)]
@@ -768,7 +765,7 @@ def _media_of(slots: List[dict], gone: Optional[list] = None, problems: Optional
 
 
 def taste_of(slots: List[dict]) -> Optional[dict]:
-    """The Taste key the run teaches, as {"key", "freeze"}. Freeze counts without a key too: what learns for each model file stops as well.
+    """The Taste key the run teaches, as {"key", "freeze"}. Freeze counts without a key too: it then stops the default one.
     None when neither is set."""
     t = _by_id(slots).get("taste") or {}
     kept = tree_of(slots).get("taste") or {}                  # the Taste key setting of Models & Pipeline is kept in the settings tree
@@ -794,6 +791,25 @@ def _one_taste_key(slots: List[dict]) -> List[dict]:
     return [dict(s, inputs={**(s.get("inputs") or {}), "settings": kept}) if isinstance(s, dict) and s.get("node") == SETTINGS else s for s in rest]
 
 
+def _ideas_apart(slots: List[dict]) -> List[dict]:
+    """A project saved while Ideas was a part of Attention steering: it gets the switch Ideas has now, set the way that project worked."""
+    import json
+    tree = tree_of(slots)
+    old = tree.get("attention_steering")
+    if not isinstance(old, dict) or "ideas" in tree:
+        return slots
+    alone = old.get("ideas_only") is True
+    steering = {k: v for k, v in old.items() if k not in ("ideas_only", "full_dictionary")}
+    if alone:
+        steering["enabled"] = False
+    tree = {**tree, "attention_steering": steering,
+            "ideas": {"enabled": old.get("enabled") is True and (alone or old.get("force") is not True), "full_dictionary": old.get("full_dictionary") is True}}
+    off = tree.get("_off")
+    if isinstance(off, dict) and isinstance(off.get("modules"), list) and "attention_steering" in off["modules"]:
+        tree["_off"] = {**off, "modules": [*off["modules"], "ideas"]}
+    return [dict(s, inputs={**(s.get("inputs") or {}), "settings": json.dumps(tree)}) if isinstance(s, dict) and s.get("node") == SETTINGS else s for s in slots]
+
+
 def _all_loras(slot: dict) -> dict:
     """A project saved while the LoRA page still had "How many": a file past that number was not used, so it is taken out and stays unused."""
     inputs = slot.get("inputs")
@@ -810,7 +826,7 @@ def _all_loras(slot: dict) -> dict:
 def regroup(slots: List[dict], caps: dict) -> List[dict]:
     """The model's own stations in the app's four groups, whatever group an older saved layout gave them."""
     mods = modules(caps)
-    slots = _one_taste_key(slots)
+    slots = _ideas_apart(_one_taste_key(slots))
     out = []
     for slot in slots:
         node = slot.get("node") if isinstance(slot, dict) else None

@@ -863,7 +863,7 @@ def card_devices(ctx, wanted="auto") -> list:
 
 # Attention hooks whose code was read for several cards: each card calls them with its own share of the heads (info["head_offset"]) over the
 # whole sequence, so a hook may not assume all heads, and a tensor it keeps must be kept per device. Any other attention hook keeps the step on one card.
-CARD_SAFE_ATTENTION = (".attention_steering.", ".sla.", ".prompt_markup.", ".block_map.", ".attention_bandit.", ".attention_temperature.")
+CARD_SAFE_ATTENTION = (".attention_steering.", ".ideas.", ".sla.", ".prompt_markup.", ".block_map.", ".attention_bandit.", ".attention_temperature.")
 
 
 def cards_unsafe_attention(hooks) -> str:
@@ -1140,12 +1140,16 @@ def _run(manifest, ctx) -> dict:
         with ctx.memory.use(names["h3.text"], working_bytes=TEXT_WORKING), torch.no_grad():
             return work(model.text_encoder, model.tokenizer)
 
-    sample_values = {"sampling_manifest": manifest, "camera_key": prepared.get("camera_key", 0), "prompt_offsets": prompt_offsets, "reader": reader if hasattr(model, "tokenizer") else None,
+    def encode(text):
+        """Another text read the way the prompt was: behind the same pictures and references."""
+        return _encode_timed(ctx, model, names, text, precision, images_in, ref_items)
+
+    sample_values = {"encode": encode, "sampling_manifest": manifest, "camera_key": prepared.get("camera_key", 0), "prompt_offsets": prompt_offsets, "reader": reader if hasattr(model, "tokenizer") else None,
                      "spoken": spoken, "streaming": None, "stages": None, "noise_edit": None, "seed_search": None, "stepper_wrap": None, "sampling": own_flow, "negative": negative, "options": prepared.get("options"), "placed": prepared.get("placed"),
                      "text_tags": getattr(cond, "token_tags", None), "prompt": getattr(cond, "embeds", None)}       # Two stages may hand its plan here; the prompt is read-only
     _say(ctx, "setting up the run's modules (attention, adapters, schedule)", compact="Setting up modules")
     ctx.join("sample", model=model, values=sample_values)
-    # Streaming may have registered after steering. Resolve the opening
+    # Streaming may have registered after Ideas. Resolve the opening
     # prompt only once every sampling module has supplied its settings.
     prepare_ideas = sample_values.pop("prepare_ideas", None)
     if prepare_ideas:
@@ -1261,7 +1265,7 @@ def _run(manifest, ctx) -> dict:
             ctx=ctx, model=model, names=names, cond=cond, shapes=shapes, sigmas=sigmas, stepper=steppers.STEPPERS[settings["sampler"]], hooks=hooks,
             before=before, after=after, chunks=chunks, keyframes=keyframes, refs=refs, refs_first=refs_first,
             sample_values=sample_values, seed=manifest["seed"], length=length, fps=FPS, config=streaming, prompt=spoken,
-            encode=lambda text: _encode_timed(ctx, model, names, text, precision, images_in, ref_items), motion=motion, keep_clean=bool(manifest.get("keep_clean"))))
+            encode=encode, motion=motion, keep_clean=bool(manifest.get("keep_clean"))))
     _say(ctx, ("sampling in stages" if stages_in is not None else f"sampling {hooks.state.steps} steps") + f" at {width}x{height}, {length} frames", compact="Sampling")
     cards = getattr(getattr(model, "denoiser", None), "cards", None)
     if cards is not None:
