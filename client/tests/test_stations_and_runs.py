@@ -569,14 +569,14 @@ def test_sla_with_saved_attention_modifiers(monkeypatch, modifiers_visible):
         assert hidden.isdisjoint(order)
         assert stations.tree_of(answer["slots"]) == tree
         assert next(s for s in slots if s["id"] == "prompt")["inputs"]["negative"] == "blur"
-        assert not answer["prompt"]["inputs"].get("negative")
+        assert answer["prompt"]["inputs"]["negative"] == "blur", "Shadow negative reads it, so it goes to the backend"
         manifest = stations.ui_manifest(caps)
         visible = {m["id"] for m in manifest["modules"]}
         assert hidden.isdisjoint(visible)
         assert hidden.isdisjoint(manifest["control"])
         assert hidden <= set(manifest["installed"])
         assert {"sla", "codec_pruning", "few_step", "conditioning_prompt_enhancer", "conditioning_shot_camera"} <= visible
-        assert not any(r["at"] == "project.negative" for s in slots for r in s.get("roles", []))
+        assert any(r["at"] == "project.negative" for s in slots for r in s.get("roles", []))
         sd15 = stations.slots_for("sd15", caps)
         assert any(r["at"] == "project.negative" for s in sd15 for r in s.get("roles", []))
 
@@ -1439,7 +1439,7 @@ def test_block_repeat_reaches_the_plan_on_h3():
 
 
 def test_only_unproven_modifiers_are_hidden():
-    for shown in ():
+    for shown in ("shadow_negative",):
         assert shown not in stations.HIDDEN_MODIFIERS
     for hidden in ("prompt_markup", "alg", "attention_temperature", "token_merge", "momentum", "velocity_bias", "stas", "dynashift", "run_meter", "attention_bandit", "turbo_sampler", "noise_merge", "sharpen", "output_guidance", "explore_first_step"):
         assert hidden in stations.HIDDEN_MODIFIERS

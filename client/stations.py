@@ -40,7 +40,7 @@ UI_IDS = {"prompt_enhancer": "conditioning_prompt_enhancer", "shot_camera": "con
 HIDDEN_MODIFIERS = frozenset({
     "attention_bandit", "attention_temperature", "block_map", "phrase_probe",
     "q_steer", "reins", "prompt_alternatives", "prompt_nudge",
-    "negative_erase", "shadow_negative", "score_slider",
+    "negative_erase", "score_slider",
     "token_merge", "momentum", "velocity_bias", "stas", "dynashift", "run_meter", "alg", "prompt_markup",
     "turbo_sampler", "noise_merge", "sharpen", "output_guidance", "explore_first_step",
     "echoshift", "decisiveness", "late_branch",

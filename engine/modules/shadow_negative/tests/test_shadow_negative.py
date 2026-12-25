@@ -47,3 +47,20 @@ def test_a_zero_mix_leaves_the_picture_alone_and_compose_skips_blocks_others_use
     base, _ = generate({"video_scale": 1.0, "audio_scale": 1.0})
     same, _ = generate({"video_scale": 3.0, "alpha": 0.0})
     assert torch.allclose(base[0], same[0])
+
+
+def test_the_negative_is_read_in_the_number_type_of_the_prompt_whatever_the_weights_are_stored_as():
+    model = tiny_h3(blocks=2)
+    model.denoiser.register_parameter("aaa_stored", torch.nn.Parameter(torch.zeros(1, dtype=torch.int8), requires_grad=False))
+    seen = []
+    real = model.denoiser.preprocess_text_embeds
+    model.denoiser.preprocess_text_embeds = lambda t: seen.append(t.dtype) or real(t)
+    neg = (torch.randn(1, 3, 48), torch.tensor([1, 1, 1]))
+    hooks = RunHooks()
+    run = ModuleRun("shadow_negative", {"video_scale": 3.0, "end": 1.0}, hooks, None, model=model, values={"negative": lambda: neg})
+    server.sample(run)
+    cond = H3Conditioning(torch.randn(1, 4, 48), torch.tensor([1, 1, 1, 1]))
+    hooks.state.steps = 2
+    model.denoise(cond, [torch.Size([1, 8, 3, 6, 6]), torch.Size([1, 6, 2, 5])], 3, torch.linspace(1.0, 0.0, 3), steppers.STEPPERS["euler"],
+                  hooks.stepper(), torch.device("cpu"), wrap=hooks.wrap, state=hooks.state, run_hooks=hooks)
+    assert seen and all(d == torch.float32 for d in seen)

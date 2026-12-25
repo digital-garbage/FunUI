@@ -132,7 +132,7 @@ export function projectRows(p, slots, api, app = {}) {
       basis(p, slots),
       ...custom(p, open, frames.label)], [size.map((x) => x.now).join(" × "), `${per.toFixed(1)} s`].filter(Boolean).join(" · "), true),
     fold("project-prompt", "Prompt", [c.field.default({ label: "Prefix", hint: "Put in front of every scene's prompt.", control: c.textarea.md({ label: "Prefix", value: p.anchor, rows: 2, onInput: (v) => p.setAnchor(v) }) }),
-      negative ? c.field.default({ label: "Negative prompt", hint: "What to steer away from.", control: c.textarea.md({ label: "Negative prompt", value: p.negative, rows: 2, onInput: (v) => p.setNegative(v) }) }) : null,
+      negative ? c.field.default({ label: "Negative prompt", hint: "What to steer away from. MiniMax H3 reads it only with Shadow negative switched on.", control: c.textarea.md({ label: "Negative prompt", value: p.negative, rows: 2, onInput: (v) => p.setNegative(v) }) }) : null,
       c.toggle.default({ label: "Postfix", hint: "Appended to every scene (a style or quality tag, say).", checked: open.postfix_enabled !== false, onChange: (v) => p.setField("postfix_enabled", v) }),
       c.field.default({ under: true, label: "Postfix text", control: c.textarea.md({ label: "Postfix", value: p.postfix, rows: 2, disabled: open.postfix_enabled === false, onInput: (v) => p.setPostfix(v) }) }),
       c.toggle.default({ label: "Number shots", hint: "Replaces \"sh\" in global prompt with \"[Shot N]\", increasing N automatically with each \"sh\" in the prompt.", checked: (((p.project || {}).editor_settings || {}).shot_numbers === true), onChange: (v) => p.setPref && p.setPref("shot_numbers", v) })], words ? words[0].toUpperCase() + words.slice(1) : "Empty"),
