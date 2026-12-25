@@ -34,6 +34,15 @@ def _aside(got: dict) -> str:
             if got.get("stashed") else "")
 
 
+def _free(conn, done: dict) -> None:
+    """No restart takes them along, so the results that came here already go by themselves."""
+    if done["done_with"]:
+        try:
+            conn._json("POST", "/api/storage/clean", done)
+        except ServerError:
+            pass                                              # it is at work, or gone: they go with the next restart, update or stop
+
+
 def follow(backend, local_branch: str, local_commit: str, moved: bool, force: bool = True) -> dict:
     """The backend's part, as {"connected", "how", "say", ...}. Never raises: the code here already moved."""
     session = backend.session
@@ -51,10 +60,7 @@ def follow(backend, local_branch: str, local_commit: str, moved: bool, force: bo
         if not moved and not stale and not force:
             return {"connected": True, "how": "same folder", "say": "The backend runs from this folder: nothing to change."}
         if getattr(session, "child", None) is not None:
-            try:
-                conn._json("POST", "/api/storage/clean", done)
-            except ServerError:
-                pass                                          # it is at work: they go with the next update
+            _free(conn, done)
             return {"connected": True, "how": "same folder", "restarting": True,
                     "say": "The backend this app started restarts with it, on the new code."}
         try:
@@ -80,11 +86,13 @@ def follow(backend, local_branch: str, local_commit: str, moved: bool, force: bo
     try:
         got = conn._json("POST", "/api/update", {"branch": local_branch, "commit": local_commit, "drop_queue": True, **done}, ok=(200, 202), timeout=UPDATE_SECONDS)
     except ServerError as exc:
+        _free(conn, done)
         return {"connected": True, "how": "elsewhere", "error": str(exc),
                 "say": f"The backend was not updated: {exc}"}
     if got.get("restarting"):
         return {"connected": True, "how": "elsewhere", "restarting": True, **got, "needs": _needs(got).strip(),
                 "say": f"The backend moved to {local_branch} {local_commit[:8]} and restarts.{_aside(got)}{_needs(got)}"}
+    _free(conn, done)
     return {"connected": True, "how": "elsewhere", **got, "say": "The backend already had this code."}
 
 

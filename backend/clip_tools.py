@@ -385,7 +385,7 @@ class Tools:
         def interrupted():
             if stop.is_set():
                 raise Stopped()
-        dst = None
+        dst, made, whole = None, [], False
         try:
             found = self._possible(tool, model)                                     # before the wait, and before generation's models leave the card
             with self._my_turn(interrupted), self._card(job, interrupted):          # one tool at a time, and never beside a generation or a training run
@@ -399,7 +399,7 @@ class Tools:
                 else:
                     fn, tag, factor = make_model(found.path, self.device, interrupted), Path(model).stem, 1
                 out = video_pipe.free_name(str(self.temp), name or "clip.mp4", tag)
-                frames, made = 0, []
+                frames = 0
                 for k, one in enumerate(pieces or [sha]):
                     if pieces:                                             # each piece of a streamed video by itself: no whole video is sent, joined or encoded again
                         self._set(job, state="running", done=k, of=len(pieces))
@@ -410,6 +410,7 @@ class Tools:
             result = {"sha": made[-1], "name": out, "frames": frames}
             if pieces:
                 result["shas"] = made
+            whole = True
             self._set(job, state="done", result=result)
             log.info("%s of %s: %s frames -> %s", tool, name, frames, made[-1][:12])
         except Stopped:
@@ -422,6 +423,8 @@ class Tools:
             log.exception("clip tool failed")
             self._set(job, state="error", error=f"{type(exc).__name__}: {exc}")
         finally:
+            for sha_made in () if whole else made:                    # the pieces of a clip that was not finished are of no use
+                self.assets.discard(sha_made)
             if dst and os.path.exists(dst):
                 os.remove(dst)
 

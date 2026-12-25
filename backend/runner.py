@@ -190,9 +190,11 @@ class JobContext:
         """More of a result the run is still making, stored and announced to the app. A longer version replaces the shorter one (which is
         dropped); a part is one more piece of the whole, kept until the run ends, and the app joins the pieces."""
         sha = self.when_room(lambda: self.assets.put(data, kind))
+        self.assets.note_piece(sha)
         older = self.control.partial(kind, sha, frames, total, part=part)
         if older:
             self.assets.discard(older)
+            self.assets.settle_pieces([older])
         return sha
 
     def save(self, data: bytes, kind: str) -> str:
@@ -311,9 +313,11 @@ class Runner:
         finally:
             held = job.partial or {}
             kept = {sha for shas in (results or {}).values() for sha in shas}        # the parts of a video the app joins itself are the result
-            for older in [held.get("sha"), *(held.get("parts") or [])]:         # a growing result's last version and its parts: the finished job holds the whole one (or none)
-                if older and older not in kept:
+            pieces = [sha for sha in (held.get("sha"), *(held.get("parts") or [])) if sha]
+            for older in pieces:         # a growing result's last version and its parts: the finished job holds the whole one (or none)
+                if older not in kept:
                     self.assets.discard(older)
+            self.assets.settle_pieces(pieces)
 
     def _take_the_card(self, job, control, stations) -> None:
         """Take the card's turn (the caller then holds it once more with its own `with`, and gives this one back). When another run or a clip tool

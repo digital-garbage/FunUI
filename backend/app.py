@@ -615,7 +615,7 @@ class Server:
         return web.json_response(await asyncio.to_thread(self.assets.usage))
 
     async def _let_go(self, body) -> dict:
-        """Before a restart: the results the app says it has (`done_with`) go from the store."""
+        """Before a restart, an update or a stop: the results the app says it has (`done_with`) go from the store."""
         done = body.get("done_with") if isinstance(body, dict) else None
         if not isinstance(done, list) or not done:
             return {}
@@ -764,6 +764,7 @@ class Server:
         if drop and not await self._drop_work():
             self.queue.paused = ""
             return web.json_response({"error": "A running job did not stop, so the backend did not stop."}, status=409)
+        await self._let_go(body)
         self._broadcast({"type": "stopping"})
         asyncio.get_running_loop().call_later(0.3, self._do_stop)
         return web.json_response({"stopping": True}, status=202)

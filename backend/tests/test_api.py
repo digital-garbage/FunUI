@@ -867,3 +867,15 @@ def test_only_the_results_the_app_has_go_with_an_update_or_a_restart(tmp_path):
         assert not server.assets.has(here) and server.assets.has(away) and server.assets.has(sent)
 
     run(server, body)
+
+
+def test_a_stop_takes_the_results_the_app_has_too(tmp_path, monkeypatch):
+    server = make(tmp_path)
+    monkeypatch.setattr(server, "_do_stop", lambda: None)
+    here, away = (server.assets.put(x) for x in (b"on the computer", b"never arrived"))
+
+    async def body(c):
+        assert (await c.post("/api/stop", json={"done_with": [here]})).status == 202
+        assert not server.assets.has(here) and server.assets.has(away)
+
+    run(server, body)

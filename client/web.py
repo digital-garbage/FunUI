@@ -812,7 +812,7 @@ def build_app(backend: Backend, cache: Optional[Path] = None, key: str = "") -> 
             body = {}
         drop = bool(isinstance(body, dict) and body.get("drop_queue"))
         try:
-            await off(lambda: session.conn._json("POST", "/api/stop", {"drop_queue": drop}, ok=(200, 202)))
+            await off(lambda: session.conn._json("POST", "/api/stop", {"drop_queue": drop, "done_with": backend.done_with()}, ok=(200, 202)))
         except Exception as exc:  # noqa: BLE001  the backend's own sentence is the answer
             busy = False
             if getattr(exc, "status", 0) == 409:           # jobs can be dropped to stop it; an install under way cannot
@@ -854,7 +854,7 @@ def build_app(backend: Backend, cache: Optional[Path] = None, key: str = "") -> 
         drop = isinstance(body, dict) and body.get("drop_queue") is True
         mode = "clean" if isinstance(body, dict) and body.get("mode") == "clean" else "keep"
         try:
-            await off(lambda: session.conn._json("POST", "/api/restart", {"mode": mode, "drop_queue": drop}, ok=(200, 202)))
+            await off(lambda: session.conn._json("POST", "/api/restart", {"mode": mode, "drop_queue": drop, "done_with": backend.done_with()}, ok=(200, 202)))
         except Exception as exc:  # noqa: BLE001  the backend's own sentence is the answer
             busy = any(said in str(exc) for said in ("running or waiting", "training is going on", "did not answer"))          # a worker that does not answer can be forced too
             return web.json_response({"detail": str(exc), "busy": busy}, status=409)

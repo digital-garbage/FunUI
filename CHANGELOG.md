@@ -166,7 +166,7 @@ What is new in each version, in plain words. Newest first.
 - A safetensors model for the enhancer or the Helper gets the card's room first, as GGUF models do: idle video models move out of its way.
 - When the backend dies in the middle of a streamed video, the chunks that already arrived are kept as a video.
 - Plain streaming goes on with the motion of the chunk before. With the switch **Continue motion between chunks** off, a chunk only sees the finished chunks.
-- An update clears the results on the backend that are already on this computer. Pictures and clips sent to it, and results that never arrived here, stay.
+- An update, **Restart and keep**, **Restart and clean** and **Stop backend** delete the results on the backend that are already on this computer, also when the backend no longer answers or already had the new code. Files of the media bin, pictures and clips sent to it, and results that never arrived here, stay. What a run cut off by a crash left there goes when the backend starts, and a stopped Upscale or Interpolate leaves nothing behind.
 - The media bin says that files are being sent only when the backend does not have them, and says when it is still asking.
 - Streaming works with AV1 as the video codec too: its chunks are joined on this computer like those of H.264 and H.265.
 - **Stop** ends a training also while its pictures and clips are still being sent or while it waits for the card, and a page opened in that time shows how far it is. A picture or clip that cannot be read is named before the models load, and a paused training is not replaced by a new one.
@@ -228,5 +228,5 @@ What is new in each version, in plain words. Newest first.
 - The Helper is told your Notes and its tools once, and no longer gets copies of the enhancer's conversation.
 - The names of the timeline's tracks stay in view however far you scroll, and Render is easier to read in the light theme.
 - Roll back names the version, branch and commit it goes back to.
-- Restarting the backend asks: **Restart and keep** (keeps its temporary files), **Restart and clean** (also empties them; your media and kept results stay) or Cancel.
+- Restarting the backend asks: **Restart and keep** (keeps its temporary files), **Restart and clean** (also empties them; your media stays) or Cancel.
 - Models bigger than the computer's memory still run: weights are read from disk as they are needed.

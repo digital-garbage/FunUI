@@ -300,3 +300,41 @@ def test_a_result_that_cannot_be_stored_leaves_nothing_behind(tmp_path, monkeypa
     with pytest.raises(OSError):
         a.put(b"data")
     assert not list(tmp_path.rglob("*.tmp"))
+
+
+def test_pieces_of_a_run_that_ended_with_the_server_go_at_the_next_start(tmp_path):
+    from types import SimpleNamespace
+    from backend.__main__ import build
+    from backend.assets import Assets
+    from backend.jobs import Cancelled, Job, Queue
+    from backend.runner import JobContext, Runner
+    assets = Assets(tmp_path)
+    queue = Queue(tmp_path / "state", None, "1")
+    held = {}
+
+    def control(job):
+        def partial(kind, sha, frames, total, part=False):
+            job.partial = {"parts": [*((job.partial or {}).get("parts") or []), sha]}
+        return SimpleNamespace(partial=partial)
+
+    def piece(job, data):
+        ctx = JobContext.__new__(JobContext)
+        ctx.assets, ctx.control = assets, control(job)
+        return ctx.partial(data, "video", 1, 3, part=True)
+    cut, done, stopped = Job("cut", {}), Job("done", {}), Job("stopped", {})
+    lost, shared = piece(cut, b"cut off"), piece(cut, b"in a finished one too")
+    runner = Runner(None, assets, "cpu")
+    runner._call = lambda job, control: {"video_parts": [piece(job, b"whole"), shared]}
+    done.results, done.state = runner(done, None), "done"
+    queue._save(done)
+
+    def cancelled(job, control):
+        held["sha"] = piece(job, b"stopped")
+        raise Cancelled()
+    runner._call = cancelled
+    with pytest.raises(Cancelled):
+        runner(stopped, None)
+    assert not assets.has(held["sha"]) and assets.has(lost)
+    server = build(tmp_path, guess_comfy=False, device="cpu")
+    assert not server.assets.has(lost) and all(server.assets.has(sha) for sha in done.results["video_parts"])
+    assert not list(assets.unfinished.iterdir())

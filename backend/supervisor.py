@@ -337,12 +337,20 @@ class Supervisor:
         finally:
             self.holding = held
 
+    async def let_go(self, body) -> None:
+        """The results the app says it has (`done_with`) go, as the worker itself would have done."""
+        done = body.get("done_with") if isinstance(body, dict) else None
+        if isinstance(done, list) and done:
+            from .assets import Assets
+            await asyncio.to_thread(Assets(self.root).clean_store, done)
+
     async def force(self, action: str, body) -> web.Response:
         log.warning("The worker did not answer %s: doing it from the control process.", action)
         if action == "restart":
             if not isinstance(body, dict) or body.get("mode") not in ("clean", "keep"):
                 return web.json_response({"error": "Say whether to clean or keep."}, status=400)
             await self.end_and_drop()
+            await self.let_go(body)
             cleaned = 0
             if body["mode"] == "clean":                              # the worker is gone, so its temp folder can be emptied from here
                 from .assets import Assets
@@ -351,6 +359,7 @@ class Supervisor:
         if action == "stop":
             self.exiting = True
             await self.end_and_drop()
+            await self.let_go(body)
             asyncio.get_running_loop().call_later(0.3, self.stop_loop)
             return web.json_response({"stopping": True, "forced": True}, status=202)
         if action == "update":
@@ -368,6 +377,7 @@ class Supervisor:
                     result = await asyncio.to_thread(move_code, branch, commit)
                 except Exception as exc:  # noqa: BLE001 -- git names what to do
                     return web.json_response({"error": str(exc) or type(exc).__name__}, status=400)
+                await self.let_go(body)
             finally:
                 self.holding = False
             return web.json_response({"restarting": True, "forced": True, **result}, status=202)

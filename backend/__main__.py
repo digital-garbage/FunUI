@@ -59,6 +59,7 @@ def build(root: Path, comfy=(), guess_comfy=True, device="auto", always_key=Fals
     except ImportError:
         pass
     queue = Queue(state, runner, BACKEND_VERSION, ready=lambda job: not runner.missing_assets(job.manifest), code=STARTED_COMMIT, holds=assets.has)
+    assets.drop_unfinished({sha for job in queue.jobs.values() for shas in (job.results or {}).values() if isinstance(shas, list) for sha in shas})
     return Server(queue, runner, assets, library, state, BACKEND_VERSION, always_key=always_key)
 
 

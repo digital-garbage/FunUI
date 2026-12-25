@@ -253,3 +253,24 @@ def test_libraries_that_fail_to_load_are_said_and_the_model_list_stays(tmp_path,
     assert got["upscale"]["models"] == ["a.pth"] and "does not load here" in got["interpolate"]["rtx_why"]
     with pytest.raises(clip_tools.ToolError, match="does not load"):
         clip_tools.reader()
+
+
+def test_the_pieces_of_a_clip_that_was_not_finished_do_not_stay(tmp_path, monkeypatch):
+    """The second piece fails, so the first one, already stored, is of no use."""
+    t, assets = tools(tmp_path)
+    sent = [assets.put(x, "video") for x in (b"piece one", b"piece two")]
+    done = []
+
+    def stream_file(src, dst, fn, interrupted, factor, part=False):
+        if done:
+            raise clip_tools.video_pipe.ClipError("the second piece is damaged")
+        done.append(1)
+        open(dst, "wb").write(b"made of piece one")
+        return 1
+    monkeypatch.setattr(clip_tools.video_pipe, "stream_file", stream_file)
+    monkeypatch.setattr(clip_tools, "make_frames", lambda options: None)
+    monkeypatch.setattr(t, "_possible", lambda tool, model: None)
+    got = wait(t, t.start("interpolate", sent[0], "in.mp4", {"multiplier": 2}, shas=sent))
+    assert got["state"] == "error" and done
+    time.sleep(0.2)
+    assert assets.usage()["files"] == 2 and all(assets.has(s) for s in sent)

@@ -778,3 +778,45 @@ def test_a_line_too_slow_for_a_whole_block_sends_smaller_ones(served, tmp_path, 
     (tmp_path / "next.mp4").write_bytes(data[::-1])
     conn.upload(tmp_path / "next.mp4")
     assert conn.block > 512 * 1024, "and larger ones again when the line is quick"
+
+
+@pytest.mark.parametrize("answer", ["already there", "refused"])
+def test_results_go_from_the_backend_when_an_update_restarts_nothing(answer):
+    from client import code_sync
+    calls = []
+
+    class Conn:
+        def health(self):
+            return {"code": {"branch": "milestone", "commit": "old", "running": "old", "repo": "/elsewhere"}}
+
+        def _json(self, method, path, body=None, ok=(), timeout=None):
+            calls.append((path, body))
+            if path == "/api/update" and answer == "refused":
+                raise ServerError(409, "local changes")
+            return {}
+    backend = type("B", (), {"session": type("S", (), {"conn": Conn(), "mode": "ssh"})(), "done_with": lambda self: ["a" * 64]})()
+    code_sync.follow(backend, "milestone", "new", moved=True)
+    assert calls[-1] == ("/api/storage/clean", {"done_with": ["a" * 64]})
+
+
+@pytest.mark.parametrize("path,asked", [("/fun/api/git/restart", "/api/restart"), ("/fun/api/backend/stop", "/api/stop")])
+def test_restart_and_stop_name_the_results_this_computer_has(tmp_path, path, asked):
+    import types
+    from aiohttp.test_utils import TestClient, TestServer
+    from client import web
+    calls = []
+    backend = web.Backend(tmp_path / "state", tmp_path / "i.json", finder=lambda *a, **k: types.SimpleNamespace(session=None, how="", tried=[]))
+    backend.search = backend.look_here = lambda *a, **k: None
+    backend.delivered.add("a" * 64)
+    app = web.build_app(backend, tmp_path / "cache")
+
+    def _json(method, path, body=None, **k):
+        calls.append((path, body))
+        return {}
+
+    async def go():
+        async with TestClient(TestServer(app)) as tc:
+            backend.session = types.SimpleNamespace(conn=types.SimpleNamespace(_json=_json, health=lambda: {}), mode="ssh", close=lambda: None, child=None)
+            await tc.post(path, json={})
+    asyncio.run(go())
+    assert [b["done_with"] for p, b in calls if p == asked] == [["a" * 64]]

@@ -30,6 +30,7 @@ class Assets:
         self.files = self.root / "store"
         self.temp = self.root / "temp"
         self.parts = self.temp / "uploads"
+        self.unfinished = self.root / "state" / "unfinished"       # an empty file per stored piece of a run that still goes on
         self.files.mkdir(parents=True, exist_ok=True)
         self.parts.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
@@ -76,6 +77,31 @@ class Assets:
             self.path(sha).unlink(missing_ok=True)
         except (AssetError, OSError):
             pass
+
+    def note_piece(self, sha: str) -> None:
+        """`sha` is a piece of a run that still goes on: should the server be ended before the run is, the next start drops it."""
+        try:
+            self.unfinished.mkdir(parents=True, exist_ok=True)
+            (self.unfinished / self.check_name(sha)).touch()
+        except OSError:
+            pass                                             # it then stays until the person cleans the store
+
+    def settle_pieces(self, shas) -> None:
+        """The run has ended: its pieces are part of a result by now, or gone."""
+        for sha in shas:
+            try:
+                (self.unfinished / self.check_name(sha)).unlink(missing_ok=True)
+            except (AssetError, OSError):
+                pass
+
+    def drop_unfinished(self, keep) -> int:
+        """At the start: pieces of runs that were cut off with the server go, except what a finished job holds (`keep`). -> how many"""
+        left = [p.name for p in self.unfinished.iterdir()] if self.unfinished.is_dir() else []
+        for sha in left:
+            if sha not in keep:
+                self.discard(sha)
+        self.settle_pieces(left)
+        return len(left)
 
     def put_file(self, source, kind: str = "") -> str:
         """Store a file the server made itself without reading it all into memory (the file is moved into the store). Returns the sha256."""

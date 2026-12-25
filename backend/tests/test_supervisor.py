@@ -118,8 +118,11 @@ def test_hung_worker_is_replaced_on_restart_with_drop(front, monkeypatch):
             jobs.mkdir(parents=True, exist_ok=True)
             for name in ("queued", "running", "done"):
                 (jobs / f"{name}.json").write_text(json.dumps({"id": name, "state": name}))
-            async with s.post(base + "/api/restart", json={"mode": "clean", "drop_queue": True}) as r:
+            from backend.assets import Assets
+            here, away = (Assets(sup.root).put(x) for x in (b"on the computer", b"never arrived"))
+            async with s.post(base + "/api/restart", json={"mode": "clean", "drop_queue": True, "done_with": [here]}) as r:
                 said = await r.json()
+                assert not Assets(sup.root).has(here) and Assets(sup.root).has(away)
                 assert r.status == 202 and said["forced"] is True and said["cleaned"] == 1
             assert [json.loads((jobs / f"{n}.json").read_text())["state"] for n in ("queued", "running", "done")] == ["cancelled", "cancelled", "done"]
             assert not leftover.exists()                                 # a forced "clean" empties temp like a normal one

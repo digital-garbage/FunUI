@@ -65,7 +65,7 @@ def test_the_finished_chunks_of_a_failed_run_are_kept_and_those_of_a_stopped_one
     from backend.jobs import Cancelled, Job, JobFailed
     from backend.runner import Runner
     dropped = []
-    runner = Runner(None, SimpleNamespace(discard=dropped.append), "cpu")
+    runner = Runner(None, SimpleNamespace(discard=dropped.append, settle_pieces=lambda shas: None), "cpu")
     for error, kept in ((RuntimeError("cuda broke"), True), (JobFailed("out of memory", stage="sample"), True), (Cancelled(), False)):
         dropped.clear()
 

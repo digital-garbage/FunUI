@@ -235,8 +235,8 @@ export function createMaintenance({ api, flush, setupRunning = () => false }) {
       let waiting = []; try { waiting = (await api.addons()).filter((a) => a.state === "pending").map((a) => a.title); } catch { /* not knowing is not a reason to refuse */ }
       const installs = waiting.length ? `\n\nOn the way up it will also download and install: ${waiting.join(", ")}. That can take a few minutes more.` : "";
       const how = await c.modal.choice({ title: "Restart backend", subtitle: `The server is down for 10-40 s. This page reloads when it is back.${installs}`, items: [
-        { id: "keep", label: "Restart and keep", hint: "Keeps the backend's temporary files." },
-        { id: "clean", label: "Restart and clean", hint: "Also deletes the backend's temporary files (unfinished uploads and in-between files). Your media bin and kept results stay." },
+        { id: "keep", label: "Restart and keep", hint: "Keeps the backend's temporary files. Results already on this computer are deleted there." },
+        { id: "clean", label: "Restart and clean", hint: "Also deletes the backend's temporary files (unfinished uploads and in-between files). Your media bin stays, and so do results that are not on this computer yet." },
         { id: "cancel", label: "Cancel" }] }).result;
       if (!how || how === "cancel") return;
       const action = async () => {
