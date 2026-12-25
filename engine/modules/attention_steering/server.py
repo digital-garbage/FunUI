@@ -269,7 +269,7 @@ def sample(run):
                 if torch.isfinite(pooled).all():
                     run.capture("told_cond_v1" if dropped else "cond", pooled)      # "cond" is also remembered as the typed prompt's
             if dropped:
-                run.note("Kept apart: Only ideas tensor left your prompt out, so this clip's rating counts for clips made that way only")
+                run.note("Only ideas tensor left your prompt out: this clip's rating is kept under the ideas text")
                 run.capture("prompt_dropped_v1", torch.ones(1, dtype=torch.uint8, device="cpu"))
                 run.capture("terms_v1", torch.from_numpy(signature(values.get("ideas_told", "")).astype("int64")))
             if schedule != PHASES[0] or len(applied_phases) == 3:

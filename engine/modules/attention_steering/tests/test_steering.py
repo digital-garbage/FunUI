@@ -259,7 +259,7 @@ def test_related_new_prompt_retrieves_approved_layout_and_focus(tmp_path, monkey
     assert learning.prepare(manifest)[0]["learned"]["shot_memory"]["parent"] is None
 
 
-def test_a_clip_made_of_ideas_alone_is_learned_under_the_ideas_and_kept_apart(tmp_path, monkeypatch):
+def test_a_clip_made_of_ideas_alone_is_learned_under_the_ideas_and_counts_with_the_rest(tmp_path, monkeypatch):
     import numpy as np
     from core.terms import signature
     monkeypatch.setattr(taste, "ROOT", tmp_path)
@@ -302,6 +302,6 @@ def test_a_clip_made_of_ideas_alone_is_learned_under_the_ideas_and_kept_apart(tm
 
     def counted(only):
         return next(n for n in learning.prepare(made(only))[2] if "model ratings" in n)
-    assert "0 model ratings" in counted(False) and "1 model ratings" in counted(True)
+    assert "1 model ratings, 0 matching" in counted(False) and "1 model ratings, 0 matching" in counted(True)
     run(only=False, dropped=False, clip="typed")
-    assert "1 model ratings" in counted(False) and "1 model ratings" in counted(True)
+    assert "2 model ratings, 1 matching" in counted(False) and "2 model ratings, 0 matching" in counted(True)

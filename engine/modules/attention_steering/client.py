@@ -132,13 +132,11 @@ def prepare(run):
     if settings.get("force"):
         run.note("forced strength: your ratings are not used, and nothing is learned from this clip")
         return {}, {}
-    ideas_only = getattr(run, "ideas_only", False)
-    # Clips whose model read ideas alone and clips that read the prompt teach different things: neither counts for the other.
-    rows = [r for r in run.taste.rows(KIND) if ("prompt_dropped_v1" in r["rows"]) == ideas_only]
+    rows = run.taste.rows(KIND)
     from client.rating_context import matching
-    # An ideas clip is not about the typed prompt, so nothing is matched by it: all of them count alike.
-    text, cond = ("", None) if ideas_only else (run.prompt, run.cond)
-    local = rows if ideas_only else matching(rows, text, cond)
+    # A run that drops the typed prompt is not matched by it: what its model will read is not known yet.
+    text, cond = ("", None) if getattr(run, "ideas_only", False) else (run.prompt, run.cond)
+    local = matching(rows, text, cond)
     from .adherence import corrections, grip
     correction = corrections(local)
     counts = len(rows), len(local)
@@ -192,7 +190,6 @@ def finished(handle, rows):
 def predict_unrated(capture, history):
     """Score paths locally before voting. Only the executed row earns labels."""
     import numpy as np
-    history = [row for row in history if ("prompt_dropped_v1" in row["rows"]) == ("prompt_dropped_v1" in capture)]
 
     def paths(data):
         x = data.get("paths_v1")
