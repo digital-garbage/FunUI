@@ -94,7 +94,7 @@ def pack_directions(handle, kind, names, strength):
 
 
 def _prompt_file(text: str):
-    return taste.ROOT.parent / "taste-prompts" / (hashlib.sha256(text.encode("utf-8")).hexdigest() + ".npy")
+    return taste.prompts_dir() / (hashlib.sha256(text.encode("utf-8")).hexdigest() + ".npy")
 
 
 def known_cond(text: str):

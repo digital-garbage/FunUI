@@ -11,7 +11,6 @@ import asyncio
 import json
 import os
 import re
-import shutil
 import threading
 from pathlib import Path
 from typing import Optional
@@ -697,11 +696,9 @@ def build_app(backend: Backend, cache: Optional[Path] = None, key: str = "") -> 
         folder.mkdir(parents=True, exist_ok=True)
     core_config.LOCAL_DIRS.update({"output": results, "temp": temp})
     alone = only_one.take(backend.state, "app")                                  # another window's app on the same folder still needs its results
-    for old in temp.iterdir() if alone and temp.is_dir() else ():            # everything generated lives in temp and is gone at the next start
-        try:
-            old.unlink() if old.is_file() else shutil.rmtree(old, ignore_errors=True)
-        except OSError:
-            pass
+    from . import caches
+    if alone:
+        caches.empty(temp)                         # everything generated lives in temp and is gone at the next start
     runs = Runs(temp, lambda: backend.session, broadcast, backend.delivered.add)
     from . import taste, taste_routes
     taste.ROOT = backend.state / "taste"
@@ -710,6 +707,7 @@ def build_app(backend: Backend, cache: Optional[Path] = None, key: str = "") -> 
         from engine.modules.shot_camera.client import bring_up_to_date
         bring_up_to_date()
     taste_routes.register(table, P)
+    caches.register(table, P, backend.state, temp, runs)
     from . import block_routes
     block_routes.register(table, P)
     from . import phrase_routes

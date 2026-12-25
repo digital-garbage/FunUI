@@ -12,10 +12,10 @@ async function gone(title, message, work) {
 
 /** Deletes what one feature learned under one key, after asking. -> whether it is gone. */
 export const deleteKind = (app, key, kind, title) => gone("Delete what was learned?",
-  `Forget everything ${title} learned under the Taste key “${key}”, in all projects on this computer? The key's other learning and your scene ratings stay.`,
+  `Forget everything ${title} learned under the Taste key “${key}”, in all projects on this computer? The encoded form of your past prompts goes too. The key's other learning and your scene ratings stay.`,
   () => app.api.clearTasteKind(key, kind));
 
 /** Deletes a whole key, after asking. -> whether it is gone. */
 export const deleteKey = (app, key) => gone("Delete Taste key?",
-  `Forget everything all features learned under “${key}”, in all projects on this computer? Your scene ratings stay.`,
+  `Forget everything all features learned under “${key}”, in all projects on this computer? The encoded form of your past prompts goes too. Your scene ratings stay.`,
   () => app.api.deleteTasteKey(key));

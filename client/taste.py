@@ -218,8 +218,18 @@ def _files(key, kind):
     return [p for p in folder.iterdir() if p.is_file() and p.name.split(".", 1)[0] == kind and not p.name.endswith(".tmp")] if folder.is_dir() else []
 
 
+def prompts_dir():
+    """The encoded form of past prompts, shared by all keys (client.learning keeps them)."""
+    return ROOT.parent / "taste-prompts"
+
+
+def forget_prompts():
+    shutil.rmtree(prompts_dir(), ignore_errors=True)
+
+
 def clear_kind(key, kind):
-    """Forget everything one kind keeps under this key. Every Delete in the app that is about one feature ends here."""
+    """Forget everything one kind keeps under this key, and the encoded prompts. Every Delete in the app that is about one feature ends here."""
+    forget_prompts()
     with _LOCK:
         for path in _files(key, kind):
             path.unlink(missing_ok=True)
@@ -706,6 +716,7 @@ def _forget_key_runs(key):
 
 
 def delete(key):
+    forget_prompts()
     with _LOCK:
         shutil.rmtree(_dir(key), ignore_errors=True)
         _forget_key_runs(key)

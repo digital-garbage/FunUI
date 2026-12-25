@@ -52,6 +52,22 @@ function remember(id, list) {
     else localStorage.setItem(LOGKEY(id), JSON.stringify(list.filter((t) => t.t1).slice(-KEEP).map((t) => ({ you: t.you, thinking: t.thinking, reply: t.reply, status: t.status, done: t.done, plan: t.plan || null, t0: t.t0, t1: t.t1, seed: t.seed }))));
   } catch { /* lasts until the page is closed */ }
 }
+/** Every conversation kept in this browser: how many, and their size. */
+export function keptTalks() {
+  try {
+    const keys = Object.keys(localStorage).filter((k) => k.startsWith(LOGKEY("")));
+    return { ids: keys.map((k) => k.slice(LOGKEY("").length)), size: keys.reduce((n, k) => n + (localStorage.getItem(k) || "").length, 0) };
+  } catch { return { ids: [], size: 0 }; }
+}
+/** Forgets all of them, here and on the backend, as Clear in the Helper does for one project. */
+export async function forgetTalks(app) {
+  if (helperState.working > 0) throw new Error("The Helper is working right now. Wait until it is finished, or stop it, and delete then.");
+  const ids = [...new Set([...keptTalks().ids, ...log.keys()])];
+  for (const id of ids) { if (log.has(id)) log.set(id, []); remember(id, []); }
+  repaint.forEach((paint) => paint());
+  if (app.api.enhancerChatClear) await Promise.all(ids.map((id) => app.api.enhancerChatClear(`helper:${id}`))).catch((err) => { throw new Error(`Deleted here. The backend did not forget the conversations: ${err.message}`); });
+}
+const repaint = new Set();      // the open Helper window draws itself again
 let draft = "";
 /** What the Helper is doing, for whoever shows it while its window is closed (the button, the tab title): turns still working, questions waiting for Allow. */
 export const helperState = {
@@ -531,6 +547,8 @@ export function openHelper(app, origin) {
     ws.add((t) => { if (!adopted.delete(t)) return; active -= 1; busy = active > 0; if (!busy) { clearInterval(tick); tick = 0; } paint(true); });
   }
   win = c.modal.generic({ title: "Helper", subtitle: "acts on the project, you allow each change", size: "lg", origin: origin ? () => origin.node : undefined, body: c.region.stack({ gap: "sm", children: [history, box] }), actions: [clear, stopper, send] });
+  const again = () => { if (win.node && !win.node.isConnected) repaint.delete(again); else paint(true); };
+  repaint.add(again);
   paint();
   attach();
   return win;

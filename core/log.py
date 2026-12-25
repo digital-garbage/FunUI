@@ -204,6 +204,16 @@ def history(level: Optional[str] = None, limit: int = HISTORY,
     return items[-limit:]
 
 
+def forget() -> None:
+    """The Log starts empty again, here and on disk."""
+    _records.clear()
+    try:
+        if _path().is_file():
+            _path().write_text("", encoding="utf-8")
+    except OSError:
+        pass
+
+
 def _reset() -> None:
     """Tests only."""
     _records.clear()

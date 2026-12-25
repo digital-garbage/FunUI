@@ -94,7 +94,7 @@ def _filters(info: dict, o: dict):
     return ",".join(picture), f"aresample=first_pts=0,atrim=start={first / rate:.6f}:end={end / rate:.6f},asetpts=PTS-STARTPTS"
 
 
-def _folder() -> Path:
+def folder() -> Path:
     return Path(config.MEDIA_DIR).parent / "prepared"
 
 
@@ -103,15 +103,15 @@ def ready(path, options: dict) -> Path:
     path = Path(path)
     stat = path.stat()
     key = hashlib.sha256(json.dumps([str(path), stat.st_mtime_ns, stat.st_size, options], sort_keys=True).encode()).hexdigest()[:32]
-    folder = _folder()
-    out = folder / f"{key}.mp4"
+    where = folder()
+    out = where / f"{key}.mp4"
     with _LOCK:
         if out.is_file():
             os.utime(out, ns=(time.time_ns(), out.stat().st_mtime_ns))          # used now; the changed time stays, what is known about the file is kept by it
             return out
         info = _info(path)
         picture, sound = _filters(info, options)
-        folder.mkdir(parents=True, exist_ok=True)
+        where.mkdir(parents=True, exist_ok=True)
         part = out.with_suffix(".part")
         run = subprocess.run([video_pipe.ffmpeg(), "-y", "-v", "error", "-i", str(path), "-map", "0:v:0", "-vf", picture,
                               *(["-map", "0:a:0", "-af", sound, "-c:a", "aac", "-b:a", "256k"] if info["sound"] else []),
@@ -121,6 +121,12 @@ def ready(path, options: dict) -> Path:
             part.unlink(missing_ok=True)
             raise video_pipe.ClipError((run.stderr or "").strip()[-300:] or "ffmpeg could not write it")
         part.replace(out)
-        for old in sorted(folder.glob("*.mp4"), key=lambda f: max(f.stat().st_atime_ns, f.stat().st_mtime_ns), reverse=True)[KEEP:]:
+        for old in sorted(where.glob("*.mp4"), key=lambda f: max(f.stat().st_atime_ns, f.stat().st_mtime_ns), reverse=True)[KEEP:]:
             old.unlink(missing_ok=True)
         return out
+
+
+def forget() -> None:
+    """Every prepared copy goes; the next run that needs one makes it again."""
+    with _LOCK:
+        shutil.rmtree(folder(), ignore_errors=True)
