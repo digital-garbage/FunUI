@@ -87,3 +87,17 @@ test("zooming keeps the playhead where it is in the view, or the middle when it 
   assert.equal(25 * 80 - view.node.scrollLeft, 250);
   view.destroy();
 });
+
+test("dragging a picked clip takes the other picked ones along; an unpicked one goes alone", () => {
+  const seen = [];
+  const clips = ["a", "b", "c", "d"].map((id, i) => ({ id, start: i * 5, dur: 5, selected: id === "a" || id === "c" }));
+  const view = composer.timeline.stage({ pxPerSecond: 80, lanes: [{ id: "v", kind: "video", label: "Video 1", reorder: true, clips }], onReorder: (...a) => seen.push(a) });
+  document.body.append(view.node);
+  const cell = (id) => view.node.querySelector(`[data-id="${id}"]`);
+  press(cell("a"), "pointerdown", 100); press(cell("a"), "pointermove", 1700);
+  assert.deepEqual(["a", "b", "c"].map((id) => cell(id).style.transform), ["translateX(1600px)", "", "translateX(1600px)"]);
+  press(cell("a"), "pointerup", 1700);
+  press(cell("b"), "pointerdown", 100); press(cell("b"), "pointermove", 1700); press(cell("b"), "pointerup", 1700);
+  assert.deepEqual(seen, [["a", 2, ["a", "c"]], ["b", 3, undefined]]);
+  view.destroy();
+});

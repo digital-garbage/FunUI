@@ -137,3 +137,16 @@ test("an upscale from before a reload is waited for and goes on its clip", async
   await new Promise((r) => setTimeout(r, 1300));
   assert.deepEqual([ids, told, doc.scene_renders.a.media.filename], [["P"], ["j"], "a_up.mp4"]);
 });
+
+test("with several clips picked, the button upscales each of their videos once", async () => {
+  const { app, host } = rig("4x.safetensors", () => new Promise(() => {})), doc = app.project.project;
+  const asked = [];
+  doc.scene_renders.a = { media: { filename: "one.mp4", subfolder: "", type: "output" } };
+  doc.scenes.push({ id: "b", text: "y" }, { id: "c", text: "no render" });
+  doc.scene_renders.b = { media: { filename: "two.mp4", subfolder: "", type: "output" } };
+  app.api.upscale = async (media) => { asked.push(media.filename); return { job_id: media.filename }; };
+  app.selection.ids = ["a", "b", "c"];
+  host.querySelector("button").click();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(asked, ["one.mp4", "two.mp4"]);
+});

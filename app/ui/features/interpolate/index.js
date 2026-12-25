@@ -1,8 +1,7 @@
 // Interpolate a finished render with NVIDIA RTX Frame Generation: more frames, same length and sound; the result replaces the render. Never / button beside the rating / always.
 import { composer as c } from "../../composer/composer.js";
 import { inPlace } from "../../shell/place.js";
-import { genUnitId, isGenerative, unitRoot } from "../../shell/scenes.js";
-import { derived, free, freshRenders, keyOf, onGaveUp, pickUpJobs, plays, swap, take, wentThrough } from "../../shell/renders.js";
+import { derived, free, freshRenders, keyOf, onGaveUp, pickUpJobs, plays, swap, pickedRenders, take, wentThrough } from "../../shell/renders.js";
 import { DEFAULTS, RTX, follow, interpolate, modeLabel } from "./job.js";
 
 /** Whether the backend said that it has no NVIDIA card (and not only that the add-on is off). */
@@ -16,16 +15,15 @@ export default {
   setup({ host, app }) {
     const p = app.project, sel = app.selection;
     const put = inPlace(host), busy = new Set(), failures = new Map();
-    const render = (id) => ((p.project || {}).scene_renders || {})[id];
-    const target = () => {                               // the picked clip's generation unit root, when it has a render
-      const open = p.project, sc = open && open.scenes.find((s) => s.id === sel.focus);
-      const root = sc && isGenerative(sc) ? unitRoot(open, genUnitId(sc)) : null;
-      const r = root && render(root.id);
-      return r && r.media ? r.media : null;
-    };
+    let asking = false;                                  // several clips at once ask what is missing only once
     const opts = () => ({ ...DEFAULTS, ...(p.pref("interpolateOpts", {}) || {}) });
     // Pressed with nothing to interpolate with: say what would fix it, and take the person there.
     async function suggest() {
+      if (asking) return;
+      asking = true;
+      try { await ask(); } finally { asking = false; }
+    }
+    async function ask() {
       let all; try { all = await app.api.addons(); } catch { return void c.toast.warn({ text: `The backend does not answer, so whether ${RTX} runs there is not known. Try again once it is connected.` }); }
       const fg = all.find((a) => a.id === "nvidia_rtx");
       if (!fg) return void c.toast.warn({ text: `${RTX} needs an NVIDIA RTX card on Windows or Linux, so it is not available here.` });
@@ -67,11 +65,12 @@ export default {
     }
 
     function draw() {
-      const media = p.pref("interpolateMode", "never") === "button" ? target() : null;
-      if (!media) return put();
-      const done = wentThrough(media, "interpolate"), working = busy.has(keyOf(media));
-      put(c.button.sm({ label: done ? "Interpolated" : "Interpolate", minChars: 13, tone: "ghost", busy: working, disabled: working || done,
-        title: "Add in-between frames to this video with NVIDIA RTX. The original stays in the takes.", onClick: () => run(media, true) }).node);
+      const media = p.pref("interpolateMode", "never") === "button" ? pickedRenders(p.project, sel) : [];
+      if (!media.length) return put();
+      const todo = media.filter((m) => !wentThrough(m, "interpolate")), working = todo.some((m) => busy.has(keyOf(m)));
+      put(c.button.sm({ label: todo.length ? "Interpolate" : "Interpolated", minChars: 13, tone: "ghost", busy: working, disabled: todo.every((m) => busy.has(keyOf(m))),
+        title: media.length > 1 ? `Add in-between frames to the ${media.length} picked videos with NVIDIA RTX. The originals stay in the takes.` : "Add in-between frames to this video with NVIDIA RTX. The original stays in the takes.",
+        onClick: () => pickedRenders(p.project, sel).filter((m) => !wentThrough(m, "interpolate")).forEach((m) => run(m, true)) }).node);
     }
 
     // Upscale goes first when both are on "always"; when it cannot (no model, no RTX, an error) the render is interpolated as it is

@@ -433,9 +433,11 @@ def enhance_prompt(text, enabled=False, engine_model="", instructions="", max_le
     """`image`: the pictures of the run, one or a list. `markup`: whether (word:1.5) and [a|b] mean something in this run; without it they are plain text."""
     from . import engine as _eng
     _eng.ASKING.budget = max(int(thinking_budget or 0), 0)
+    owner = str(conversation or "").split(":")[0]      # the project: its own tabs show this run, another project's do not
+    record = lambda entry: _log({**entry, "project": owner})      # noqa: E731
     if not enabled:
         # still the final prompt, and the Composer's Enhance tab shows what was encoded either way
-        _log({"prompt_id": _prompt_id(), "status": "off: the prompt ran as typed", "before": text, "after": text,
+        record({"prompt_id": _prompt_id(), "status": "off: the prompt ran as typed", "before": text, "after": text,
                      "thinking": "", "sent": "", "ok": True})
         return (text, "off")
     prompts = {"chat_prompt": chat_prompt, "notes_prompt": notes_prompt, "compact_prompt": compact_prompt,
@@ -448,7 +450,7 @@ def enhance_prompt(text, enabled=False, engine_model="", instructions="", max_le
         pre, post = _around(text, str(head or "").strip(), str(tail or "").strip())
         if pre is None:
             log.warning("FunUI Prompt enhancer", "the global prefix/postfix could not be found in the prompt; the original prompt is used")
-            _log({"prompt_id": _prompt_id(), "status": "the prefix/postfix could not be found in the prompt; prompt unchanged",
+            record({"prompt_id": _prompt_id(), "status": "the prefix/postfix could not be found in the prompt; prompt unchanged",
                          "before": text, "after": text, "thinking": "", "sent": "", "ok": False})
             return (text, "prefix/postfix not found")
         body = text.strip()[len(pre):].strip()
@@ -462,11 +464,11 @@ def enhance_prompt(text, enabled=False, engine_model="", instructions="", max_le
             _stop_if_interrupted()                              # a stopped job is not a model that failed
             picked = encoder_file or engine_model
             log.warning("FunUI Prompt enhancer", f"could not load the model {picked}: {e}; the original prompt is used")
-            _log({"prompt_id": _prompt_id(), "status": f"could not load the model {picked}: {e}", "before": text,
+            record({"prompt_id": _prompt_id(), "status": f"could not load the model {picked}: {e}", "before": text,
                   "after": text, "thinking": "", "sent": "", "ok": False})
             return (text, "engine failed")
     if clip is None:
-        _log({"prompt_id": _prompt_id(), "status": "no model is picked", "before": text, "after": text, "thinking": "", "sent": "", "ok": False})
+        record({"prompt_id": _prompt_id(), "status": "no model is picked", "before": text, "after": text, "thinking": "", "sent": "", "ok": False})
         return (text, "no model")
     lines = lambda s: [x for x in str(s or "").splitlines() if x.strip()]    # noqa: E731
     sent = LOCAL if isinstance(LOCAL, dict) and LOCAL.get("sent") else {}       # the person's computer sent its own shortcuts and files with the run
@@ -556,5 +558,5 @@ def enhance_prompt(text, enabled=False, engine_model="", instructions="", max_le
                       "prompt": body, "feedback": [c for _, c in fresh], "rating": rating_line if pass_rating else "", **({"rated_scene": str(rating_scene)} if pass_rating and rating_line and rating_scene else {}), **({"scene": scene} if scene else {})})
         while len(CONVOS) > MAX_CONVOS:
             CONVOS.popitem(last=False)
-    _log({"prompt_id": _prompt_id(), "status": status + compacted, "conversation": key, "context": context, "compacted": did, "summary": state["summary"] if (did and state) else "", **info})
+    record({"prompt_id": _prompt_id(), "status": status + compacted, "conversation": key, "context": context, "compacted": did, "summary": state["summary"] if (did and state) else "", **info})
     return (out, status)

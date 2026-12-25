@@ -5,6 +5,12 @@ import { RULE_LABELS } from "./editrequest.js";
 /** The engine model a chat runs on: the one set, or the file picked from the backend's list (an older project's saved encoder runs the same way). */
 export const engineOf = (inp) => String(inp.engine_model || "").trim() || (inp.encoder_file ? `comfy:${inp.encoder_file}` : "");
 
+/** The enhancer's runs that are this project's to show: its own, and those from before runs named their project. */
+export function ownRuns(runs, project) {
+  const id = String((project && project.id) || "");
+  return (runs || []).filter((r) => { const by = r.project || String(r.conversation || "").split(":")[0]; return !by || by === id; });
+}
+
 /** The nearest ancestor that scrolls (the Composer window's body). */
 export function scrollParent(node) {
   if (typeof getComputedStyle !== "function") return null;

@@ -63,9 +63,9 @@ const stage = {
         edit((pr) => edge === "out" ? edits.resize(pr, id, dur + d, TRIM_GRID) : d > 0 && edits.trimLeft(pr, id, d, TRIM_GRID));   // the left edge only cuts in
       },
       onNudge: (id, sec) => edit((pr) => edits.nudge(pr, id, sec)),
-      onReorder: (id, index) => edit((pr) => {      // the stage counts pauses too; the cut counts scenes
-        const all = segments(pr).filter((s) => s.id !== id);
-        return edits.reorder(pr, id, all.slice(0, index).filter((s) => s.kind === "scene").length, sceneIds(pr));
+      onReorder: (id, index, ids = [id]) => edit((pr) => {      // the stage counts pauses too; the cut counts scenes
+        const all = segments(pr).filter((s) => !ids.includes(s.id));
+        return edits.reorder(pr, ids, all.slice(0, index).filter((s) => s.kind === "scene").length, sceneIds(pr));
       }),
     });
     const wave = waves(app.api && app.api.soundPeaks, () => draw());

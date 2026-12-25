@@ -146,14 +146,13 @@ export function restoreToPlan(p, id) {
   return true;
 }
 
-/** Move a clip within the CUT (never the plan) to `to`, an index among the other clips. */
+/** Move a clip, or several together, within the CUT (never the plan) to `to`, an index among the other clips. Several keep their order. */
 export function reorder(p, id, to, order) {
-  const ids = order.slice();
-  const from = ids.indexOf(id);
-  if (from < 0) return false;
-  ids.splice(from, 1);
+  const moved = order.filter((x) => [].concat(id).includes(x));
+  if (!moved.length) return false;
+  const ids = order.filter((x) => !moved.includes(x));
   const at = Math.max(0, Math.min(ids.length, to));
-  ids.splice(at, 0, id);
+  ids.splice(at, 0, ...moved);
   if (ids.every((x, i) => x === order[i])) return false;
   p.timeline_order = ids;
   p.timeline_manually_ordered = true;     // from now on an edit to the plan must keep this order

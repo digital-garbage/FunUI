@@ -177,7 +177,10 @@ define("timeline", "stage", ({ pxPerSecond = 80, label = "Timeline", lanes: init
       },
     })));
 
-    let moved = false;
+    let moved = false, along = [];
+    // Picked clips of the cut travel together; a drag of one that is not picked takes only it.
+    const group = () => (lane.reorder && clip.selected ? lane.clips.filter((c) => c.selected) : [clip]);
+    const shift = (x) => along.forEach((n) => { n.style.transform = x; });
     disposers.push(dragOver(cell, {
       onStart: ({ event }) => { if (event.target.closest("[data-action],[data-trim]")) { moved = null; return; } moved = false; },
       onMove: ({ dx, event }) => {
@@ -185,9 +188,13 @@ define("timeline", "stage", ({ pxPerSecond = 80, label = "Timeline", lanes: init
         if (Math.abs(dx) >= MOVE_THRESHOLD_PX && (lane.reorder || lane.move)) moved = true;
         if (moved && lane.move) dx = snapped(clip, [clip.start, clip.start + clip.dur], dx / px, event) * px;
         if (moved && lane.nudge) dx = (landing(clip, dx / px, event) - clip.start) * px;
-        if (moved) cell.style.transform = `translateX(${dx}px)`;
+        if (!moved) return;
+        const ids = group().map((c) => c.id);
+        along = [...cell.parentNode.children].filter((n) => n === cell || ids.includes(n.dataset.id));
+        shift(`translateX(${dx}px)`);
       },
       onEnd: ({ dx, event, cancelled }) => {
+        shift("");
         cell.style.transform = "";
         if (moved === null || cancelled) return;
         if (!moved) {
@@ -196,11 +203,14 @@ define("timeline", "stage", ({ pxPerSecond = 80, label = "Timeline", lanes: init
         }
         if (lane.move) { if (onMove) onMove(clip.id, snapped(clip, [clip.start, clip.start + clip.dur], dx / px, event)); draw(); return; }          // a free lane: the clip goes where it was dropped, in seconds
         // Dropped where its middle now sits among the lane's other clips.
+        const together = group(), ids = together.map((c) => c.id);
         const mid = clip.start + clip.dur / 2 + dx / px;
-        const others = lane.clips.filter((c) => c.id !== clip.id);
+        const others = lane.clips.filter((c) => !ids.includes(c.id));
         const index = others.filter((c) => c.start + c.dur / 2 < mid).length;
-        if (lane.nudge && onNudge && index === others.filter((c) => c.start + c.dur / 2 < clip.start + clip.dur / 2).length) { onNudge(clip.id, landing(clip, dx / px, event)); draw(); return; }          // same place in the order: only the time moved
-        if (onReorder) onReorder(clip.id, index);
+        if (lane.nudge && onNudge && index === others.filter((c) => c.start + c.dur / 2 < clip.start + clip.dur / 2).length) {          // same place in the order: only the time moved, and the first picked one takes the rest along
+          onNudge(together[0].id, together[0].start + landing(clip, dx / px, event) - clip.start); draw(); return;
+        }
+        if (onReorder) onReorder(clip.id, index, together.length > 1 ? ids : undefined);
         draw();
       },
     }));

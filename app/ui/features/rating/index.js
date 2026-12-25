@@ -1,6 +1,7 @@
 // "Scene N · Rate…": say how a render turned out. FunUI's taste learns from it on the next Generate.
 import { composer as c } from "../../composer/composer.js";
 import { inPlace } from "../../shell/place.js";
+import { ownRuns } from "../../shell/chatkit.js";
 import { genUnitId, isGenerative, orderedScenes, sceneNo, unitRoot } from "../../shell/scenes.js";
 import { addComment, learnClock } from "../composer/chat.js";
 import { ASPECTS, detailedRating, faultsOf, CHOICES, FORGET, nameOf, tasteOf } from "./choices.js";
@@ -95,7 +96,7 @@ export default {
     const askComment = async (title, label, placeholder, promptId) => {
       const text = await c.modal.prompt({ title, label, placeholder, confirmLabel: "Send" }).result;
       if (!text || !text.trim()) return;
-      const runs = await Promise.resolve().then(() => app.api.enhancerRuns()).then((r) => { learnClock(r); return r.runs || []; }, () => []);
+      const runs = await Promise.resolve().then(() => app.api.enhancerRuns()).then((r) => { learnClock(r); return ownRuns(r.runs, app.project.project); }, () => []);
       const last = runs[runs.length - 1] || null;
       const sent = () => c.toast.good({ text: "Comment sent: the next Generate rewrites with it. It stands in the Chat tab of Composer, where you can remove it." });
       if (promptId === undefined) { if (addComment(app, text, last)) sent(); return; }

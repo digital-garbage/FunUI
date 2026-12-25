@@ -1,8 +1,7 @@
 // Upscale a finished render with a model from the backend's upscale_models folder, or with NVIDIA RTX Super Resolution; the result replaces the render. Never / button beside the rating / always.
 import { composer as c } from "../../composer/composer.js";
 import { inPlace } from "../../shell/place.js";
-import { genUnitId, isGenerative, unitRoot } from "../../shell/scenes.js";
-import { derived, free, freshRenders, gaveUp, pickUpJobs, take, wentThrough } from "../../shell/renders.js";
+import { derived, free, freshRenders, gaveUp, pickUpJobs, pickedRenders, take, wentThrough } from "../../shell/renders.js";
 import { RTX, RTX_DEFAULTS, keepsSize, keyOf, follow, plays, qualityLabel, swap, upscale } from "./job.js";
 
 export default {
@@ -13,18 +12,17 @@ export default {
   setup({ host, app }) {
     const p = app.project, sel = app.selection;
     const put = inPlace(host), busy = new Set(), failures = new Map(), heavy = new Set();
-    const render = (id) => ((p.project || {}).scene_renders || {})[id];
-    const target = () => {                               // the picked clip's generation unit root, when it has a render
-      const open = p.project, sc = open && open.scenes.find((s) => s.id === sel.focus);
-      const root = sc && isGenerative(sc) ? unitRoot(open, genUnitId(sc)) : null;
-      const r = root && render(root.id);
-      return r && r.media ? r.media : null;
-    };
+    let asking = false;                                  // several clips at once ask what is missing only once
 
     const rtxOn = () => p.pref("upscaleEngine", "model") === "rtx";
     const rtxOpts = () => ({ ...RTX_DEFAULTS, ...(p.pref("upscaleRtx", {}) || {}) });
     // Pressed with nothing to upscale with: say what would fix it, and take the person there.
     async function suggest() {
+      if (asking) return;
+      asking = true;
+      try { await ask(); } finally { asking = false; }
+    }
+    async function ask() {
       let all = []; try { all = await app.api.addons(); } catch { /* no add-on list: the model way alone */ }
       const vsr = all.find((a) => a.id === "nvidia_rtx");
       const offer = await app.api.upscaleModels().catch(() => null);
@@ -89,11 +87,12 @@ export default {
     }
 
     function draw() {
-      const media = p.pref("upscaleMode", "never") === "button" ? target() : null;
-      if (!media) return put();
-      const working = busy.has(keyOf(media)) || wentThrough(media, "upscale");
-      put(c.button.sm({ label: wentThrough(media, "upscale") ? "Upscaled" : "Upscale", minChars: 10, tone: "ghost", busy: busy.has(keyOf(media)), disabled: working,
-        title: "Upscale this video with the engine picked in Settings ▸ Editor. The original stays in the takes.", onClick: () => run(media, true) }).node);
+      const media = p.pref("upscaleMode", "never") === "button" ? pickedRenders(p.project, sel) : [];
+      if (!media.length) return put();
+      const todo = media.filter((m) => !wentThrough(m, "upscale")), working = todo.some((m) => busy.has(keyOf(m)));
+      put(c.button.sm({ label: todo.length ? "Upscale" : "Upscaled", minChars: 10, tone: "ghost", busy: working, disabled: todo.every((m) => busy.has(keyOf(m))),
+        title: media.length > 1 ? `Upscale the ${media.length} picked videos with the engine picked in Settings ▸ Editor. The originals stay in the takes.` : "Upscale this video with the engine picked in Settings ▸ Editor. The original stays in the takes.",
+        onClick: () => pickedRenders(p.project, sel).filter((m) => !wentThrough(m, "upscale")).forEach((m) => run(m, true)) }).node);
     }
 
     const fresh = freshRenders();                        // "Always": every new render is upscaled

@@ -1,5 +1,7 @@
 // What the steps that rewrite a finished render (upscale, interpolate) share: naming a file, waiting for its background job, swapping it under every
 // scene that plays it, and remembering which steps a file has been through so two "always" modes can never feed each other forever. Pure of the page.
+import { genUnitId, isGenerative, unitRoot } from "./scenes.js";
+
 export const keyOf = (m) => `${m.type || "output"}/${m.subfolder || ""}/${m.filename}`;
 
 /** For the "always" modes: a function to call at every change of the open project, that answers the media rendered since the last call. What was there
@@ -168,4 +170,16 @@ export function forgetGone(p, gone) {
   }
   if (p.past_ratings && p.past_ratings.length > MAX_PAST_RATINGS) p.past_ratings.splice(0, p.past_ratings.length - MAX_PAST_RATINGS);
   return hit;
+}
+
+/** The finished videos of the picked clips, one for each generation unit: what a clip tool's button works on. */
+export function pickedRenders(project, sel) {
+  const found = new Map();
+  for (const id of (sel.ids || []).length ? sel.ids : [sel.focus]) {
+    const sc = project && project.scenes.find((s) => s.id === id);
+    const root = sc && isGenerative(sc) ? unitRoot(project, genUnitId(sc)) : null;
+    const r = root && (project.scene_renders || {})[root.id];
+    if (r && r.media) found.set(keyOf(r.media), r.media);
+  }
+  return [...found.values()];
 }

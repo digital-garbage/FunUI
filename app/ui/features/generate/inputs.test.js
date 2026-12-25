@@ -223,7 +223,7 @@ test("Send everything into chat names the project's conversation, and Reset star
   const go = (on, epoch) => buildInputs({ project: { id: "p1", scenes: [], editor_settings: { enhance_chat_epoch: epoch } }, scene: { id: "s", text: "x" }, slots: [{ id: "e", node: "FunUIEnhancePrompt", inputs: { to_chat: on } }], expand: async ({ text }) => ({ text }) });
   assert.equal((await go(true, 2)).inputs.e.conversation, "p1:2");
   assert.equal((await go(true, undefined)).inputs.e.conversation, "p1:0");
-  assert.equal((await go(false, 2)).inputs.e?.conversation, undefined);
+  assert.equal((await go(false, 2)).inputs.e.conversation, "p1:2");      // named all the same: the run is the project's
   assert.equal((await go(true, 2)).inputs.e.scene, "s");          // a label onlyn
   assert.equal((await go(false, 2)).inputs.e?.scene, undefined);
 });

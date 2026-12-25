@@ -39,6 +39,12 @@ test("a scene an earlier build took out of the plan can come back", () => {
   restoreToPlan(p, "a");
   assert.deepEqual([p.scenes[0].excluded, p.scenes[0].removed_from_plan], [false, false]);
 });
+test("several picked clips move together and keep their order", () => {
+  const p = {};
+  assert.equal(reorder(p, ["c", "a"], 2, ["a", "b", "c", "d"]), true);
+  assert.deepEqual(p.timeline_order, ["b", "d", "a", "c"]);
+});
+
 test("reordering the cut pins an order and never touches the plan", () => {
   const p = mk();
   assert.equal(reorder(p, "a", 1, ["a", "b"]), true);

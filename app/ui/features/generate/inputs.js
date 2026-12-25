@@ -85,9 +85,11 @@ export async function buildInputs({ project, scene, slots, expand, frames, words
   if (lastFrameAt) raw[lastFrameAt].carried = true;
   for (const e of (slots || []).filter((s) => s.node === "FunUIEnhancePrompt")) {
     if (!lastFrame && ((raw[e.id] || {}).last_frame ?? (e.inputs || {}).last_frame) === true) noLastFrame = true;
-    // "Send everything into chat": the conversation is the project's, and Reset in the Chat tab starts a new one.
+    // The conversation is the project's: it says whose rewrite a run was, and with "Send everything into chat" on it is kept up (Reset in the Chat tab starts a new one).
     // The scene goes along only as a label: running it again is a new turn like any other, nothing is removed.
-    if (((raw[e.id] || {}).to_chat ?? (e.inputs || {}).to_chat) === true) { put(e, "conversation", `${project.id || ""}:${(project.editor_settings || {}).enhance_chat_epoch || 0}`); if (scene && scene.id) put(e, "scene", String(scene.id)); }
+    const chats = ((raw[e.id] || {}).to_chat ?? (e.inputs || {}).to_chat) === true;
+    if (chats || project.id) put(e, "conversation", `${project.id || ""}:${(project.editor_settings || {}).enhance_chat_epoch || 0}`);
+    if (chats && scene && scene.id) put(e, "scene", String(scene.id));
     // "Pass the rating": the scene's own rating when it is run again (how its last answer was received), else the scene right before when that was rated,
     const on = (name) => ((raw[e.id] || {})[name] ?? (e.inputs || {})[name]) === true;
     if (on("pass_rating") && on("to_chat")) {          // the rating belongs to the conversation: without it nothing is sent

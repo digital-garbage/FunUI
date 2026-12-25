@@ -1,6 +1,6 @@
 // Enhance: a language model rewrites the finished prompt before it is encoded. These are the inputs of the pipeline's
 // enhancer node, edited through the shared pipeline state; off, or on failure, the prompt runs as typed.
-import { madeBy } from "../../shell/chatkit.js";
+import { madeBy, ownRuns } from "../../shell/chatkit.js";
 import { composer as c } from "../../composer/composer.js";
 import { RATING_PREFIX } from "../rating/choices.js";
 import { pickFiles } from "./repo_pick.js";
@@ -241,7 +241,7 @@ export function enhance(app, own) {
   refreshDownloads();
   const watch = () => Promise.resolve().then(() => app.api.enhancerLive()).then((r) => {
     const now = liveOn() && r && r.id && !r.done ? r : null;
-    if (JSON.stringify(now) !== JSON.stringify(writing)) { const ended = writing && !now; writing = now; if (alive && !app.dom.typingIn(page.node)) { if (ended) app.api.enhancerRuns().then((x) => { last = (x.runs || []).slice(-1)[0] || last; draw(); }).catch(() => draw()); else draw(); } }
+    if (JSON.stringify(now) !== JSON.stringify(writing)) { const ended = writing && !now; writing = now; if (alive && !app.dom.typingIn(page.node)) { if (ended) app.api.enhancerRuns().then((x) => { last = ownRuns(x.runs, app.project && app.project.project).slice(-1)[0] || last; draw(); }).catch(() => draw()); else draw(); } }
   }).catch(() => {}).finally(() => { if (alive) { tick = setTimeout(watch, writing ? 600 : 2500); if (tick && tick.unref) tick.unref(); } });
   watch();
   app.api.enhancerEncoders().then((r) => { encoders = { files: r.files || [], families: [] }; draw(); }).catch(() => {});
@@ -257,8 +257,8 @@ export function enhance(app, own) {
     app.api.enhancerDefaults(...by).then((d) => { if (alive && asked === key) { defaults = d; draw(); } }).catch(() => { asked = ""; });
   };
   fetchDefaults();
-  if (app.on) own(app.on(() => fetchDefaults()));      // another scene picked, a picture given to it
-  const fetchRuns = () => app.api.enhancerRuns().then((r) => { last = (r.runs || []).filter((x) => x.kind !== "chat").slice(-1)[0] || null; if (!typing()) draw(); }).catch(() => {});
+  if (app.on) own(app.on((what) => { fetchDefaults(); if (what === "open") fetchRuns(); }));      // another project has its own last rewrite      // another scene picked, a picture given to it
+  const fetchRuns = () => app.api.enhancerRuns().then((r) => { last = ownRuns(r.runs, app.project && app.project.project).filter((x) => x.kind !== "chat").slice(-1)[0] || null; if (!typing()) draw(); }).catch(() => {});
   fetchRuns();
   // a run that ends while this tab is open shows its prompt here without reopening it
   let phase = null;
