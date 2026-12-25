@@ -1,5 +1,6 @@
 // Enhance: a language model rewrites the finished prompt before it is encoded. These are the inputs of the pipeline's
 // enhancer node, edited through the shared pipeline state; off, or on failure, the prompt runs as typed.
+import { madeBy } from "../../shell/chatkit.js";
 import { composer as c } from "../../composer/composer.js";
 import { RATING_PREFIX } from "../rating/choices.js";
 import { pickFiles } from "./repo_pick.js";
@@ -212,7 +213,7 @@ export function enhance(app, own) {
       ]),
       group("sys", "System prompts", own ? `${own} of ${PROMPTS.length} changed` : "All built-in", [
         c.hint.default({ text: "In the order a request meets it. An empty field uses the built-in text shown in it. Any field can use the macros listed below. Fields that do not apply are greyed out." }),
-        field("Style", c.select.md({ label: "Style", value: style, disabled: off(), options: styles.map((n) => ({ value: n, label: n === "dynamic" ? "Dynamic (more motion)" : "Default" })), onChange: (x) => set("style", x) }), "Which built-in rewrite instructions an empty Rewrite instructions field means. Dynamic asks for a concrete action beat, a change over time and secondary motion in every shot."),
+        field("Style", c.select.md({ label: "Style", value: style, disabled: off(), options: styles.map((n) => ({ value: n, label: n === "dynamic" ? "Dynamic (more motion)" : "Default" })), onChange: (x) => set("style", x) }), "Which built-in rewrite instructions an empty Rewrite instructions field means. Dynamic asks for a concrete action beat, a change over time and secondary motion in every shot; for a model that makes pictures, for a subject caught mid-action. Editing a picture has one text for both."),
         ...PROMPTS.map(([n, label, hint, rows, dflt, dep]) => field(label, c.textarea.md({ label, rows, disabled: CHAT.includes(dep) ? free(engineSet, live[dep]) : off(dep ? live[dep] : true), value: val(n, ""), placeholder: dflt ? dflt() : defaults && defaults.prompts ? defaults.prompts[n] || "" : "(built-in text)", onCommit: (x) => set(n, x) }), hint)),
         c.collapsible.default({ label: "Macros", body: c.region.stack({ gap: "xs", children: [
           ...Object.entries((defaults && defaults.macros) || {}).map(([n, d]) => c.hint.default({ text: `[[${n}]]: ${d}` })),
@@ -246,8 +247,17 @@ export function enhance(app, own) {
   app.api.enhancerEncoders().then((r) => { encoders = { files: r.files || [], families: [] }; draw(); }).catch(() => {});
   // Another project's pipeline, or an edit made elsewhere: redraw, but never under a field being typed in.
   const typing = () => app.dom.typingIn(page.node);
-  own(ps.subscribe(() => { if (!typing()) draw(); }));
-  app.api.enhancerDefaults().then((d) => { defaults = d; draw(); }).catch(() => {});
+  own(ps.subscribe(() => { fetchDefaults(); if (!typing()) draw(); }));
+  // the built-in texts are those of the model picked and of the selected scene: asked for again when either changes them
+  let asked = "";
+  const fetchDefaults = () => {
+    const by = madeBy(app), key = by.join("|");
+    if (key === asked) return;
+    asked = key;
+    app.api.enhancerDefaults(...by).then((d) => { if (alive && asked === key) { defaults = d; draw(); } }).catch(() => { asked = ""; });
+  };
+  fetchDefaults();
+  if (app.on) own(app.on(() => fetchDefaults()));      // another scene picked, a picture given to it
   const fetchRuns = () => app.api.enhancerRuns().then((r) => { last = (r.runs || []).filter((x) => x.kind !== "chat").slice(-1)[0] || null; if (!typing()) draw(); }).catch(() => {});
   fetchRuns();
   // a run that ends while this tab is open shows its prompt here without reopening it

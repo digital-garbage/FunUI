@@ -120,7 +120,7 @@ export const api = {
   shortcutPhrases: () => call("GET", "/api/shortcuts/phrases"),
   revolver: () => call("GET", "/api/shortcuts/revolver"),
   setRevolver: (enabled, random) => call("POST", "/api/shortcuts/revolver", { enabled, random }),
-  enhancerDefaults: () => once("enh-defaults", () => call("GET", "/api/m/conditioning_prompt_enhancer/defaults")),
+  enhancerDefaults: (family = "", picture = false) => once(`enh-defaults:${family}:${picture}`, () => call("GET", `/api/m/conditioning_prompt_enhancer/defaults?${new URLSearchParams({ family, picture: picture ? "1" : "" })}`)),
   enhancerEncoders: () => call("GET", "/api/m/conditioning_prompt_enhancer/encoders"),
   enhancerChat: (body) => call("POST", "/api/m/conditioning_prompt_enhancer/chat", body),
   enhancerRuns: () => call("GET", "/api/m/conditioning_prompt_enhancer/runs"),

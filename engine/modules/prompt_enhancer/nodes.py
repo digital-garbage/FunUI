@@ -429,7 +429,7 @@ def enhance_prompt(text, enabled=False, engine_model="", instructions="", max_le
             temperature=0.7, top_p=0.92, top_k=50, min_p=0.05, repetition_penalty=1.3,
             presence_penalty=0.0, seed=0, thinking=False, thinking_comments=True, thinking_chat=True, thinking_helper=True, helper_max_length=0, helper_temperature=0.3, thinking_budget=0, encoder_file="", image=None, markup=True, use_image=True, shortcuts="",
             lorebooks="", reference_intro="", name_entries=True, chat="", style="default", scope="whole", last_frame=False, pass_rating=False, comment_button=False, notes="", video_length="", aspect_ratio="", rating_prefix="", rating_scene="", rating_line="", to_chat=False, conversation="", scene="", compact=True, context_tokens=0, head="", tail="",
-            chat_prompt="", notes_prompt="", compact_prompt="", conversation_prompt="", turns_prompt="", marks_prompt="", fixed_prompt="", edit_prompt="", self_edit=False, refine_passes=0, refine_prompt="", request_prompt="", briefing_prompt="", edit_text_prompt="", helper_prompt="", helper_text_prompt="", helper_compact_prompt="", precision="auto", prefix_cache=True, lookup_tokens=0, compile_decode=False, briefing=False, settings=None, clip=None):
+            chat_prompt="", notes_prompt="", compact_prompt="", conversation_prompt="", turns_prompt="", marks_prompt="", fixed_prompt="", edit_prompt="", self_edit=False, refine_passes=0, refine_prompt="", request_prompt="", briefing_prompt="", edit_text_prompt="", helper_prompt="", helper_text_prompt="", helper_compact_prompt="", precision="auto", prefix_cache=True, lookup_tokens=0, compile_decode=False, briefing=False, settings=None, clip=None, kind="video"):
     """`image`: the pictures of the run, one or a list. `markup`: whether (word:1.5) and [a|b] mean something in this run; without it they are plain text."""
     from . import engine as _eng
     _eng.ASKING.budget = max(int(thinking_budget or 0), 0)
@@ -482,7 +482,8 @@ def enhance_prompt(text, enabled=False, engine_model="", instructions="", max_le
     if not key:                                                   # comments and ratings are about earlier rewrites: without the conversation the model gets this request alone
         rounds, pass_rating, rating_line = [], False, ""
     masked, marks = mask_markup(body) if markup else (body, [])
-    system = str(instructions or "").strip() or en.STYLES.get(style, en.SYSTEM_PROMPT)
+    built = en.styles(kind)
+    system = str(instructions or "").strip() or built.get(style, built["default"])
     if marks:
         system += "\n\n" + en.pick(prompts, "marks_prompt")
     if pre or post:               # the model never sees them in the text it rewrites, so it is told they are there

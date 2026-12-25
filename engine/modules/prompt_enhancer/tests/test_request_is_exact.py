@@ -199,3 +199,25 @@ def test_nothing_said_before_reaches_the_model_once_the_conversation_is_switched
     text = ask(clip, instructions=macros, to_chat=False, image=object() if picture else None, **said)
     assert not [x for x in ("ANSWER1", "FIRSTONE", "WARMER", "OLDREWRITE", "RATEDGOOD", "OLDSUMMARY", "MYTURNS", "MYPLAIN") if x in text], text
     assert clip.parts[-1][1] == () and len(nodes.CONVOS["c"]["turns"]) == 1          # and the conversation itself is left as it was
+
+
+def test_a_model_that_makes_pictures_gets_the_picture_instructions():
+    import importlib
+    from types import SimpleNamespace
+
+    from engine.modules.prompt_enhancer import enhance, server
+    from shared.contract import read_model, validate_model
+
+    def model(family):
+        name = f"engine.models.{family}"
+        return validate_model(read_model(importlib.import_module(name)), source=name)
+
+    def run(family, media):
+        return SimpleNamespace(ctx=SimpleNamespace(model=model(family)), values={"media": media})
+
+    start, reference, sound = {"source_image": [{"sha256": "a"}]}, {"reference_0": [{"sha256": "b"}]}, {"source_image": []}
+    assert [server._kind(run("h3", start)), server._kind(run("sd15", {})), server._kind(run("sd15", start))] == ["video", "new", "new"]
+    assert [server._kind(run("h3_image", m)) for m in ({}, sound, start, reference)] == ["new", "new", "edit", "edit"]
+    assert enhance.styles("video")["default"] == enhance.SYSTEM_PROMPT and enhance.styles("new")["default"] == enhance.PICTURE_PROMPT
+    assert "not at rest.\n\nOutput:" in enhance.styles("new")["dynamic"] and "not at rest" not in enhance.PICTURE_PROMPT
+    assert set(enhance.styles("edit").values()) == {enhance.EDIT_PICTURE_PROMPT}

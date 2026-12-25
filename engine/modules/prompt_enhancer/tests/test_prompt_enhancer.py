@@ -319,8 +319,15 @@ def test_the_defaults_route_lists_the_styles():
             return d
     mod._routes(T(), "/m", W)
     import asyncio
-    got = asyncio.run(table["/m/defaults"](None))
-    assert set(got["styles"]) == {"default", "dynamic"} and got["instructions"] == got["styles"]["default"]
+    from types import SimpleNamespace
+    from engine.modules.prompt_enhancer import enhance
+
+    def ask(**query):
+        return asyncio.run(table["/m/defaults"](SimpleNamespace(rel_url=SimpleNamespace(query=query))))
+    got = ask(family="", picture="")
+    assert set(got["styles"]) == {"default", "dynamic"} and got["instructions"] == got["styles"]["default"] == enhance.SYSTEM_PROMPT
+    assert [ask(family=f, picture=p)["instructions"] for f, p in (("sd15", "1"), ("h3_image", ""), ("h3_image", "1"), ("h3", "1"), ("nothing", ""), ("../x", ""))] == [
+        enhance.PICTURE_PROMPT, enhance.PICTURE_PROMPT, enhance.EDIT_PICTURE_PROMPT, enhance.SYSTEM_PROMPT, enhance.SYSTEM_PROMPT, enhance.SYSTEM_PROMPT]
 
 
 

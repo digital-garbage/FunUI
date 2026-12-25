@@ -286,7 +286,7 @@ SETTINGS = {'enabled': {'type': 'bool',
            'default': 'default',
            'options': [{'value': 'default', 'label': 'default'}, {'value': 'dynamic', 'label': 'dynamic'}],
            'hint': 'default: the built-in instructions. dynamic: adds a concrete action, a change over time and secondary motion to every '
-                   'shot. Typed Instructions override both.',
+                   'shot; for a picture, catches the subject mid-action. Typed Instructions override both.',
            'label': 'Style',
            'when': {'enabled': True}},
  'scope': {'type': 'enum',

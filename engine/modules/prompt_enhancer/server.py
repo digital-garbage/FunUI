@@ -42,7 +42,7 @@ def prepare(run) -> None:
     if settings.get("enabled"):
         log.info("Prompt enhancer: rewriting the prompt")
     try:
-        out, status = enhance_prompt(text, **settings, image=_pictures(run) if settings.get("enabled") and settings.get("use_image", True) else None, markup=_reads_markup(run))
+        out, status = enhance_prompt(text, **{**settings, "kind": _kind(run)}, image=_pictures(run) if settings.get("enabled") and settings.get("use_image", True) else None, markup=_reads_markup(run))
     except Exception as exc:                                      # noqa: BLE001 -- the prompt must still go through
         from backend.jobs import Cancelled
         if isinstance(exc, Cancelled):
@@ -53,6 +53,14 @@ def prepare(run) -> None:
         nodes.CANCEL, nodes.SEND, nodes.JOB, nodes.LOCAL = _NO_CANCEL, None, _NO_JOB, None       # this job is over: a later chat or Helper request is not its business
     run.values["prompt"] = out
     run.note(status if out == text else f"rewrote the prompt ({status})")
+
+
+def _kind(run) -> str:
+    from .enhance import kind_of
+    model = getattr(run.ctx, "model", None)
+    media = run.values.get("media") or {}
+    has_picture = any(media.get(role) for role in media if role == "source_image" or re.fullmatch(r"reference_\d+", role))
+    return kind_of(model.outputs, model.traits, has_picture) if model else "video"
 
 
 def length_text(values: dict) -> str:

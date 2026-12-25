@@ -143,6 +143,7 @@ class JobContext:
     cache: Any = None
     hooks: Any = field(default_factory=RunHooks)
     stations: Any = None
+    model: Any = None                      # the model's declaration: what it makes and takes
     extras: Any = None                     # loaded extra parts a module brings (a decode-only VAE), apart from the model
 
     def extra(self, key, load, parts_of):
@@ -344,7 +345,7 @@ class Runner:
         missing = self.missing_assets(manifest)
         if missing:
             raise JobFailed(f"{len(missing)} input file(s) never reached the server.", stage="prepare")
-        _decl, package = self.families[family]
+        model_decl, package = self.families[family]
         model_server = importlib.import_module(f"{package}.server")
         if not log_policy.xverbose:
             enabled = ", ".join(dict.fromkeys(stations.enhancements()))
@@ -358,7 +359,7 @@ class Runner:
 
         def start_attempt(stations):
             ctx = JobContext(job.id, self.memory, self.device, dtype, control, self.library, self.assets, self.cache,
-                             stations=stations, extras=self.extras)
+                             stations=stations, extras=self.extras, model=model_decl)
             ctx.hooks.state.device, ctx.hooks.state.dtype = self.device, dtype
             ctx.hooks.state.attention = attention_provider
             return ctx

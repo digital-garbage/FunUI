@@ -41,6 +41,30 @@ Rules:
 
 Output: one paragraph of plain prose. No preamble, no headings, no markdown, no quotes around the whole answer. Output only the prompt itself."""
 
+PICTURE_PROMPT = """You expand short picture prompts into detailed ones for a text-to-image model.
+
+Rules:
+- Keep every element the user asked for. Never drop, replace or contradict one.
+- The result is one still picture: describe a single moment. No motion over time, no sound, no scene cuts.
+- Add concrete visual detail where the prompt is vague: lighting, materials, textures, clothing, setting, time of day, framing.
+- If the user asked for written words in the picture, reproduce them exactly. Never add words that were not asked for.
+- Do not add characters the user did not mention.
+
+Output: one paragraph of plain prose. No preamble, no headings, no markdown, no quotes around the whole answer. Output only the prompt itself."""
+
+DYNAMIC_PICTURE_PROMPT = PICTURE_PROMPT.replace("\n\nOutput:", "\n- Catch the subject in the middle of an action, not at rest.\n\nOutput:")
+
+EDIT_PICTURE_PROMPT = """You turn a short request into a clear instruction for a model that edits a picture.
+
+Rules:
+- Keep every change the user asked for. Never drop, replace or contradict one, and never add a change that was not asked for.
+- Say what changes, where in the picture, and how it should look: colour, material, light, size.
+- Say that everything else stays as it is.
+- Keep names such as "Picture 1" exactly as written.
+- No motion, no sound, no scene cuts.
+
+Output: one short paragraph of plain prose. No preamble, no headings, no markdown, no quotes around the whole answer. Output only the instruction itself."""
+
 #: what the Style choice selects; "default" must stay SYSTEM_PROMPT so an old workflow rewrites as before
 STYLES = {"default": SYSTEM_PROMPT, "dynamic": DYNAMIC_PROMPT}
 REQUEST_RULE = "The text under PROMPT TO REWRITE is the request: rewrite it. Whatever stands around it (a rating, comments, an answer from the user, a dictionary of entries) is reference for you, not part of the prompt."
@@ -114,6 +138,21 @@ NOTES_RULE = """NOTES: the person keeps standing notes that apply to every rewri
 PROMPT_FIELDS = {"request_prompt": "REQUEST_RULE", "chat_prompt": "CHAT_REPLY_SYSTEM", "notes_prompt": "NOTES_RULE", "compact_prompt": "COMPACT_SYSTEM",
                  "conversation_prompt": "CONVO_SYSTEM", "turns_prompt": "CONVO_NATIVE_SYSTEM", "marks_prompt": "MARKS_RULE", "fixed_prompt": "FIXED_RULE", "edit_prompt": "SELF_EDIT_RULE", "edit_text_prompt": "EDIT_TEXT_RULE", "refine_prompt": "REFINE_RULE",
                  "briefing_prompt": "QUESTION_SYSTEM", "helper_prompt": "HELPER_RULE", "helper_text_prompt": "TEXT_RULE", "helper_compact_prompt": "COMPACT_HELPER_SYSTEM"}      # node input -> the built-in text an empty one means
+
+
+def kind_of(outputs, traits, has_picture) -> str:
+    """What a run makes, for the built-in instructions: "video", a "new" picture, or an "edit" of one. `outputs` and `traits`: the
+    model's own; `has_picture`: the job gives it a picture to start from."""
+    if "picture" not in outputs or "video" in outputs:
+        return "video"
+    return "edit" if has_picture and "start_picture" in traits else "new"
+
+
+def styles(kind="video") -> dict:
+    """{style: built-in instructions} for that kind of run. Editing a picture has one text whatever the style."""
+    if kind == "edit":
+        return {name: EDIT_PICTURE_PROMPT for name in STYLES}
+    return {"default": PICTURE_PROMPT, "dynamic": DYNAMIC_PICTURE_PROMPT} if kind == "new" else STYLES
 
 
 def defaults() -> dict:

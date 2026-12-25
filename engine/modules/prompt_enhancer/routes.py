@@ -28,14 +28,32 @@ class _Table:
         raise AttributeError(name)
 
 
+def _kind(family, has_picture) -> str:
+    import importlib
+
+    from shared.contract import read_model, validate_model
+
+    from . import enhance
+    if not family or not family.isidentifier():
+        return "video"
+    try:
+        name = f"engine.models.{family}"
+        model = validate_model(read_model(importlib.import_module(name)), source=name)
+    except Exception:                                  # noqa: BLE001 -- a model this computer does not have: the video texts
+        return "video"
+    return enhance.kind_of(model.outputs, model.traits, has_picture)
+
+
 def _routes(table, base, web):
     @table.get(base + "/defaults")
-    async def _defaults(_req):
-        """What an empty field means, so the Composer can show it."""
+    async def _defaults(req):
+        """What an empty field means, so the Composer can show it. `?family=` (and `&picture=1` when the scene gives the model a
+        picture): the built-in instructions of that model's runs."""
         from . import enhance
-        return web.json_response({"instructions": enhance.SYSTEM_PROMPT,
+        styles = enhance.styles(_kind(req.rel_url.query.get("family"), req.rel_url.query.get("picture") == "1"))
+        return web.json_response({"instructions": styles["default"],
                                   "reference_intro": enhance.REFERENCE_INTRO,
-                                  "styles": enhance.STYLES, "prompts": enhance.defaults(), "macros": enhance.MACROS})
+                                  "styles": styles, "prompts": enhance.defaults(), "macros": enhance.MACROS})
 
     @table.get(base + "/runs")
     async def _runs(req):
