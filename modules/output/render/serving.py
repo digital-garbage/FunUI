@@ -14,10 +14,14 @@ from __future__ import annotations
 
 from ..._core import log_policy
 
+import array
 import asyncio
 import hashlib
 import mimetypes
 import os
+import subprocess
+import sys
+import threading
 import time
 from collections import OrderedDict
 
@@ -223,6 +227,43 @@ def gone(media_list) -> dict:
 
 
 # --- clips that play backwards --------------------------------------------------
+
+
+PEAK_RATE = 50                                   # loudest value of each 20 ms: enough for the widest zoom
+_PEAKS: dict = {}
+_PEAKING = threading.Semaphore(2)                # a long cut asks for every clip at once
+
+
+def peaks(q) -> dict:
+    """The outline of a file's sound for the timeline: {"rate", "peaks": 0..255}. `q` names a media-bin file (`bin`) or a render
+    (`filename`, `subfolder`, `type`). A file that is gone or silent has none."""
+    none = {"rate": PEAK_RATE, "peaks": []}
+    if q.get("bin"):
+        found = media.path_for(q["bin"]) if media.is_id(q["bin"]) else None
+        path = str(found) if found else None
+    else:
+        path = files.comfy_path(q.get("filename"), q.get("subfolder") or "", q.get("type") or "output")
+    if not path or not os.path.isfile(path) or files.is_picture(path):
+        return none
+    stat = os.stat(path)
+    key = (path, stat.st_size, stat.st_mtime_ns)
+    with _PEAKING:
+        if key not in _PEAKS:
+            try:
+                found = subprocess.run([files.ffmpeg(), "-v", "error", "-i", path, "-t", "7200", "-vn", "-af", "aresample=first_pts=0", "-ac", "1", "-ar", "8000", "-f", "s16le", "-"],
+                                       capture_output=True, timeout=300)
+            except (OSError, subprocess.SubprocessError, files.ClipError):
+                return none
+            samples = array.array("h")
+            samples.frombytes(found.stdout[:len(found.stdout) // 2 * 2])
+            if sys.byteorder == "big":
+                samples.byteswap()
+            step = 8000 // PEAK_RATE
+            out = [min(255, max(max(part), -min(part)) * 255 // 32767) for part in (samples[i:i + step] for i in range(0, len(samples), step))]
+            while len(_PEAKS) >= 64:
+                _PEAKS.pop(next(iter(_PEAKS)))
+            _PEAKS[key] = out
+        return {"rate": PEAK_RATE, "peaks": _PEAKS[key]}
 
 
 def scene_clip(project, scene_id: str, render: dict | None = None, window: dict | None = None) -> dict:

@@ -61,6 +61,12 @@
 .cx-nle-strip { display: flex; flex: 1 1 auto; min-block-size: 0; overflow: hidden; }
 .cx-nle-thumb { block-size: 100%; inline-size: auto; flex: none; object-fit: cover; }
 
+/* The sound of a clip: a strip along its foot; on a sound track, behind the name. It runs the clip's whole width, so it lines up with the ruler. */
+.cx-nle-wave { flex: none; display: block; inline-size: calc(100% + 2 * var(--sp-2)); margin-inline: calc(-1 * var(--sp-2)); block-size: var(--sp-8); fill: var(--teal); opacity: 0.7; pointer-events: none; }
+.cx-nle-clip-video:has(.cx-nle-wave) { padding-block-end: 0; }
+.cx-nle-clip-audio .cx-nle-wave { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; margin: 0; opacity: 0.35; }
+.cx-nle-clip-audio > :not(.cx-nle-wave, .cx-nle-trim), .cx-nle-clip-audio .cx-nle-clip-head > * { position: relative; }
+
 .cx-nle-trim { position: absolute; inset-block: 0; inline-size: var(--sp-3); cursor: ew-resize; z-index: 1; }
 .cx-nle-trim-in { inset-inline-start: 0; }
 .cx-nle-trim-out { inset-inline-end: 0; }

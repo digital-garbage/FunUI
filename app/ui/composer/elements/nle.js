@@ -3,7 +3,7 @@
 //
 //   lanes: [{ id, label, kind: "video" | "audio" | "overlay", reorder?, clips: [clip] }]
 //   clip:  { id, start, dur, title?, head?: [text], badge?, body?, thumbs?: [url],
-//            actions?: [{ label, title, onClick, disabled? }], selected?, focus?, excluded?, ghost?, rating?, trim? }
+//            actions?: [{ label, title, onClick, disabled? }], selected?, focus?, excluded?, ghost?, rating?, trim?, wave?: [0..1] }
 //   callbacks: onSeek(sec) onSelect(id, { additive, range }) onTrim(id, "in"|"out", deltaSec) onReorder(id, index) onMove(id, deltaSec)
 //              onNudge(id, startSec): a `nudge` lane's clip dropped at the same place in the order but another time (the pause before it follows)
 
@@ -20,6 +20,20 @@ const TAIL_SECONDS = 2;          // room past the last clip to drop or seek into
 const EDGE_PX = 48;          // this close to the side of the window a dragged clip scrolls the timeline
 const SCROLL_PX = 24;        // and this far at most each frame
 const MOVE_THRESHOLD_PX = 12;    // a press that travels less than this is a click, not a reorder
+
+/** The outline of a sound, mirrored about its middle, stretched over whatever width the clip has. */
+function waveNode(values) {
+  const svg = "http://www.w3.org/2000/svg", node = document.createElementNS(svg, "svg"), path = document.createElementNS(svg, "path");
+  const tall = values.map((v) => Math.max(0.04, Math.sqrt(Math.max(0, Math.min(1, v)))).toFixed(3));     // quiet sound stays readable
+  const edge = (sign) => tall.map((v, i) => `${i} ${(1 - sign * v).toFixed(3)}L${i + 1} ${(1 - sign * v).toFixed(3)}`);
+  path.setAttribute("d", `M${edge(1).join("L")}L${edge(-1).map((s) => s.split("L").reverse().join("L")).reverse().join("L")}Z`);
+  node.setAttribute("class", "cx-nle-wave");
+  node.setAttribute("viewBox", `0 0 ${tall.length} 2`);
+  node.setAttribute("preserveAspectRatio", "none");
+  node.setAttribute("aria-hidden", "true");
+  node.append(path);
+  return node;
+}
 
 const tickEvery = (px) => NICE.find((s) => s * px >= MIN_TICK_PX) || NICE[NICE.length - 1];
 const clock = (s) => {
@@ -114,6 +128,7 @@ define("timeline", "stage", ({ pxPerSecond = 80, label = "Timeline", lanes: init
       // The words sit after the picture, not under it: below, a short clip leaves them no room to read.
       parts.push(words.length ? el("div", { cls: "cx-nle-clip-row", children: [strip, el("div", { cls: "cx-nle-clip-words", children: words })] }) : strip);
     } else parts.push(...words);
+    if (clip.wave && clip.wave.length) parts.push(waveNode(clip.wave));
     if (clip.trim) {
       for (const edge of ["in", "out"]) parts.push(el("span", { cls: ["cx-nle-trim", `cx-nle-trim-${edge}`], attrs: { "data-trim": edge } }));
     }

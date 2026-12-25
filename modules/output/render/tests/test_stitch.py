@@ -881,3 +881,16 @@ def test_a_blend_after_a_clip_that_is_not_whole_frames_keeps_every_picture(comfy
     frames = int(files.subprocess.run([files.ffmpeg().replace("ffmpeg", "ffprobe"), "-v", "error", "-count_frames", "-select_streams", "v", "-show_entries", "stream=nb_read_frames", "-of", "csv=p=0", str(path)],
                                       capture_output=True, text=True).stdout.strip().strip(","))
     assert frames / fps == pytest.approx(sum(durs) - tdur * (len(durs) - 1), abs=1.01 / fps)
+
+
+@needs_ffmpeg
+def test_the_timeline_gets_the_outline_of_a_files_sound(comfy):
+    from modules.output.render import serving
+    make_sound_window(comfy.output / "late.mp4", 1.0, 3.0)
+    got = serving.peaks({"filename": "late.mp4"})
+    loud = [i / got["rate"] for i, v in enumerate(got["peaks"]) if v > 10]
+    assert loud[0] == pytest.approx(1.0, abs=0.15) and loud[-1] == pytest.approx(3.0, abs=0.15) and max(got["peaks"]) <= 255
+    assert serving.peaks({"filename": "late.mp4"}) == got
+    make_clip(comfy.output / "mute.mp4", 1.0, audio=False)
+    for q in ({"filename": "mute.mp4"}, {"filename": "gone.mp4"}, {"filename": "../../late.mp4", "type": "temp"}, {"bin": "nothing"}, {}):
+        assert serving.peaks(q)["peaks"] == [], q

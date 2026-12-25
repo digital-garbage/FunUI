@@ -11,6 +11,17 @@ const stillOf = (m, run) => `/fun/api/m/render/poster?filename=${encodeURICompon
 const thumbOf = (id) => `/fun/api/media/${encodeURIComponent(id)}/thumb`;
 const RATED = { liked: { text: "★", title: "Rated: liked" }, disliked: { text: "✕", title: "Rated: disliked" } };
 
+/** The clip's own sound, where it has one on this track: not when it went to a track of its own or was taken out. */
+function soundOf(sc, render, dur) {
+  if (sc.audio_separated || sc.audio_volume === 0) return undefined;
+  const m = render && render.media;
+  const query = isVideoClip(sc) ? sc.source.media_ref && { bin: sc.source.media_ref }
+    : m && !isPicture(m.filename) && { filename: m.filename, subfolder: m.subfolder || "", type: m.type || "output", ...(render.promptId ? { v: render.promptId } : {}) };
+  if (!query) return undefined;
+  const volume = Math.min(1, sc.audio_volume != null ? +sc.audio_volume : 1);
+  return { query, dur, from: (isVideoClip(sc) ? 0 : render.inSec || 0) + (sc.source_in || 0), reverse: Boolean((sc.effects || {}).reverse), gain: volume < 1 ? () => volume : undefined };
+}
+
 const first = (t) => { const line = (t || "").split("\n")[0] || ""; return line.length > 200 ? `${line.slice(0, 200)}…` : line; };
 
 export function videoLane(p, picked, focus, actions = () => [], tags = () => []) {
@@ -23,6 +34,7 @@ export function videoLane(p, picked, focus, actions = () => [], tags = () => [])
       const rendered = Boolean(renders[sc.id]), file = isVideoClip(sc) && sc.source.media_ref;
       return {
         id: sc.id, start: seg.start, dur: seg.dur, trim: true,
+        sound: soundOf(sc, renders[sc.id], seg.dur),
         rating: mood(sc.rating) || undefined,
         head: [isVideoClip(sc) ? { text: "▶ video", title: "A video from the media bin: it plays as it is, and Generate skips it" } : rendered ? { text: "✓", title: "Generated" } : { text: "◌", title: "Not generated yet" },
           ...[["first_frame", "◧", "First frame: the clip starts with this picture"], ["last_frame", "◨", "Last frame: the clip ends on this picture"], ["source_image", "◐", "Aspect ratio source: a picture sets this scene's shape"]].filter(([key]) => sc[key] && !isVideoClip(sc)).map(([, text, title]) => ({ text, title })), `${seg.dur.toFixed(1)}s`, ...(RATED[mood(sc.rating)] ? [RATED[mood(sc.rating)]] : []), ...tags(sc)],

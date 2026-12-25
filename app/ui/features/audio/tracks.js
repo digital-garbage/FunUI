@@ -2,22 +2,33 @@
 // and a window for each lane's volume, start, split and removal.
 import { composer as c } from "../../composer/composer.js";
 import { moveLane, trimLane, removeTrack, settle, splitTrack } from "../../shell/audio.js";
-import { segments } from "../../shell/scenes.js";
+import { segments, totalSeconds } from "../../shell/scenes.js";
+import { laneGain } from "../../shell/gain.js";
 
 const ID = "t:";
 
 export function tracksLanes(p, selected = null, editTrack = null) {
   const tracks = p.audio_tracks || [];
-  if (!tracks.length) return [{ id: "audio:empty", label: "Audio 1", kind: "audio", clips: [] }];
+  if (!tracks.length) return [];          // no empty track: it takes room, and a sound dropped on the timeline makes one
   const lanes = new Map();
   for (const track of tracks) {
     const id = track.lane_id || track.id;
     if (!lanes.has(id)) lanes.set(id, { id: `audio:${id}`, label: `Audio ${lanes.size + 1}`, kind: "audio", move: true, clips: [] });
-    lanes.get(id).clips.push({ id: ID + track.id, start: track.start_sec || 0, dur: track.pinned_dur ?? track.source_dur ?? 1,
+    const dur = track.pinned_dur ?? track.source_dur ?? 1;
+    lanes.get(id).clips.push({ id: ID + track.id, start: track.start_sec || 0, dur, sound: soundOf(p, track, dur),
       title: track.label || "Audio", head: [], actions: editTrack ? [{ label: "Edit", title: "Edit audio track", onClick: () => editTrack(track.id) }] : [],
       selected: selected === ID + track.id, trim: track.kind === "separated" ? track.pinned_dur != null : track.source_dur != null });
   }
   return [...lanes.values()];
+}
+
+function soundOf(p, track, dur) {
+  const m = track.pinned_media;
+  const bin = track.kind === "separated" || track.kind === "detached" ? track.pinned_bin_ref : track.media_ref;
+  const query = bin ? { bin } : m && m.filename ? { filename: m.filename, subfolder: m.subfolder || "", type: m.type || "output" } : null;
+  if (!query) return undefined;
+  const heard = Math.min(dur, totalSeconds(p) - (track.start_sec || 0));          // what the video leaves of it is not faded to
+  return { query, dur, from: track.pinned_in_sec ?? track.source_in_sec ?? 0, gain: (at) => laneGain(track, at, heard > 0 ? heard : dur) };
 }
 
 export default {

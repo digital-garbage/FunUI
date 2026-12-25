@@ -10,6 +10,7 @@ import * as edits from "../../shell/edits.js";
 import { splitTrack } from "../../shell/audio.js";
 import { split as splitOverlay } from "../../shell/overlays.js";
 import { videoLane, framesAt } from "./lanes.js";
+import { waves } from "./wave.js";
 
 export const clipAtPlayhead = (project, time) => segments(project).find((s) => s.kind === "scene" && time > s.start && time < s.start + s.dur);
 
@@ -67,14 +68,16 @@ const stage = {
         return edits.reorder(pr, id, all.slice(0, index).filter((s) => s.kind === "scene").length, sceneIds(pr));
       }),
     });
+    const wave = waves(app.api && app.api.soundPeaks, () => draw());
     const clipActions = (sc) => [{ label: "Remove", title: "Remove this clip", onClick: () => edit((pr) => edits.removeScene(pr, sc.id)) }];
     const draw = () => {
       const open = p.project, { audio, overlay } = app.timelineSelection;
       if (!open) return view.setLanes([]);
       const picked = audio || overlay ? [] : sel.ids;
       const focus = picked.includes(sel.focus) ? sel.focus : null;
-      view.setLanes([videoLane(open, picked, focus, clipActions, (sc) => (app.clipTags || []).flatMap((f) => { try { return f(sc); } catch { return []; } })),
-        ...extra.flatMap((e) => { try { return e.lanes(open); } catch { return []; } })].filter(Boolean));
+      const lanes = [videoLane(open, picked, focus, clipActions, (sc) => (app.clipTags || []).flatMap((f) => { try { return f(sc); } catch { return []; } })),
+        ...extra.flatMap((e) => { try { return e.lanes(open); } catch { return []; } })].filter(Boolean);
+      view.setLanes(lanes.map((lane) => ({ ...lane, clips: lane.clips.map((k) => (k.sound ? { ...k, wave: wave(k.sound) } : k)) })));
     };
     // The cut got shorter behind the playhead: it goes to the new end, or the timeline and the preview would show a place where nothing is.
     let long = p.project ? totalSeconds(p.project) : 0;

@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { laneGain, laneSource } from "./lanes.js";
+import { laneSource } from "./lanes.js";
+import { laneGain } from "../../shell/gain.js";
 import { splitTrack } from "../../shell/audio.js";
 
 test("a file lane plays from its in-point; a separated lane from its pinned bin file or a render; none without a source", () => {

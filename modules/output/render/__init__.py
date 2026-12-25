@@ -57,6 +57,10 @@ def routes(table, base, web):
     async def _poster(req):
         return await serving.poster(req)
 
+    @table.get(base + "/peaks")
+    async def _peaks(req):
+        return web.json_response(await asyncio.to_thread(serving.peaks, dict(req.query)))
+
     @table.get(base + "/projects/{pid}/preview-segment/{scene_id}")
     async def _segment(req):
         return await serving.segment(req, project_of(req))

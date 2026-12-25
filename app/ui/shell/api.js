@@ -203,6 +203,7 @@ export const api = {
   trainAutotagTaken: () => call("POST", `${TRAIN}/autotag/taken`, {}),
   trainAutotagCancel: () => call("POST", `${TRAIN}/autotag/cancel`, {}),
   trainPlan: (set, slots, settings) => call("POST", `${TRAIN}/plan`, { set, slots, settings }),
+  soundPeaks: (query) => call("GET", `/api/m/render/peaks?${query}`),
   trainStart: (request) => call("POST", `${TRAIN}/start`, { request }),
   trainRun: (since) => call("GET", `${TRAIN}/run?since=${since || 0}`),
   trainPause: () => call("POST", `${TRAIN}/run/pause`, {}),

@@ -35,6 +35,11 @@ export default {
       for (const id of chosen) await add({ id, kind, name: names.get(id) || "" }, here);
     }
 
+    async function lay(sound, start, here) {
+      const seconds = await lengthOf(sound);
+      if (here()) p.edit((pr) => addAudioTrack(pr, sound, start, seconds));
+    }
+
     async function add(asset, here = staying()) {
       const at = app.playhead.at, seconds = await lengthOf(asset);
       if (!here()) return;
@@ -55,11 +60,12 @@ export default {
     const asset = async (item) => { let list = []; try { list = (await app.api.media()).media || []; } catch { /* the drop does nothing */ } return list.find((m) => m.id === item.id); };
     const offs = [
       onMediaDrop("lane:video", async (item, lane, e, where) => {
-        const here = staying(), a = await asset(item);
+        const here = staying(), start = at(e), a = await asset(item);
         if (!a || !here()) return;
         const id = where.clipId;
         if (a.kind === "video") return add(a, here);
-        if (a.kind !== "image") return c.toast.warn({ text: "A sound goes on an audio lane." });
+        if (a.kind === "audio") return lay(a, start, here);       // it gets a track of its own where it was dropped
+        if (a.kind !== "image") return;
         const hit = id && p.scenes.find((s) => s.id === id);
         if (id && !hit) return;                    // the clip it was dropped on was removed meanwhile
         if (hit) {
@@ -74,8 +80,7 @@ export default {
         const here = staying(), start = at(e), a = await asset(item);
         if (!here()) return;
         if (!a || a.kind !== "audio") return a && c.toast.warn({ text: "Only a sound can go on an audio lane." });
-        const seconds = await lengthOf(a);
-        if (here()) p.edit((pr) => addAudioTrack(pr, a, start, seconds));
+        await lay(a, start, here);
       }),
     ];
     return () => { offs.forEach((f) => f()); const i = app.addMenu.indexOf(entry); if (i >= 0) app.addMenu.splice(i, 1); };

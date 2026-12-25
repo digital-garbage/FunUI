@@ -52,6 +52,17 @@ test("a picture dropped on a scene is its first frame where the model takes one,
   }
 });
 
+test("a sound dropped on the video track gets a track of its own, where it was dropped", async () => {
+  media.push({ id: "m1", name: "song.mp3", kind: "audio" });
+  const { doc, app, stop } = stand([]);
+  app.playhead.at = 3;
+  drop(null, { id: "m1", kind: "audio" });
+  await wait();
+  assert.deepEqual([doc.audio_tracks.map((t) => [t.media_ref, t.start_sec]), doc.scenes.length], [[["m1", 3]], 1]);
+  media.pop();
+  stop();
+});
+
 test("what was dropped or picked does not land in a project opened meanwhile, nor beside a clip removed meanwhile", async () => {
   const other = { id: "Q", frame_rate: 24, scenes: [{ id: "z", text: "" }] };
   for (const [target, item] of [["a", { id: "p1", kind: "image" }], [null, { id: "p1", kind: "image" }], [null, { id: "v1", kind: "video" }]]) {
