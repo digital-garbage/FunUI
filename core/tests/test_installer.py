@@ -25,9 +25,9 @@ def machine(tmp_path):
     home = tmp_path / "home"
     home.mkdir()
 
-    def run(**env):
+    def run(*args, role="ui", **env):
         clean = {k: v for k, v in os.environ.items() if not k.startswith(("FUNUI_", "PYTHONPATH"))}
-        return subprocess.run(["bash", str(SCRIPT), "ui"], cwd=tmp_path, capture_output=True, text=True, timeout=300,
+        return subprocess.run(["bash", str(SCRIPT), role, *args], cwd=tmp_path, capture_output=True, text=True, timeout=300,
                               env={**clean, "HOME": str(home), "FUNUI_REPO": str(repo), "FUNUI_BRANCH": "trunk", "FUNUI_YES": "1", "PIP_NO_INDEX": "1", **env})
     return tmp_path, home, run
 
@@ -138,3 +138,13 @@ def test_an_install_goes_on_without_ffmpeg_when_the_system_has_no_package_for_it
     assert got.returncode == 0, got.stdout + got.stderr
     assert "ffmpeg is missing. Pictures work" in got.stdout and (where / "FunUI" / "client").is_dir()
     assert asked.exists() == (why == "no package")
+
+
+def test_startup_options_are_taken_and_named_and_the_ones_that_make_no_sense_are_refused(machine):
+    _, _, run = machine
+    done = run("--xverbose")
+    assert done.returncode == 0, done.stderr
+    assert "funui --xverbose" in done.stdout
+    for args in (("--direct",), ("--run-after-installation",), ("--nonsense",)):
+        refused = run(*args)
+        assert refused.returncode == 2 and args[0] in refused.stderr

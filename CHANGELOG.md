@@ -2,7 +2,7 @@
 
 What is new in each version, in plain words. Newest first.
 
-## [6.0.0] "Dulcet Daffodil" - unreleased
+## [6.0.0] "Dulcet Daffodil" - 2026-12-25
 
 - FunUI runs on its own engine and needs no other backend.
 - **Streaming** (experimental): MiniMax H3 makes a long video chunk after chunk, and you watch the finished part while the next one is being made.
