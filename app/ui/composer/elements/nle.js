@@ -22,6 +22,7 @@ const SCROLL_PX = 24;        // and this far at most each frame
 const MOVE_THRESHOLD_PX = 12;    // a press that travels less than this is a click, not a reorder
 
 /** The outline of a sound, mirrored about its middle, stretched over whatever width the clip has. */
+let waveNo = 0;          // each outline names its own shading
 function waveNode(values) {
   const svg = "http://www.w3.org/2000/svg", node = document.createElementNS(svg, "svg"), path = document.createElementNS(svg, "path");
   const tall = values.map((v) => Math.max(0.04, Math.sqrt(Math.max(0, Math.min(1, v)))).toFixed(3));     // quiet sound stays readable
@@ -31,7 +32,18 @@ function waveNode(values) {
   node.setAttribute("viewBox", `0 0 ${tall.length} 2`);
   node.setAttribute("preserveAspectRatio", "none");
   node.setAttribute("aria-hidden", "true");
-  node.append(path);
+  // shaded from both edges to the middle: the loud heart of the sound is the brightest
+  const shade = document.createElementNS(svg, "linearGradient");
+  shade.setAttribute("id", `cx-wave-${waveNo += 1}`);
+  shade.setAttribute("x1", "0"); shade.setAttribute("x2", "0"); shade.setAttribute("y1", "0"); shade.setAttribute("y2", "1");
+  for (const [at, tone] of [[0, "edge"], [0.5, "core"], [1, "edge"]]) {
+    const stop = document.createElementNS(svg, "stop");
+    stop.setAttribute("offset", String(at));
+    stop.setAttribute("class", `cx-nle-wave-${tone}`);
+    shade.append(stop);
+  }
+  path.setAttribute("fill", `url(#${shade.getAttribute("id")})`);
+  node.append(shade, path);
   return node;
 }
 
