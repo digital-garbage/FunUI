@@ -35,6 +35,7 @@ export default {
     const show = () => { button.node.hidden = app.project.pref("helper", false) !== true; };
     button.node.dataset.row = "helper";       // the Composer button keeps this one beside Sampler, after the status and the current task
     const section = () => { const page = c.region.stack({ gap: "sm" }); const draw = () => page.set([
+      c.label.section({ text: "Assistant" }),
       c.toggle.default({ label: "Helper", hint: "A button that opens a chat where the model can change your project, prompts, shortcuts and settings when you ask. You allow each change first.",
         checked: app.project.pref("helper", false) === true, onChange: async (v) => {
           if (v && !(await c.modal.dialogue({ title: "Switch on the Helper?", message: RISK, tone: "danger", confirmLabel: "I understand, switch it on" }).result)) { app.project.setPref("helper", false); show(); draw(); return; }

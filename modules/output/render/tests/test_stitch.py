@@ -894,3 +894,8 @@ def test_the_timeline_gets_the_outline_of_a_files_sound(comfy):
     make_clip(comfy.output / "mute.mp4", 1.0, audio=False)
     for q in ({"filename": "mute.mp4"}, {"filename": "gone.mp4"}, {"filename": "../../late.mp4", "type": "temp"}, {"bin": "nothing"}, {}):
         assert serving.peaks(q)["peaks"] == [], q
+
+
+def test_a_missing_file_says_which_clip(comfy):
+    with pytest.raises(stitch.RenderError, match="Scene 3: "):
+        stitch.render(projects.Project(width=160, height=120), [{"filename": "gone.mp4", "scene_no": 3, "dur": 1.0}])

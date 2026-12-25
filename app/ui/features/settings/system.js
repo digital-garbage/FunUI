@@ -3,9 +3,15 @@ import { composer as c } from "../../composer/composer.js";
 
 export const system = (app) => function mount() {
   const m = app.maintenance;
+  let going = false;                    // asking git takes a while: a second press meanwhile would ask the same question twice
+  const act = async (name, button) => {
+    if (going) return;
+    going = true; button.setBusy(true);
+    try { await m[name](); } finally { going = false; button.setBusy(false); }
+  };
   const rows = [["Update", "update", "update", "Update"], ["Switch branch", "branch", "switchBranch", "Switch…"], ["Restart backend", null, "restart", "Restart"], ["Rollback update", "rollback", "rollback", "Roll back"]]
-    .map(([label, hint, act, action]) => {
-      const button = c.button.sm({ label: action, disabled: Boolean(hint), onClick: () => m[act]() });
+    .map(([label, hint, name, action]) => {
+      const button = c.button.sm({ label: action, disabled: Boolean(hint), onClick: () => act(name, button) });
       const row = c.settingsRow.default({ label, ...(hint ? { note: "Checking…" } : { hint: "Reload the server without updating" }), control: button });
       return { hint, button, row };
     });

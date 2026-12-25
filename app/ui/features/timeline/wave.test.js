@@ -33,3 +33,10 @@ test("a clip has its sound on the video track until the sound is moved away or r
   const [lane] = tracksLanes({ scenes: [scene({})], frame_rate: 25, audio_tracks: [{ id: "t", media_ref: "a", start_sec: 0, source_dur: 10, fade_out_sec: 1 }] });
   assert.deepEqual([lane.clips[0].sound.query, lane.clips[0].sound.gain(2.5)], [{ bin: "a" }, 0.5], "it fades out where the video ends");
 });
+
+test("a clip whose file left the bin says so and shows nothing of it", async () => {
+  const { learn } = await import("../../shell/bin.js");
+  learn([{ id: "kept", name: "kept.mp4", kind: "video" }]);
+  const [clip] = videoLane({ frame_rate: 25, scenes: [{ id: "s", text: "", source: { type: "video", media_ref: "gone" }, source_dur: 3 }] }, [], null).clips;
+  assert.deepEqual([clip.title, clip.thumbs, clip.sound], ["(file deleted from the bin)", undefined, undefined]);
+});

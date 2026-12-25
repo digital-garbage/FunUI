@@ -24,7 +24,7 @@ export default {
       const pr = s.progress;
       bar.setValue(pr && pr.max ? (pr.value / pr.max) * 100 : 0);
       const names = { card: "Waiting for the card: a training, an upscale or another run is using it", load: "Loading model", prepare: "Preparing inputs", sample: "Sampling", decode: "Decoding", post: "Finishing video", save: "Saving", disk_full: "The backend's disk is full: free some room there and the finished result is saved", transfer: "Transferring result" };
-      const link = app.backendPhase ? app.backendPhase() : "connected";
+      const link = app.link ? app.link.phase() : "connected";
       const label = ["none", "away", "reconnecting"].includes(link) ? "The backend does not answer" : s.stopping ? "Stopping" : s.phase === QUEUED ? "Queued" : names[s.node] || "Preparing";
       const turn = app.runner && app.runner.turn && app.runner.turn();       // which scene of a run of several, before what can be cut off
       const other = app.runner && app.runner.elsewhere && app.runner.elsewhere();       // the name of the run's project while another one is open

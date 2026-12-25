@@ -405,10 +405,11 @@ def render(project, clips: list[dict], real_fps: bool = False, sound_only: bool 
         raise RenderError("Nothing to render: add overlays, audio, or generated clips.")
     (cw, ch), fps = _own_size(project, size), float(project.frame_rate or 25)
     paths: list[str] = []
-    try:
-        paths = [files.clip_path(c) for c in clips]
-    except files.ClipError as exc:
-        raise RenderError(str(exc)) from exc
+    for i, c in enumerate(clips):
+        try:
+            paths.append(files.clip_path(c))
+        except files.ClipError as exc:
+            raise RenderError(f"{_called(i, c)}: {exc}") from exc
     if clips:
         cw, ch = export_canvas(project, clips, paths, (cw, ch))
         for c in clips:

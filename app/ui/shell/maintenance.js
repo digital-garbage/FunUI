@@ -168,12 +168,13 @@ export function createMaintenance({ api, flush, setupRunning = () => false }) {
       }
       if (!(await ask("Update", `Pull the latest "${branch}" from origin, check requirements and install any that are missing, then restart FunUI and the backend, always. A generation still running and any waiting ones are stopped.${await training(gs)}${gs.behind > 0 ? ` ${gs.behind} commit(s) available.` : ""}`))) return;
       // Requirements first and on their own, so a failed pull (no network, a refused merge) does not skip them.
-      const action = async () => {
+      const action = async (card) => {
         let requirements; try { requirements = await api.requirements(); } catch (err) { requirements = { ran: false, ok: false, detail: err.message }; }
+        card.setText(`Pulling origin/${branch} and checking what it needs…`);
         const res = await api.git("update", { branch }), after = res.requirements;      // the new code's own needs, checked after the pull: they count when there is something to say
         return { ...res, requirements: after && (after.ran || after.ok === false || (after.older || []).length) ? after : requirements };
       };
-      return run(`Pulling origin/${branch}…`, action, (r) => `${r.updated ? `Updated ${r.before} → ${r.after}.` : r.on_origin === false ? `${r.output} Restarting anyway.` : "Already up to date, restarting anyway."}${deps(r)}${far(r)}`);
+      return run("Checking requirements…", action, (r) => `${r.updated ? `Updated ${r.before} → ${r.after}.` : r.on_origin === false ? `${r.output} Restarting anyway.` : "Already up to date, restarting anyway."}${deps(r)}${far(r)}`);
     },
     async switchBranch() {
       if (setupRunning()) return tell("Wait for backend setup to finish first.");

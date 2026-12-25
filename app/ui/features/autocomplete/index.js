@@ -42,6 +42,7 @@ export default {
     const offFocus = app.dom.onPage("focusin", onFocus);
 
     app.editorSettings.push(() => c.region.stack({ gap: "sm", children: [
+      c.label.section({ text: "Typing help" }),
       c.toggle.default({ label: "Prompt autocomplete", hint: "Suggest matching shortcuts while you type in the Global prompt and scene prompts. Shows the trigger and its prompt.",
         checked: p.pref("autocomplete", true), onChange: (v) => p.setPref("autocomplete", v) })] }));
     return offFocus;

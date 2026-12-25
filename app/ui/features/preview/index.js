@@ -3,6 +3,7 @@
 import { composer as c } from "../../composer/composer.js";
 import { segments, totalSeconds, isVideoClip, isPicture } from "../../shell/scenes.js";
 import { viewUrl } from "../../shell/run.js";
+import { bin, names } from "../../shell/bin.js";
 import { binFile, binVideo, wantCopy } from "../../shell/binvideo.js";
 
 const pad = (n) => String(Math.floor(n)).padStart(2, "0");
@@ -87,11 +88,13 @@ export default {
     const retryButton = c.button.sm({ label: "Retry preview", onClick: () => { retry = { key: "", n: 0 }; retryButton.node.hidden = true; shown = ""; sync(); } });
     retryButton.node.hidden = true;
     const empty = c.emptyState.default({ icon: "clapper", title: "No video yet", hint: "Generate a video or add it from Media bin" });
+    const lost = c.emptyState.default({ icon: "clapper", title: "This clip's file was deleted", hint: "Remove the clip, or put another file from the Media bin in its place" });
+    lost.node.hidden = true;
     const scrub = c.slider.sm({ label: "Playback position", min: 0, max: 1, step: 0.01, onChange: (v) => { if (live) { const lv = video(); if (lv) lv.currentTime = v; } else head.set(v); } });
     const stop = c.iconButton.toolbar({ icon: "stop", label: "Stop", onClick: () => { pause(); if (live) { const lv = video(); if (lv) lv.currentTime = 0; liveTick(); } else head.set(0); } });
     const play = c.iconButton.toolbar({ icon: "play", label: "Play", onClick: () => (playing ? pause() : start()) });
     const time = c.text.sm({ text: timecode(0, 25) });
-    host.append(viewer.node, empty.node, retryButton.node, scrub.node, c.toolbar.default({ items: [stop, play, time] }).node);
+    host.append(viewer.node, empty.node, lost.node, retryButton.node, scrub.node, c.toolbar.default({ items: [stop, play, time] }).node);
     let framed = 0;          // when the last picture of the video was announced
     let cut = null, moved = false;          // the timer for the end of a clip's window; the same file is on screen for another clip
     let playing = false, shown = null, seg = null, from = 0, quiet = false, frameReady = false;
@@ -102,13 +105,15 @@ export default {
     const total = () => (open() ? totalSeconds(open()) : 0);
 
     function show(next) {
-      const src = next && sourceOf(next.scene, open(), next.dur);
-      const key = src ? src.url : "";
+      const ref = next && isVideoClip(next.scene) && next.scene.source ? next.scene.source.media_ref : "";
+      const gone = Boolean(ref) && bin.version > 0 && !names.has(ref);       // the browser may still hold the deleted file: it is not played on
+      const src = next && !gone ? sourceOf(next.scene, open(), next.dur) : null;
+      const key = src ? src.url : gone ? "gone" : "";
       moved = Boolean(src) && from !== src.from;
       from = src ? src.from : 0;                         // another clip of the same render, or its start was moved: the same file from another place
       if (key === shown) return;
       shown = key;
-      viewer.node.hidden = !src; empty.node.hidden = Boolean(src);
+      viewer.node.hidden = !src; empty.node.hidden = Boolean(src) || gone; lost.node.hidden = !gone;
       const turned = frameReady !== Boolean(src);
       frameReady = Boolean(src);
       if (retry.key !== key) { retry = { key, n: 0 }; retryButton.node.hidden = true; clearTimeout(retryTimer); }

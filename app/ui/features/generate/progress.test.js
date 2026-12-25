@@ -33,7 +33,7 @@ test("the line says when a stop is on its way, when the backend is silent and wh
     const feature = (await import("./progress.js")).default;
     let state = { phase: "running", node: "sample", stopping: true }, link = "connected", other = "", hear;
     const host = document.createElement("div");
-    const off = feature.setup({ host, app: { backendPhase: () => link, generate: { state: () => state, subscribe: (fn) => { hear = fn; return () => {}; } }, runner: { turn: () => null, elsewhere: () => other } } });
+    const off = feature.setup({ host, app: { link: { phase: () => link }, generate: { state: () => state, subscribe: (fn) => { hear = fn; return () => {}; } }, runner: { turn: () => null, elsewhere: () => other } } });
     assert.match(host.textContent, /^Stopping · /);
     link = "none"; hear();
     assert.match(host.textContent, /^The backend does not answer · /);

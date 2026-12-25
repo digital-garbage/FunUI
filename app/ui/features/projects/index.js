@@ -28,7 +28,7 @@ export default {
     const draw = () => {
       fold.node.setAttribute("aria-expanded", String(open));
       rows.node.hidden = !open;
-      rows.setItems(known.map((r) => ({ id: r.id, label: p.project && p.project.id === r.id ? p.project.name : r.name, hint: r.scene_count == null ? "" : `${r.scene_count} scene${r.scene_count === 1 ? "" : "s"}` })));
+      rows.setItems(known.map((r) => ({ id: r.id, label: p.project && p.project.id === r.id ? p.project.name : r.name, title: p.project && p.project.id === r.id ? p.project.name : r.name, hint: r.scene_count == null ? "" : `${r.scene_count} scene${r.scene_count === 1 ? "" : "s"}` })));
       if (p.project) rows.setValue([p.project.id]);
       if (p.project && p.project.id !== shown && known.length) { shown = p.project.id; rows.showValue(); }
     };

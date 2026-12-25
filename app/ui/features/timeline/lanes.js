@@ -1,7 +1,7 @@
 // The project as lanes of clips: what the timeline stage draws. Pure.
 import { segments, isVideoClip, isPicture, isSubclip, ownerOf, effFps } from "../../shell/scenes.js";
 import { mood } from "../../shell/mood.js";
-import { names } from "../../shell/bin.js";
+import { names, bin } from "../../shell/bin.js";
 
 export { mood };
 
@@ -32,15 +32,16 @@ export function videoLane(p, picked, focus, actions = () => [], tags = () => [])
       if (seg.kind === "gap") return { id: seg.id, start: seg.start, dur: seg.dur, title: "pause", ghost: true };
       const sc = seg.scene;
       const rendered = Boolean(renders[sc.id]), file = isVideoClip(sc) && sc.source.media_ref;
+      const gone = Boolean(file) && bin.version > 0 && !names.has(file);       // the bin was looked at and it is not there
       return {
         id: sc.id, start: seg.start, dur: seg.dur, trim: true,
-        sound: soundOf(sc, renders[sc.id], seg.dur),
+        sound: gone ? undefined : soundOf(sc, renders[sc.id], seg.dur),
         rating: mood(sc.rating) || undefined,
         head: [isVideoClip(sc) ? { text: "▶ video", title: "A video from the media bin: it plays as it is, and Generate skips it" } : rendered ? { text: "✓", title: "Generated" } : { text: "◌", title: "Not generated yet" },
           ...[["first_frame", "◧", "First frame: the clip starts with this picture"], ["last_frame", "◨", "Last frame: the clip ends on this picture"], ["source_image", "◐", "Aspect ratio source: a picture sets this scene's shape"]].filter(([key]) => sc[key] && !isVideoClip(sc)).map(([, text, title]) => ({ text, title })), `${seg.dur.toFixed(1)}s`, ...(RATED[mood(sc.rating)] ? [RATED[mood(sc.rating)]] : []), ...tags(sc)],
         thumbs: renders[sc.id] && renders[sc.id].media && isPicture(renders[sc.id].media.filename) ? [stillOf(renders[sc.id].media, renders[sc.id].promptId)]       // a picture render shows as that picture
-          : file ? [thumbOf(file)] : sc.first_frame || sc.source_image ? [thumbOf(sc.first_frame || sc.source_image)] : undefined,       // else the picture it starts from, or the one that gives its shape
-        title: (file && names.get(file)) || first(sc.text) || (isVideoClip(sc) ? "Video clip" : "") || (isSubclip(sc) ? first((ownerOf(p, sc) || {}).text) : "") || "(empty scene)",       // a cut is part of the scene it was cut from
+          : gone ? undefined : file ? [thumbOf(file)] : sc.first_frame || sc.source_image ? [thumbOf(sc.first_frame || sc.source_image)] : undefined,       // else the picture it starts from, or the one that gives its shape
+        title: (gone ? "(file deleted from the bin)" : file && names.get(file)) || first(sc.text) || (isVideoClip(sc) ? "Video clip" : "") || (isSubclip(sc) ? first((ownerOf(p, sc) || {}).text) : "") || "(empty scene)",       // a cut is part of the scene it was cut from
         selected: picked.includes(sc.id), focus: sc.id === focus, excluded: Boolean(sc.excluded),
         actions: actions(sc),
       };

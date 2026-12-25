@@ -203,7 +203,7 @@ define("gallery", "rows", (props = {}) => {
   const body = el("div", { cls: ["cx-pick-rows", props.short ? "cx-pick-rows-short" : null], attrs: { role: "listbox" } });
   const api = collection(props, body, (item, on) => el("button", {
     cls: ["cx-pick-row", on ? "cx-on" : null, "cx-focusable"],
-    attrs: option(on),
+    attrs: { ...option(on), ...(item.title ? { title: item.title } : {}) },
     children: [el("span", { cls: "cx-pick-name", text: item.label }),
       item.hint ? el("span", { cls: "cx-pick-hint", text: item.hint }) : null].filter(Boolean),
   }));

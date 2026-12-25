@@ -25,6 +25,7 @@ What is new in each version, in plain words. Newest first.
 - Generate makes the scenes in the order the timeline plays them, also after you moved clips by hand, so a scene that goes on from the one before it always has it. Scene numbers follow the timeline everywhere.
 - Scenes whose turn never came, because the page was loaded again or another project was open, stay listed in a notice with a button that makes only those.
 - A picked model file that is gone from the backend is named, and marked in Settings. A full disk during a render is said in plain words.
+- Stop works with no backend connected, the progress line says when the backend does not answer, a clip whose file was deleted says so, and update buttons show that they are working.
 - The Prompt enhancer has its own built-in instructions for models that make pictures: one for a new picture and one for editing a picture.
 - Clips on the Video track show the waveform of their sound, and audio tracks show theirs with its volume and fades. An empty audio track is no longer there: a sound dropped on the timeline makes one.
 - An audio track has its own Fade in and Fade out: the preview plays them and the render has them.

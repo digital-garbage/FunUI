@@ -47,7 +47,7 @@ export default {
         footnote: state.phase === "away" ? AWAY_HELP : connected || state.phase !== "none" ? undefined : "Projects and media still work; generating waits for a backend (Settings ▸ Backend)." }),
         ...(connected && loadRows(load).length ? [c.inset.group({ label: "Backend load", rows: loadRows(load).map(([k, v]) => row(k, v)) })] : [])]);
     };
-    app.backendPhase = () => state.phase;
+    if (app.link) app.link.phase = () => state.phase;       // a property of an object: a feature gets its own copy of `app`
     const reconnect = createReconnect({ api: app.api, dom: app.dom, onAnswer: (answer) => take(answer) });
     let soon = null, gone = false, left = 0, silent = 0;          // `left`: when Disconnect was pressed, for that is no news
     const ping = async () => {

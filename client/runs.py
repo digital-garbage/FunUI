@@ -24,6 +24,7 @@ from .connection import CorruptDownload, ServerError
 EXT = {"picture": ".png", "video": ".mp4", "audio": ".wav"}
 LIVE = ("queued", "running")
 POLL = 1.0
+NOWHERE = object()          # `lost_on` of a run no backend was asked about
 BIG_LEARNED = 1 << 20          # bytes: what a module drew from the ratings beyond this travels as a file the backend keeps
 
 
@@ -136,13 +137,25 @@ class Runs:
         """Stop a run. A streamed run is stopped softly unless `hard`: it ends now and keeps what is finished."""
         session = self.session_of()
         if session is None:
-            return False
+            return self._stop_unheard(job_id, hard)
         try:
             job = session.conn.cancel(job_id, soft=not hard)
         except ServerError:
             return False
         self._update(job_id, job)
         return job.get("state") == "cancelled"
+
+    def _stop_unheard(self, job_id: str, hard: bool) -> bool:
+        """Stop with no backend to tell: the run ends here and says so, and the stop is passed on when that backend is back."""
+        with self.lock:
+            entry = self.jobs.get(job_id)
+            if entry is None or entry["seen"].get("state") not in LIVE:
+                return False
+            entry["lost_on"], entry["stop_later"] = NOWHERE, hard
+            seen = dict(entry["seen"])
+        self._update(job_id, {**seen, "state": "failed", "error": {"message": "No backend is connected, so this run could not be stopped there yet. "
+                                                                              "If it is still going when that backend is connected again, it is stopped then."}})
+        return True
 
     def working(self) -> bool:
         """A run is on its way to the backend or on it, or a finished one's result is still on its way back: the backend is busy then, and slow to answer checks."""
@@ -559,6 +572,14 @@ class Runs:
                 break                              # the line is down; try again on the next beat
             with self.lock:
                 self.jobs[jid].pop("lost_on", None)
+                hard = self.jobs[jid].pop("stop_later", None)
+            if hard is not None and job.get("state") in LIVE:
+                try:
+                    job = session.conn.cancel(jid, soft=not hard)
+                except (ServerError, OSError):
+                    with self.lock:
+                        self.jobs[jid]["lost_on"], self.jobs[jid]["stop_later"] = NOWHERE, hard       # asked again on the next beat
+                    continue
             try:
                 self._update(jid, job)
             except Exception as exc:  # noqa: BLE001 -- one run's trouble must not stop the others; after a few tries the run says why it is stuck

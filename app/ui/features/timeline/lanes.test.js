@@ -39,7 +39,7 @@ test("a video clip is named by its file and shows a still of it; its signs say w
   const { learn } = await import("../../shell/bin.js");
   learn([{ id: "m9", name: "beach.mp4", kind: "video" }]);
   const [a, b] = videoLane({ num_frames_per_scene: 97, frame_rate: 25, scenes: [{ id: "a", text: "", source: { type: "video", media_ref: "m9" } }, { id: "b", text: "", source: { type: "video", media_ref: "gone" } }] }, [], "").clips;
-  assert.deepEqual([a.title, b.title], ["beach.mp4", "Video clip"]);
+  assert.deepEqual([a.title, b.title], ["beach.mp4", "(file deleted from the bin)"]);
   assert.deepEqual(a.thumbs, ["/fun/api/media/m9/thumb"]);
   assert.match(a.head[0].title, /plays as it is/);
 });

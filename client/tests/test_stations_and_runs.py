@@ -1868,3 +1868,29 @@ def test_a_project_from_before_ideas_had_a_switch_keeps_working_the_same(old, st
     assert stations.tree_of(stations.regroup(slots(now), {})) == now
     new = {"attention_steering": {"enabled": True}, "ideas": {"enabled": False}}
     assert stations.tree_of(stations.regroup(slots(new), {})) == new
+
+
+def test_stop_with_no_backend_ends_the_run_and_is_passed_on_when_it_is_back(tmp_path):
+    stopped = []
+
+    class Conn:
+        def job(self, jid):
+            return {"id": jid, "state": "running"}
+
+        def cancel(self, jid, soft=True):
+            stopped.append((jid, soft))
+            return {"id": jid, "state": "cancelled"}
+
+    now = [None]
+    r = runs_mod.Runs(tmp_path, lambda: now[0], lambda e: None)
+    try:
+        r.jobs["j"] = {"client": "c", "extra": {}, "seen": {"id": "j", "state": "running"}, "outputs": None}
+        assert r.cancel("j") is True and r.get("j")["state"] == "failed" and "could not be stopped" in r.get("j")["error"]["message"]
+        assert r.cancel("j") is False and not stopped
+        r._beat()
+        now[0] = type("S", (), {"conn": Conn()})()
+        r._beat()
+        r._beat()
+        assert stopped == [("j", True)] and r.get("j")["state"] == "cancelled"
+    finally:
+        r.close()
