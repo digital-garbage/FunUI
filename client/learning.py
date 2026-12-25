@@ -35,6 +35,7 @@ class PrepareRun:
     size: Dict[str, Any] = field(default_factory=dict)          # the run's width, height and length
 
     seed: Optional[int] = None
+    ideas_only: bool = False                                    # Ideas drops the typed prompt in this run: the video model reads ideas alone
     rewritten: bool = False                                     # the Prompt enhancer is on: the video model will read another text than `prompt`
 
     def note(self, text: str) -> None:
@@ -127,6 +128,8 @@ def prepare(manifest: dict, titles: Optional[Dict[str, str]] = None) -> tuple:
     pending["key"] = key
     learned = {}
     rewritten = any(s.get("module") == "prompt_enhancer" for s in out.get("plan") or []) and bool(((out.get("settings") or {}).get("prompt_enhancer") or {}).get("enabled"))
+    ideas = (out.get("settings") or {}).get("ideas") or {}
+    ideas_only = bool(ideas.get("enabled") and ideas.get("only_tensor")) and any(s.get("module") == "ideas" for s in out.get("plan") or [])
     for step in list(out.get("plan") or []):
         module_id = step.get("module")
         part = client_part(module_id)
@@ -134,7 +137,7 @@ def prepare(manifest: dict, titles: Optional[Dict[str, str]] = None) -> tuple:
             continue
         title = titles.get(module_id, module_id)
         run = PrepareRun(module_id, dict((out.get("settings") or {}).get(module_id) or {}), handle,
-                         known_cond(pending["prompt"]), prompt=pending["prompt"], size=dict(out.get("size") or {}), rewritten=rewritten, seed=out.get('seed'))
+                         known_cond(pending["prompt"]), prompt=pending["prompt"], size=dict(out.get("size") or {}), rewritten=rewritten, seed=out.get('seed'), ideas_only=ideas_only)
         try:
             got, capture = part.prepare(run)
         except LookupError as exc:                          # needs something the run lacks: off for this run

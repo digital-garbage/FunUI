@@ -85,7 +85,7 @@ export function createMaintenance({ api, flush, setupRunning = () => false }) {
   const ask = (title, message) => c.modal.dialogue({ title, message, confirmLabel: "Go ahead" }).result;
   const keepOrClean = (what) => [
     { id: "keep", label: `${what} and keep`, hint: "Everything on the backend stays: its temporary files and the results made there." },
-    { id: "clean", label: `${what} and clean`, hint: "Also deletes the backend's temporary files (unfinished uploads and in-between files) and the results this computer has already. Your media bin stays, and so do results that are not on this computer yet." }];
+    { id: "clean", label: `${what} and clean`, hint: "Also deletes temporary files (unfinished uploads, in-between files) and results this computer already has. Media bin files stay, as do results not yet here." }];
   /** What a restart does to work that is going on (a render of this app, a LoRA training), or "". */
   const training = async (gs) => {
     const making = gs && gs.making ? " A render, export or clip tool that is still being made is lost: wait for it if you need it." : "";

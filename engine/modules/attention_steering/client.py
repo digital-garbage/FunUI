@@ -132,9 +132,13 @@ def prepare(run):
     if settings.get("force"):
         run.note("forced strength: your ratings are not used, and nothing is learned from this clip")
         return {}, {}
-    rows = run.taste.rows(KIND)
+    ideas_only = getattr(run, "ideas_only", False)
+    # Clips whose model read ideas alone and clips that read the prompt teach different things: neither counts for the other.
+    rows = [r for r in run.taste.rows(KIND) if ("prompt_dropped_v1" in r["rows"]) == ideas_only]
     from client.rating_context import matching
-    local = matching(rows, run.prompt, run.cond)
+    # An ideas clip is not about the typed prompt, so nothing is matched by it: all of them count alike.
+    text, cond = ("", None) if ideas_only else (run.prompt, run.cond)
+    local = rows if ideas_only else matching(rows, text, cond)
     from .adherence import corrections, grip
     correction = corrections(local)
     counts = len(rows), len(local)
@@ -145,7 +149,7 @@ def prepare(run):
 
     local = [r for r in local if other_feedback(r)]
     rows = [r for r in rows if other_feedback(r)]
-    prompt, temporal = choose(local or rows, run.cond, matched=bool(local))
+    prompt, temporal = choose(local or rows, cond, matched=bool(local))
     gains = preferences.blocks(local or rows)
     approved = {}
     (prompt, temporal), phases, predictive, pairs = policy.select(
@@ -158,7 +162,7 @@ def prepare(run):
     run.note(f"{counts[0]} model ratings, {counts[1]} matching, prompt {prompt:+.4f}, previous frame {temporal:+.4f}")
     plan = {"prompt": prompt, "temporal": temporal}
     diagnostics = {}
-    directions = preferences.semantics(local, run.prompt, diagnostics)
+    directions = preferences.semantics(local, text, diagnostics)
     for key in correction.get("words", []):
         directions.pop(str(key), None)
     if local:
@@ -172,9 +176,23 @@ def prepare(run):
     return plan, {}
 
 
+def finished(handle, rows):
+    """A clip whose prompt was left out: nothing about the typed words belongs to it, and its conditioning is the ideas'."""
+    if "prompt_dropped_v1" not in rows:
+        return rows
+    import numpy as np
+    out = {name: value for name, value in rows.items() if name not in ("words_v2", "contexts_v2", "told_cond_v1")}
+    if "told_cond_v1" in rows:
+        out["cond"] = rows["told_cond_v1"]
+    if "terms_v1" in out:
+        out["terms_v1"] = out["terms_v1"].astype(np.uint64)
+    return out
+
+
 def predict_unrated(capture, history):
     """Score paths locally before voting. Only the executed row earns labels."""
     import numpy as np
+    history = [row for row in history if ("prompt_dropped_v1" in row["rows"]) == ("prompt_dropped_v1" in capture)]
 
     def paths(data):
         x = data.get("paths_v1")

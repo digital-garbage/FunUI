@@ -3,6 +3,8 @@ from collections import Counter
 
 import torch
 
+from core.terms import signature
+
 from . import PHASES, MAX_RANGE, START, logit_limit, trajectory, blend
 from .observe import compare
 from . import context, correction, forced
@@ -258,14 +260,18 @@ def sample(run):
                  f"semantic words {captured}/{eligible}, history {semantic.get('history', 0)}, "
                  f"opposing votes {semantic.get('supported', 0)}, contrast passed {semantic.get('passed', 0)}, "
                  f"marked words boosted in {len(raised_rows)} attention calls ({raised} head-token pairs), suppression {suppressed} video rows")
-        if active and values.get("prompt_dropped"):
-            run.note("Nothing is learned from this clip: Only ideas tensor left your prompt out, so its rating says little about following it")
-        elif active:
-            embeds = (getattr(run, "values", None) or {}).get("prompt")
+        if active:
+            # With Only ideas tensor the model read the ideas, not the typed prompt: the rating is kept under the ideas.
+            dropped = bool(values.get("prompt_dropped"))
+            embeds = values.get("chunk_prompt" if dropped else "prompt")
             if not values.get("timed_opening") and torch.is_tensor(embeds) and embeds.ndim >= 2:
                 pooled = embeds.reshape(-1, embeds.shape[-1]).mean(0, dtype=torch.float32).half().cpu()
                 if torch.isfinite(pooled).all():
-                    run.capture("cond", pooled)
+                    run.capture("told_cond_v1" if dropped else "cond", pooled)      # "cond" is also remembered as the typed prompt's
+            if dropped:
+                run.note("Kept apart: Only ideas tensor left your prompt out, so this clip's rating counts for clips made that way only")
+                run.capture("prompt_dropped_v1", torch.ones(1, dtype=torch.uint8, device="cpu"))
+                run.capture("terms_v1", torch.from_numpy(signature(values.get("ideas_told", "")).astype("int64")))
             if schedule != PHASES[0] or len(applied_phases) == 3:
                 # -1 marks a phase that changed nothing, as in blocks_v1. The
                 # learner skips such a schedule instead of reading it as neutral.

@@ -257,3 +257,51 @@ def test_related_new_prompt_retrieves_approved_layout_and_focus(tmp_path, monkey
     assert learning.prepare(manifest)[0]["learned"]["shot_memory"]["parent"]
     manifest["inputs"]["prompt"] = "ocean waves"
     assert learning.prepare(manifest)[0]["learned"]["shot_memory"]["parent"] is None
+
+
+def test_a_clip_made_of_ideas_alone_is_learned_under_the_ideas_and_kept_apart(tmp_path, monkeypatch):
+    import numpy as np
+    from core.terms import signature
+    monkeypatch.setattr(taste, "ROOT", tmp_path)
+    modules = feature_modules()
+    caps = {"backend_version": "6.0.0", "families": {"h3": model_families()["h3"][0].to_public()},
+            "modules": sorted(modules), "models": [{"name": n, "kind": k, "sha256": c * 64} for n, k, c in
+            (("dit", "denoiser", "b"), ("te", "text_encoder", "c"), ("vv", "vae", "d"))]}
+
+    def made(only):
+        slots = stations.slots_for("h3", caps)
+        slots, _ = stations.apply_inputs(slots, {"prompt": {"text": "a red kite over the sea"}})
+        wanted = {ID: {"enabled": True}, **({"ideas": {"enabled": True, "only_tensor": True}} if only else {})}
+        next(s for s in slots if s.get("hidden"))["inputs"]["settings"] = json.dumps(wanted)
+        return stations.plan(slots, caps)["prompt"]
+
+    def run(only, dropped, clip):
+        sent, pending, _ = learning.prepare(made(only))
+        sent["plan"] = [s for s in sent["plan"] if s["module"] == ID]
+        job, hooks = Stations(sent, modules), RunHooks()
+        net = tiny_h3(blocks=12)
+        cond = H3Conditioning(torch.randn(1, 4, 48), torch.ones(4, dtype=torch.long))
+        ideas = H3Conditioning(torch.full((1, 4, 48), 2.), torch.ones(4, dtype=torch.long))
+        values = {"prompt": cond.embeds, "spoken": "a red kite over the sea"}
+        if dropped:
+            values.update(prompt_dropped=True, own_prompt=False, chunk_prompt=ideas.embeds, ideas_told="The subject waves.")
+        job.join("sample", None, hooks, model=net, values=values)
+        hooks.state.steps = 5
+        stages = Stages({"steps": 3, "refine_steps": 2, "size": .5}, lambda _: None)
+        net.denoise(ideas if dropped else cond, [torch.Size([1, 8, 3, 8, 12]), torch.Size([1, 6, 2, 5])], 3, schedules.h3_refine(net.sampling, 5),
+                    steppers.h3_detail, hooks.stepper(), torch.device("cpu"), wrap=hooks.wrap, state=hooks.state, run_hooks=hooks, stages=stages, note=lambda _: None)
+        learning.finish(clip, pending, {"captures": job.captures})
+        assert taste.rate(clip, "liked")["recorded"] == [ID]
+        return sent
+
+    run(only=True, dropped=True, clip="ideas")
+    row, = taste.Handle(taste.DEFAULT).rows(ID)
+    assert np.array_equal(row["rows"]["terms_v1"], signature("The subject waves.")) and np.allclose(row["rows"]["cond"], 2.)
+    assert not {"words_v2", "contexts_v2", "told_cond_v1"} & set(row["rows"])
+    assert learning.known_cond("a red kite over the sea") is None          # the ideas are not remembered as the typed prompt
+
+    def counted(only):
+        return next(n for n in learning.prepare(made(only))[2] if "model ratings" in n)
+    assert "0 model ratings" in counted(False) and "1 model ratings" in counted(True)
+    run(only=False, dropped=False, clip="typed")
+    assert "1 model ratings" in counted(False) and "1 model ratings" in counted(True)

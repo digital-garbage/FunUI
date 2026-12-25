@@ -834,6 +834,7 @@ def add(run):
         if encode:
             told, at = as_prompt([(held.kinds[i], held.names[i]) for i, *_ in chosen])
             cond = encode(told)
+            values.setdefault("ideas_told", told)                               # what the video model reads in place of the prompt
             if "idea_rows" not in values:
                 with torch.no_grad():
                     values["idea_rows"] = reader(lambda _, tokenizer: spans_in(tokenizer, told, at, cond.embeds.shape[1]))
