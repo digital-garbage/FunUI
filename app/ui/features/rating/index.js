@@ -67,7 +67,7 @@ export default {
       const body = taste === "clear" ? { rating: null, axis: null } : taste;
       try {
         const r = await app.api.rateTaste(t.render.promptId, body.rating, body.axis, body.faults, ...(marks ? [marks] : []));
-        const text = notTaught(r, app.pipeline);
+        const text = taste === "clear" ? "" : notTaught(r, app.pipeline);        // forgetting taught nothing by intent
         if (text) c.toast.warn({ text });
         else if (body.faults?.adherence) {
           const saved = r?.saved_marks;
@@ -125,7 +125,7 @@ export default {
       } });
       const issues = faultsOf(t.root.rating);
       const now = issues && Object.keys(issues).length > 1 ? `${Object.keys(issues).length} issues` : nameOf(t.root.rating);
-      const button = c.button.sm({ icon: now ? undefined : "star", label: now ? `★ ${now}` : "Rate scene…", tone: now ? "neutral" : "ghost", title: "Rate this scene's render: features that learn from ratings use it on the next generation",
+      const button = c.button.sm({ icon: now ? undefined : "star", label: now ? `★ ${now.split(" - ")[0]}` : "Rate scene…", minChars: 12, tone: now ? "neutral" : "ghost", title: `${now ? `Rated: ${now}. ` : ""}Rate this scene's render: features that learn from ratings use it on the next generation`,
         onClick: async () => {
           const items = [
             ...CHOICES.map((o) => ({ id: o.value, label: o.label, hint: o.hint })),

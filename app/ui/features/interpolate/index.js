@@ -29,9 +29,11 @@ export default {
       let all; try { all = await app.api.addons(); } catch { return void c.toast.warn({ text: `The backend does not answer, so whether ${RTX} runs there is not known. Try again once it is connected.` }); }
       const fg = all.find((a) => a.id === "nvidia_rtx");
       if (!fg) return void c.toast.warn({ text: `${RTX} needs an NVIDIA RTX card on Windows or Linux, so it is not available here.` });
-      const pick = await c.modal.choice({ title: "Nothing to interpolate with yet", items: [fg.state === "pending"
+      const can = fg.state === "installed" ? await app.api.frameGeneration().catch(() => null) : null;
+      const broken = can && !can.rtx && can.why;        // switched on, and it does not work: its own reason, not "install it"
+      const pick = await c.modal.choice({ title: "Nothing to interpolate with yet", items: [broken ? { id: "modules", label: `${RTX} does not work here`, hint: can.why } : fg.state === "pending"
         ? { id: "modules", label: `${RTX} is switched on`, hint: "Being installed now. FunUI asks before restarting when it is finished." }
-        : { id: "modules", label: `Install ${RTX}`, hint: "Switch it on in Settings ▸ Models & Pipeline. It needs nvidia-vfx 0.2 or newer and moves an older one up." }] }).result;
+        : { id: "modules", label: `Install ${RTX}`, hint: "Switch it on in Settings ▸ Models & Pipeline, under Other. It needs nvidia-vfx 0.2 or newer and moves an older one up." }] }).result;
       if (pick) app.openSettings(pick);
     }
 

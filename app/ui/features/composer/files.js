@@ -31,10 +31,10 @@ export function files(app) {
     }));
     const counted = (kd) => [kd.ratings != null && `${kd.ratings} ratings`, kd.observations != null && `${kd.observations} observations`,
       kd.forecasts != null && `${kd.forecasts} prediction${kd.forecasts === 1 ? "" : "s"}`, kd.trajectories != null && `${kd.trajectories} motion records`].filter(Boolean).join(" · ");
-    const keyBlocks = groups.flatMap(({ key, kinds, error }) => [
+    const keyBlocks = groups.map(({ key, kinds, error }) => c.group.default({ label: `Key: ${key}`, rows: [       // each key's parts stand under its own name
       row(key, "Taste key: what your ratings taught under this name", async () => { if (await deleteKey(app, key)) draw(); }, "Delete key"),
       ...kinds.map((kd) => row(kd.title, [kd.hint, counted(kd), size(kd.bytes)].filter(Boolean).join(" · "), async () => { if (await deleteKind(app, key, kd.kind, kd.title)) draw(); })),
-      ...(kinds.length ? [] : [c.hint.default({ text: error ? `Could not list ${key}: ${error}` : "Nothing learned under this key yet." })])]);
+      ...(kinds.length ? [] : [c.hint.default({ text: error ? `Could not list ${key}: ${error}` : "Nothing learned under this key yet." })])] }));
     const talks = keptTalks();
     const drop = async (title, lost, work) => {
       if (!(await sure(`Delete ${title}?`, lost))) return;

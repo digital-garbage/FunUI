@@ -27,12 +27,15 @@ export default {
     async function suggest() {
       let all = []; try { all = await app.api.addons(); } catch { /* no add-on list: the model way alone */ }
       const vsr = all.find((a) => a.id === "nvidia_rtx");
+      const offer = await app.api.upscaleModels().catch(() => null);
+      const broken = vsr && vsr.state === "installed" && offer && !offer.rtx && offer.why, files = ((offer && offer.models) || []).length;
       const items = [
-        ...(vsr ? [vsr.state === "installed" ? { id: "editor", label: "Use NVIDIA RTX upscaling", hint: "It is installed: pick it as the Engine in Settings ▸ Editor." }
+        ...(vsr ? [broken ? { id: "modules", label: "NVIDIA RTX does not work here", hint: offer.why }
+          : vsr.state === "installed" ? { id: "editor", label: "Use NVIDIA RTX upscaling", hint: "It is installed: pick it as the Engine in Settings ▸ Editor." }
           : vsr.state === "pending" ? { id: "modules", label: "NVIDIA RTX is switched on", hint: "Being installed now. FunUI asks before restarting when it is finished." }
-          : { id: "modules", label: "Install NVIDIA RTX", hint: "AI upscaling and frame interpolation, no model file needed. Switch it on in Settings ▸ Models & Pipeline." }] : []),
-        { id: "editor", label: "Pick an upscale model file", hint: "Put an upscale model (.safetensors) in the backend's models/upscale_models folder, then pick it in Settings ▸ Editor." }];
-      const pick = await c.modal.choice({ title: "Nothing to upscale with yet", items }).result;
+          : { id: "modules", label: "Install NVIDIA RTX", hint: "AI upscaling and frame interpolation, no model file needed. Switch it on in Settings ▸ Models & Pipeline, under Other." }] : []),
+        { id: "editor", label: "Pick an upscale model file", hint: files ? `The backend has ${files === 1 ? "one" : files}: pick one in Settings ▸ Editor.` : "Put an upscale model (.safetensors) in the backend's models/upscale_models folder, then pick it in Settings ▸ Editor." }];
+      const pick = await c.modal.choice({ title: files ? "No upscaler is picked yet" : "Nothing to upscale with yet", items }).result;
       if (pick) app.openSettings(pick);
     }
 

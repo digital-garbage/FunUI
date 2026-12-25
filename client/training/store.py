@@ -45,7 +45,7 @@ def valid_name(name) -> bool:
 
 def _path(name: str) -> Path:
     if not valid_name(name):
-        raise ValueError("A set name is letters, digits, spaces, dots, dashes and underscores (up to 60), starting with a letter or digit.")
+        raise ValueError("A set name is Latin letters (a to z), digits, spaces, dots, dashes and underscores (up to 60), starting with a letter or digit.")
     return _dir() / f"{name}.json"
 
 

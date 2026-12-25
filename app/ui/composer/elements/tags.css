@@ -29,7 +29,7 @@
 .cx-tag-x:hover { color: var(--danger); background: var(--accent-soft); }
 
 .cx-tagcloud { display: flex; flex-direction: column; gap: var(--sp-4); min-width: 0; }
-.cx-tagcloud-list { display: flex; flex-wrap: wrap; gap: var(--sp-3); }
+.cx-tagcloud-list { display: flex; flex-wrap: wrap; gap: var(--sp-3); max-block-size: 30vh; overflow-y: auto; }       /* hundreds of tags must not bury what is under them */
 .cx-tag-cloud { padding: 0; gap: 0; }
 .cx-tag-pick {
   display: inline-flex; align-items: center; gap: var(--sp-3); height: 100%; padding: 0 var(--sp-4);

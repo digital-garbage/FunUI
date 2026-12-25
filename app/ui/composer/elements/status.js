@@ -147,7 +147,7 @@ for (const shape of ["line", "block", "grid"]) {
 // A toast is a short-lived entry of the corner card (notice.js): one card for every alert, so several stacks never fight for the corner.
 // Hovering pauses the countdown; a long text stays until it is closed.
 for (const tone of ["info", "good", "warn", "danger"]) {
-  define("toast", tone, ({ text, action, duration = 3200 } = {}) => {
+  define("toast", tone, ({ text, action, duration = Math.max(3200, String(text ?? "").length * 60) } = {}) => {        // time enough to read it
     // Nothing to say: nothing shown. An empty bubble reads as a message that went missing.
     if (!String(text ?? "").trim() && !(action && action.node)) return { node: null, setText() {}, destroy() {} };
     return lookup("notice", "post")({ tone, text: String(text ?? ""), action, duration, over: true });

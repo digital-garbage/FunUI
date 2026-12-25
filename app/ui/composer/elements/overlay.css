@@ -71,7 +71,7 @@
 .cx-modal-foot-lead { display: flex; align-items: center; gap: var(--sp-5); }
 .cx-modal-foot-lead[hidden] { display: none; }
 /* A narrow window: the line of text stands above the buttons, so its length never moves them. */
-@media (max-width: 760px) { .cx-modal-foot { flex-wrap: wrap; } .cx-modal-foot > .cx-hint { flex: 1 1 100%; order: -1; } }
+@media (max-width: 900px) { .cx-modal-foot { flex-wrap: wrap; } .cx-modal-foot > .cx-hint { flex: 1 1 100%; order: -1; } }
 
 .cx-outlined { outline: var(--sp-1) solid var(--accent); outline-offset: calc(-1 * var(--sp-1)); }
 

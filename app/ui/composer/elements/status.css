@@ -121,7 +121,7 @@
 .cx-toast-good .cx-notice-dot { background: var(--good); }
 .cx-toast-warn .cx-notice-dot { background: var(--warn); }
 .cx-toast-danger .cx-notice-dot { background: var(--danger); }
-.cx-notice-title { flex: 0 1 auto; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-4); font-weight: var(--fw-medium); }
+.cx-notice-title { flex: 0 1 auto; min-inline-size: 0; overflow-wrap: anywhere; font-size: var(--fs-4); font-weight: var(--fw-medium); }       /* a title wraps: what happened may stand at its end */
 .cx-notice.cx-on .cx-notice-flow { white-space: pre-wrap; overflow-wrap: anywhere; font-weight: var(--fw-regular); }
 .cx-notice-sum { flex: 1 1 auto; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
 .cx-notice-chev { flex: none; margin-inline-start: auto; color: var(--faint); transition: transform var(--dur-1) var(--ease-standard); }

@@ -107,7 +107,7 @@ def register(table, base: str, result_file=None, on_backend=lambda: None) -> Non
             body = await req.json()
             name = str(body.get("name") or "")
             if not store.valid_name(name):
-                return _bad("A set's name is letters, digits, spaces, dots, - and _, up to 60, and begins with a letter or digit.")
+                return _bad("A set's name is Latin letters (a to z), digits, spaces, dots, - and _, up to 60, and begins with a letter or digit.")
             return web.json_response(store.create(name))
         except (ValueError, TypeError, AttributeError) as exc:
             return _bad(str(exc))
