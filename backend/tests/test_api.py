@@ -879,3 +879,22 @@ def test_a_stop_takes_the_results_the_app_has_too(tmp_path, monkeypatch):
         assert not server.assets.has(here) and server.assets.has(away)
 
     run(server, body)
+
+
+@pytest.mark.parametrize("mode", ["clean", None])
+def test_update_and_clean_empties_temp_and_lets_go_of_results_and_a_plain_update_keeps_all(tmp_path, monkeypatch, mode):
+    from backend import app as backend_app
+    server = make(tmp_path / "srv")
+    server.restart_fn = lambda: None
+    monkeypatch.setattr(server, "_do_restart", lambda: None)
+    monkeypatch.setattr(backend_app, "move_code", lambda *a: {"moved": True})
+    here, away = (server.assets.put(x) for x in (b"on the computer", b"never arrived"))
+    left = server.assets.temp / "in-between.part"
+    left.write_bytes(b"x")
+
+    async def body(c):
+        ask = {"branch": "milestone", **({"mode": mode, "done_with": [here]} if mode else {})}
+        assert (await c.post("/api/update", json=ask)).status == 202
+        assert left.exists() is server.assets.has(here) is (mode is None) and server.assets.has(away)
+
+    run(server, body)

@@ -385,9 +385,6 @@ def test_a_backend_on_another_branch_is_moved_to_the_apps_branch_when_the_person
     state["code"] = {"branch": "stable", "commit": "aaa", "running": "aaa", "dirty": False}
     got = code_sync.switch(Conn(), "milestone", "bbb", wait=5, poll=0.01)
     assert got["restarting"] is True and got["blocked"] is False and "restarted" in got["say"]
-    state["code"] = {"branch": "stable", "commit": "aaa", "running": "aaa", "dirty": False}
-    code_sync.switch(Conn(), "milestone", "bbb", wait=5, poll=0.01, done_with=["f" * 64])
-    assert calls[-1][2]["done_with"] == ["f" * 64]
 
 
 def test_an_update_tells_the_backend_which_results_are_here_but_never_a_file_of_the_bin(tmp_path):
@@ -407,8 +404,10 @@ def test_an_update_tells_the_backend_which_results_are_here_but_never_a_file_of_
             calls.append((path, body))
             return {"restarting": True}
     backend.session = type("Session", (), {"conn": Conn(), "mode": "ssh"})()
+    assert code_sync.follow(backend, "milestone", "new", moved=True, clean=True)["restarting"]
+    assert calls[0][0] == "/api/update" and calls[0][1]["done_with"] == ["a" * 64] and calls[0][1]["mode"] == "clean"
     assert code_sync.follow(backend, "milestone", "new", moved=True)["restarting"]
-    assert calls[0][0] == "/api/update" and calls[0][1]["done_with"] == ["a" * 64]
+    assert calls[1] == ("/api/update", {"branch": "milestone", "commit": "new", "drop_queue": True}), "Update and keep deletes nothing"
     assert Backend(tmp_path, tmp_path / "i.json", finder=lambda *a, **k: None).delivered.all() == ["a" * 64, "b" * 64], "remembered over a restart"
 
 
@@ -796,7 +795,9 @@ def test_results_go_from_the_backend_when_an_update_restarts_nothing(answer):
             return {}
     backend = type("B", (), {"session": type("S", (), {"conn": Conn(), "mode": "ssh"})(), "done_with": lambda self: ["a" * 64]})()
     code_sync.follow(backend, "milestone", "new", moved=True)
-    assert calls[-1] == ("/api/storage/clean", {"done_with": ["a" * 64]})
+    assert [path for path, _body in calls] == ["/api/update"]
+    code_sync.follow(backend, "milestone", "new", moved=True, clean=True)
+    assert calls[-1] == ("/api/storage/clean", {"done_with": ["a" * 64], "mode": "clean"})
 
 
 @pytest.mark.parametrize("path,sent,asked,named", [("/fun/api/git/restart", {"mode": "clean"}, "/api/restart", ["a" * 64]), ("/fun/api/git/restart", {"mode": "keep"}, "/api/restart", None),
@@ -821,3 +822,25 @@ def test_restart_and_clean_and_stop_let_go_of_the_results_here_and_restart_and_k
             await tc.post(path, json=sent)
     asyncio.run(go())
     assert [b.get("done_with") for p, b in calls if p == asked] == [named]
+
+
+@pytest.mark.parametrize("sent,clean", [({"branch": "x", "mode": "clean"}, True), ({"branch": "x", "mode": "keep"}, False), ({"branch": "x"}, False)])
+def test_only_update_and_clean_asks_for_a_clean(monkeypatch, sent, clean):
+    import types
+    from aiohttp.test_utils import TestClient, TestServer
+    from client import code_sync
+    got = []
+    monkeypatch.setattr(code_sync, "follow", lambda *a, clean=False, **k: got.append(clean) or {"say": ""})
+    monkeypatch.setattr(code_sync.u, "serialised", lambda action, **kw: {"ok": True})
+    monkeypatch.setattr(code_sync.u, "_current_commit", lambda: "abc")
+    monkeypatch.setattr(code_sync.u, "_current_branch", lambda: "x")
+    monkeypatch.setattr("core.restart.restart", lambda: None)
+
+    async def go():
+        table, app = web.RouteTableDef(), web.Application()
+        code_sync.register(table, "/fun", types.SimpleNamespace(held=lambda: "", close=lambda: None), types.SimpleNamespace(queue=lambda: {"running": [], "pending": []}))
+        app.add_routes(table)
+        async with TestClient(TestServer(app)) as tc:
+            assert (await tc.post("/fun/api/git/update", json=sent)).status == 200
+    asyncio.run(go())
+    assert got == [clean]

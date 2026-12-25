@@ -51,7 +51,7 @@ export default {
       },
       stopBackend: async () => {
         const ok = await c.modal.dialogue({ title: "Stop backend", tone: "danger", confirmLabel: "Stop",
-          message: "Shut the backend down? Generating stops until it is started again (funui-backend, or open FunUI again). Projects and media stay." }).result;
+          message: "Shut the backend down? Generating stops until it is started again (funui-backend, or open FunUI again). Projects and media stay. Results this computer has already are deleted on the backend." }).result;
         if (!ok) return;
         const done = () => c.toast.info({ text: "The backend is stopped. Settings ▸ Backend connects one again." });
         try { await app.api.backendStop(false); return done(); }

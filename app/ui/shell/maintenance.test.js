@@ -156,7 +156,7 @@ test("Update names a package that is installed but older than FunUI needs, inste
     requirements: async () => ({ ran: false, ok: true, older: [["comfy-kitchen", "0.2.20", ">=0.2.32"]] }), health: async () => ({}) };
   createMaintenance({ api, flush: async () => {} }).update();
   await tick(100);
-  [...document.querySelectorAll("button")].filter((b) => /Go ahead/.test(b.textContent)).pop().click();
+  [...document.querySelectorAll("button")].filter((b) => /Update and keep/.test(b.textContent)).pop().click();
   await tick(100);
   assert.match(document.body.textContent, /Older than FunUI needs: comfy-kitchen 0\.2\.20 \(needs >=0\.2\.32\)/);
   assert.doesNotMatch(document.body.textContent, /all present/);
@@ -169,7 +169,7 @@ test("Update tells what became of the requirements of the new code, not of the o
     requirements: async () => ({ ran: false, ok: true, older: [] }) };
   createMaintenance({ api, flush: async () => {} }).update();
   await tick(100);
-  [...document.querySelectorAll("button")].filter((b) => /Go ahead/.test(b.textContent)).pop().click();
+  [...document.querySelectorAll("button")].filter((b) => /Update and keep/.test(b.textContent)).pop().click();
   await tick(100);
   assert.match(document.body.textContent, /Could not install: newpkg>=2/);
 });
@@ -179,9 +179,25 @@ test("a failed dependency install is a notice: one button, and the command stand
   const api = { gitFull: async () => ({ ok: true, branch: "x", behind: 1 }), requirements: async () => ({ ran: true, ok: false, detail: "pip said no\npip install y" }), git: async () => ({ updated: true, before: "a", after: "b" }), health: async () => { throw new Error("down"); } };
   createMaintenance({ api, flush: async () => {} }).update();
   await tick();
-  [...document.querySelectorAll("button")].find((b) => b.textContent === "Go ahead").click();
+  [...document.querySelectorAll("button")].findLast((b) => /Update and keep/.test(b.textContent)).click();
   await tick(60);
   const card = [...document.querySelectorAll(".cx-modal")].find((m) => /Dependencies failed/.test(m.textContent));
   assert.deepEqual([...card.querySelectorAll(".cx-btn")].map((b) => b.textContent), ["OK"]);
   assert.ok(card.querySelector(".cx-t-lines").textContent.includes("pip install y\n\nFunUI was updated"));
+});
+
+test("Update offers keep, clean and cancel and sends the one picked; with no backend it only asks whether to go ahead", async () => {
+  const { createMaintenance } = await import("./maintenance.js");
+  for (const [backend, button, mode] of [["b1", /Update and clean/, "clean"], ["b1", /Update and keep/, "keep"], ["b1", /^Cancel$/, null], ["", /Go ahead/, "keep"]]) {
+    document.body.replaceChildren();
+    const sent = [];
+    const api = { gitFull: async () => ({ ok: true, branch: "stable" }), health: async () => ({ ok: true, backend }), requirements: async () => ({ ran: false, ok: true }),
+      git: async (action, body) => { sent.push([action, body]); return { restarting: false }; } };
+    createMaintenance({ api, flush: async () => {} }).update();
+    await tick(100);
+    assert.equal(/Update and clean/.test(document.body.textContent), backend !== "");
+    [...document.querySelectorAll("button")].findLast((b) => button.test(b.textContent)).click();
+    await tick(100);
+    assert.deepEqual(sent, mode ? [["update", { branch: "stable", mode }]] : []);
+  }
 });

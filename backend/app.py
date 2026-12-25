@@ -622,7 +622,7 @@ class Server:
         return {"freed": (await asyncio.to_thread(self.assets.clean_store, done))["freed"]}
 
     async def storage_clean(self, request):
-        """Empty the store, or only what `done_with` names. Refused while anything runs or waits: those runs read from it."""
+        """Empty the store, or only what `done_with` names; `mode` "clean" empties temp too. Refused while anything runs or waits: those runs read from it."""
         try:
             body = await request.json() if request.can_read_body else {}
         except ValueError:
@@ -637,6 +637,8 @@ class Server:
             busy = self._busy_now()
             if busy["running"] or busy["waiting"]:
                 return web.json_response({"error": "The backend is working. Clean when it has finished.", **busy}, status=409)
+            if isinstance(body, dict) and body.get("mode") == "clean":
+                await asyncio.to_thread(self.assets.clean_temp)
             return web.json_response(await asyncio.to_thread(self.assets.clean_store, only))
         finally:
             if not self.restart_scheduled:
@@ -733,6 +735,8 @@ class Server:
             if (busy["running"] or busy["waiting"]) and not drop:
                 return web.json_response({"error": "A job arrived meanwhile: the code moved, but the server did not "
                                                    "restart. Restart it when the job finishes.", **result, **busy}, status=409)
+            if body.get("mode") == "clean":                           # "Update and clean", as "Restart and clean"
+                await asyncio.to_thread(self.assets.clean_temp)
             result.update(await self._let_go(body))
             going = True
         except Exception as exc:  # noqa: BLE001 -- a refusal from git names what to do

@@ -203,8 +203,12 @@ def test_a_forced_update_keeps_the_worker_down_until_the_code_has_moved(front, m
         await asyncio.sleep(1.5)
         old = sup.proc.pid
         async with ClientSession() as s:
-            async with s.post(base + "/api/update", json={"branch": "milestone", "drop_queue": True}) as r:
+            from backend.assets import Assets
+            left = Assets(sup.root).temp / "in-between.part"
+            left.write_bytes(b"x")
+            async with s.post(base + "/api/update", json={"branch": "milestone", "drop_queue": True, "mode": "clean"}) as r:
                 assert r.status == 202 and (await r.json())["forced"] is True
+            assert not left.exists()
         assert seen["worker_alive_at_the_end"] is False, "a worker was started before the code finished moving"
         for _ in range(100):                                 # and once the move is over a new worker comes up
             if sup.proc.pid != old and sup.proc.poll() is None:

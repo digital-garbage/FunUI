@@ -83,6 +83,9 @@ export function createMaintenance({ api, flush, setupRunning = () => false }) {
     return gs;
   }
   const ask = (title, message) => c.modal.dialogue({ title, message, confirmLabel: "Go ahead" }).result;
+  const keepOrClean = (what) => [
+    { id: "keep", label: `${what} and keep`, hint: "Everything on the backend stays: its temporary files and the results made there." },
+    { id: "clean", label: `${what} and clean`, hint: "Also deletes the backend's temporary files (unfinished uploads and in-between files) and the results this computer has already. Your media bin stays, and so do results that are not on this computer yet." }];
   /** What a restart does to work that is going on (a render of this app, a LoRA training), or "". */
   const training = async (gs) => {
     const making = gs && gs.making ? " A render, export or clip tool that is still being made is lost: wait for it if you need it." : "";
@@ -166,12 +169,18 @@ export function createMaintenance({ api, flush, setupRunning = () => false }) {
         if (!(await ask("Check requirements", "FunUI has local changes, so the code cannot be updated. Check this install's requirements and install any that are missing?"))) return;
         return run("Checking requirements…", async () => ({ restarting: false, requirements: await api.requirements() }), (r) => deps({ requirements: r.requirements }) || "Every requirement is present.");
       }
-      if (!(await ask("Update", `Pull the latest "${branch}" from origin, check requirements and install any that are missing, then restart FunUI and the backend, always. A generation still running and any waiting ones are stopped.${await training(gs)}${gs.behind > 0 ? ` ${gs.behind} commit(s) available.` : ""}`))) return;
+      const about = `Pull the latest "${branch}" from origin, check requirements and install any that are missing, then restart FunUI and the backend, always. A generation still running and any waiting ones are stopped.${await training(gs)}${gs.behind > 0 ? ` ${gs.behind} commit(s) available.` : ""}`;
+      let mode = "keep";
+      const alone = await Promise.resolve().then(() => api.health()).then((h) => h.backend === "", () => false);      // no backend: nothing there to keep or clean
+      if (alone) { if (!(await ask("Update", about))) return; } else {
+        mode = await c.modal.choice({ title: "Update", subtitle: about, items: [...keepOrClean("Update"), { id: "cancel", label: "Cancel" }] }).result;
+        if (!mode || mode === "cancel") return;
+      }
       // Requirements first and on their own, so a failed pull (no network, a refused merge) does not skip them.
       const action = async (card) => {
         let requirements; try { requirements = await api.requirements(); } catch (err) { requirements = { ran: false, ok: false, detail: err.message }; }
         card.setText(`Pulling origin/${branch} and checking what it needs…`);
-        const res = await api.git("update", { branch }), after = res.requirements;      // the new code's own needs, checked after the pull: they count when there is something to say
+        const res = await api.git("update", { branch, mode }), after = res.requirements;      // the new code's own needs, checked after the pull: they count when there is something to say
         return { ...res, requirements: after && (after.ran || after.ok === false || (after.older || []).length) ? after : requirements };
       };
       return run("Checking requirements…", action, (r) => `${r.updated ? `Updated ${r.before} → ${r.after}.` : r.on_origin === false ? `${r.output} Restarting anyway.` : "Already up to date, restarting anyway."}${deps(r)}${far(r)}`);
@@ -235,9 +244,7 @@ export function createMaintenance({ api, flush, setupRunning = () => false }) {
       let waiting = []; try { waiting = (await api.addons()).filter((a) => a.state === "pending").map((a) => a.title); } catch { /* not knowing is not a reason to refuse */ }
       const installs = waiting.length ? `\n\nOn the way up it will also download and install: ${waiting.join(", ")}. That can take a few minutes more.` : "";
       const how = await c.modal.choice({ title: "Restart backend", subtitle: `The server is down for 10-40 s. This page reloads when it is back.${installs}`, items: [
-        { id: "keep", label: "Restart and keep", hint: "Everything on the backend stays: its temporary files and the results made there." },
-        { id: "clean", label: "Restart and clean", hint: "Also deletes the backend's temporary files (unfinished uploads and in-between files) and the results this computer has already. Your media bin stays, and so do results that are not on this computer yet." },
-        { id: "cancel", label: "Cancel" }] }).result;
+        ...keepOrClean("Restart"), { id: "cancel", label: "Cancel" }] }).result;
       if (!how || how === "cancel") return;
       const action = async () => {
         let drop = false;

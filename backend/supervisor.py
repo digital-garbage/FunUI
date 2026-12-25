@@ -337,12 +337,15 @@ class Supervisor:
         finally:
             self.holding = held
 
-    async def let_go(self, body) -> None:
-        """The results the app says it has (`done_with`) go, as the worker itself would have done."""
-        done = body.get("done_with") if isinstance(body, dict) else None
+    async def let_go(self, body) -> int:
+        """The results the app says it has (`done_with`) go, and with `mode` "clean" the temporary files, as the worker itself would have done: it
+        is gone, so this can be done from here. -> how many temporary files went"""
+        body = body if isinstance(body, dict) else {}
+        from .assets import Assets
+        done = body.get("done_with")
         if isinstance(done, list) and done:
-            from .assets import Assets
             await asyncio.to_thread(Assets(self.root).clean_store, done)
+        return await asyncio.to_thread(Assets(self.root).clean_temp) if body.get("mode") == "clean" else 0
 
     async def force(self, action: str, body) -> web.Response:
         log.warning("The worker did not answer %s: doing it from the control process.", action)
@@ -350,11 +353,7 @@ class Supervisor:
             if not isinstance(body, dict) or body.get("mode") not in ("clean", "keep"):
                 return web.json_response({"error": "Say whether to clean or keep."}, status=400)
             await self.end_and_drop()
-            await self.let_go(body)
-            cleaned = 0
-            if body["mode"] == "clean":                              # the worker is gone, so its temp folder can be emptied from here
-                from .assets import Assets
-                cleaned = await asyncio.to_thread(Assets(self.root).clean_temp)
+            cleaned = await self.let_go(body)
             return web.json_response({"restarting": True, "forced": True, "mode": body["mode"], "cleaned": cleaned}, status=202)
         if action == "stop":
             self.exiting = True

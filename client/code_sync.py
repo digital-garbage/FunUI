@@ -35,16 +35,17 @@ def _aside(got: dict) -> str:
 
 
 def _free(conn, done: dict) -> None:
-    """No restart takes them along, so the results that came here already go by themselves."""
-    if done["done_with"]:
+    """No restart of the backend takes them along, so what "Update and clean" deletes goes by itself."""
+    if done:
         try:
             conn._json("POST", "/api/storage/clean", done)
         except ServerError:
             pass                                              # it is at work, or gone: they go with the next restart, update or stop
 
 
-def follow(backend, local_branch: str, local_commit: str, moved: bool, force: bool = True) -> dict:
-    """The backend's part, as {"connected", "how", "say", ...}. Never raises: the code here already moved."""
+def follow(backend, local_branch: str, local_commit: str, moved: bool, force: bool = True, clean: bool = False) -> dict:
+    """The backend's part, as {"connected", "how", "say", ...}. Never raises: the code here already moved. `clean`: the results this computer
+    has already and the temporary files go from the backend; without it nothing there is deleted."""
     session = backend.session
     if session is None or session.conn is None:
         return {"connected": False, "say": "No backend is connected; it takes the new code when it next starts."}
@@ -53,7 +54,7 @@ def follow(backend, local_branch: str, local_commit: str, moved: bool, force: bo
         code = (conn.health() or {}).get("code") or {}
     except ServerError as exc:
         return {"connected": True, "error": str(exc), "say": f"The backend did not answer, so it was not updated: {exc}"}
-    done = {"done_with": backend.done_with()}               # what came to this computer already goes from the backend with an update
+    done = {"done_with": backend.done_with(), "mode": "clean"} if clean else {}
     same_folder = session.mode == "local" and code.get("repo") == str(u.REPO_ROOT)
     stale = bool(code.get("running")) and not u.same_commit(code.get("running"), code.get("commit"))      # the folder moved, the server did not restart
     if same_folder:
@@ -118,10 +119,10 @@ def lag(backend, local_branch: str, local_commit: str) -> dict:
     return {"behind": False, "say": ""}
 
 
-def switch(conn, local_branch: str, local_commit: str, wait: float = 240.0, poll=1.5, done_with=()) -> dict:
+def switch(conn, local_branch: str, local_commit: str, wait: float = 240.0, poll=1.5) -> dict:
     """Move a connected backend that runs other code than this app (another branch, or the same one at another commit) to this app's branch and
-    commit, then wait for it to restart. Jobs running there are never dropped: the backend refuses while one runs. `done_with`: results
-    that are on this computer, which the backend lets go of.
+    commit, then wait for it to restart. Jobs running there are never dropped: the backend refuses while one runs. Nothing
+    kept there is deleted.
     -> {"say": a sentence for the person ("" when nothing needed doing), "restarting": whether the backend restarted on the new code,
     "blocked": whether it refused because of a job or because it has local changes}. Never raises: the connection stays whatever happens here."""
     import time
@@ -138,12 +139,11 @@ def switch(conn, local_branch: str, local_commit: str, wait: float = 240.0, poll
     if code.get("dirty"):
         return {"say": f"The backend runs {code.get('branch')} with local changes, so it was left on its own code (this app is on {local_branch}).",
                 "restarting": False, "blocked": True}
-    done = {"done_with": list(done_with)} if done_with else {}
     try:
         if same_checkout:
-            got = conn._json("POST", "/api/restart", {"mode": "keep", "drop_queue": False, **done}, ok=(200, 202))
+            got = conn._json("POST", "/api/restart", {"mode": "keep", "drop_queue": False}, ok=(200, 202))
         else:
-            got = conn._json("POST", "/api/update", {"branch": local_branch, "commit": local_commit, "drop_queue": False, **done}, ok=(200, 202), timeout=UPDATE_SECONDS)
+            got = conn._json("POST", "/api/update", {"branch": local_branch, "commit": local_commit, "drop_queue": False}, ok=(200, 202), timeout=UPDATE_SECONDS)
     except ServerError as exc:
         if same_checkout:
             return {"say": f"The backend could not restart on the current code: {exc}", "restarting": False, "blocked": True}
@@ -190,7 +190,7 @@ def register(table, base: str, backend, runs) -> None:
                 logging.getLogger(__name__).error("FunUI could not restart itself: %s. Start it again by hand.", exc)
         asyncio.get_running_loop().call_later(0.7, fire)
 
-    async def act(action, **kw):
+    async def act(action, clean=False, **kw):
         if lock.locked():
             return web.json_response({"detail": "An update is already running."}, status=409)
         async with lock:
@@ -209,7 +209,7 @@ def register(table, base: str, backend, runs) -> None:
             moved = commit != head                      # a switch pulls after the checkout, so its own "before" is not HEAD's
             if moved:
                 result.update(before=head, after=commit, updated=True)
-            result["backend"] = await off(follow, backend, branch, commit, moved)
+            result["backend"] = await off(follow, backend, branch, commit, moved, clean=clean)
             if lost:
                 result["stopped_runs"] = lost
             restart_soon()                                  # always, moved or not
@@ -234,14 +234,15 @@ def register(table, base: str, backend, runs) -> None:
         session = backend.session
         if session is None or session.conn is None:
             return web.json_response({"restarting": False, "blocked": True, "say": "No backend is connected."})
-        got = await off(switch, session.conn, branch, commit, done_with=backend.done_with())
+        got = await off(switch, session.conn, branch, commit)
         return web.json_response(got)
 
     @table.post(base + "/api/git/update")
     async def _update(req):
+        """`mode`: "clean" also deletes the results this computer has, and the temporary files, on the backend; anything else keeps all."""
         body = await req.json() if req.can_read_body else {}
         branch = str((body or {}).get("branch") or "").strip() or None
-        return await act(u.pull, branch=branch, install_deps=True)
+        return await act(u.pull, clean=(body or {}).get("mode") == "clean", branch=branch, install_deps=True)
 
     @table.post(base + "/api/git/checkout")
     async def _checkout(req):
