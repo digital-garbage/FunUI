@@ -189,6 +189,7 @@ export default {
       if (resumeId) settings.resume = resumeId;
       else { ui.previews = []; settings.resume = ""; }
       ui.holdPause = false;
+      held("");
       setRun(resumeId ? { shown: true, active: true, state: "queued", message: "Carrying on. The models load again first.", error: "", paused: null }
         : { shown: true, active: true, state: "queued", loss: [], times: [], stepSeconds: null, lastStep: null, smooth: [], step: 0, total: settings.steps, elapsed: 0, message: "Checking the pipeline", error: "", lora: "", runId: "", set: from, paused: null });
       draw();
@@ -312,8 +313,17 @@ export default {
       }
       if (ui.run.state === "queued" || waiting) { setRun({ active: false, state: "stopped", message: "" }); draw(); }
     }
+    /** The run the person paused, kept in this browser; `set` writes it ("" forgets). */
+    function held(set) {
+      try {
+        if (set === undefined) return localStorage.getItem("fp.training.held") || "";
+        if (set) localStorage.setItem("fp.training.held", set); else localStorage.removeItem("fp.training.held");
+      } catch { /* private mode: known until the page closes */ }
+      return "";
+    }
     async function pause() {
       ui.holdPause = true;                            // a pause the person asked for stays: no preview step then carries on by itself
+      held(ui.run.runId);                             // and the page opened again still knows it was theirs
       setRun({ message: ui.run.state === "previewing" ? "It will wait after this preview" : "Pausing at the end of this step" });
       refreshLive();
       if (ui.run.state === "training") { try { await api.trainPause(); } catch { /* the run goes on */ } }
@@ -357,7 +367,7 @@ export default {
         if (snap.state === "paused") {
           ui.before = "";
           setRun({ shown: true, active: false, state: "paused", loss: snap.loss, times: snap.times || [], stepSeconds: snap.step_seconds, lastStep: snap.last_step_seconds, elapsed: snap.elapsed, smooth: smooth(snap.loss), step: snap.step, total: snap.total, message: "", runId: snap.run, set: snap.set || "", paused: snap.paused });
-          ui.holdPause = !(snap.paused && snap.paused.reason === "preview");      // a pause the person asked for waits for them; one for a preview step was never theirs, so the preview and the carrying on go ahead
+          ui.holdPause = !(snap.paused && snap.paused.reason === "preview") || held() === snap.run;      // a pause the person asked for waits for them; one for a preview step was never theirs, so the preview and the carrying on go ahead
           ui.tab = "train";
           if (!ui.holdPause) previewNow(true);
         } else if (snap.state === "training") {

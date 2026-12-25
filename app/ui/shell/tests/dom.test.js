@@ -44,6 +44,7 @@ test("a dialog on screen is reported, and a landmark is found by name", () => {
   assert.equal(dom.dialogOpen(), false);
   document.body.insertAdjacentHTML("beforeend", `<div role="dialog"></div>`);
   assert.equal(dom.dialogOpen(), true);
+  assert.equal(dom.modalOpen(), false, "a floating window does not shut the page off");
   assert.equal(dom.landmark("menubar").className, "cx-frame-head");
   assert.equal(dom.landmark("zone:1"), document.querySelectorAll("section.cx-zone")[1]);
   assert.equal(dom.landmark("button:▶ Generate").tagName, "BUTTON");

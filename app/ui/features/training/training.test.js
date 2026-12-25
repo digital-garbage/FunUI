@@ -813,6 +813,10 @@ test("a run this tab followed is followed again after a reload, with the window 
   assert.deepEqual(await once("r1"), ["step2.safetensors"]);
   assert.deepEqual(await once(""), []);
   assert.deepEqual(await once("older"), []);
+  const real = globalThis.localStorage;
+  globalThis.localStorage = { getItem: (k) => (k === "fp.training.held" ? "r1" : null), setItem() {}, removeItem() {} };
+  assert.deepEqual(await once("r1"), [], "a pause the person pressed during that preview still holds after the reload");
+  globalThis.localStorage = real;
   delete globalThis.sessionStorage;
 });
 

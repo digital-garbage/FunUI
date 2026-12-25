@@ -11,7 +11,8 @@ export function resultsStep({ app, ui }) {
   ui.monitorBox = live;
   if (!runs.length) return ui.run.shown ? live : c.emptyState.default({ title: "No runs yet", hint: "A run you start in the Train step is kept here, with its loss graph." });
   const chosen = runs.find((r) => r.run === ui.chosenRun) || runs[0];
-  const rows = runs.map((r) => ({ id: r.run, label: `${r.name || "LoRA"}  ·  ${STATES[r.state] || r.state}`, hint: `${r.set} · ${r.steps || 0} steps${r.final_loss != null ? ` · loss ${fmt(r.final_loss)}` : ""}` }));
+  const twice = new Set(runs.map((r) => r.name).filter((n, i, all) => all.indexOf(n) !== i));      // told apart by the file each one wrote
+  const rows = runs.map((r) => ({ id: r.run, label: `${(twice.has(r.name) && r.lora ? r.lora.replace(/\.safetensors$/, "") : r.name) || "LoRA"}  ·  ${STATES[r.state] || r.state}`, hint: `${r.set} · ${r.steps || 0} steps${r.final_loss != null ? ` · loss ${fmt(r.final_loss)}` : ""}` }));
   const list = c.gallery.rows({ items: rows, selection: [chosen.run], onActivate: (item) => { ui.chosenRun = item.id; ui.loadRecord(item.id); ui.redraw(); } });
   const rec = ui.record && ui.record.run === chosen.run ? ui.record : null;
   if (!rec && ui.askedRecord !== chosen.run) { ui.askedRecord = chosen.run; ui.loadRecord(chosen.run); }       // the record of the run going on was loaded in its place

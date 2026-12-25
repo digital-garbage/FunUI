@@ -30,3 +30,16 @@ test("text a model writes along the way is not shown as an answer, and the conve
     assert.doesNotMatch(modal.textContent, /longer now/);
   } finally { delete globalThis.localStorage; teardownDom(); }
 });
+
+test("what the Helper changed or was refused is still said after a reload", () => {
+  setupDom();
+  try {
+    const turn = { you: "do it", reply: "Done as asked", t0: 1, t1: 2, done: ["Changed the postfix", "Refused: delete scene 2"] };
+    globalThis.localStorage = { getItem: (k) => (k === "funui_helper_log:kept2" ? JSON.stringify([turn]) : null), setItem() {}, removeItem() {} };
+    const project = { id: "kept2", scenes: [] };
+    openHelper({ project: { project, pref: () => undefined }, pipeline: { slots: () => [] }, api: {} }, null);
+    const said = document.querySelector(".cx-modal").textContent;
+    assert.match(said, /Changed the postfix/);
+    assert.match(said, /Refused: delete scene 2/);
+  } finally { delete globalThis.localStorage; teardownDom(); }
+});

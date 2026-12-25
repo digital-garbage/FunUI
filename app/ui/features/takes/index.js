@@ -32,7 +32,7 @@ export default {
         const go = (d) => () => { p.edit((x) => stepTake(x, x.scenes.find((s) => s.id === sc.id), d)); };
         const mark = (r) => ({ liked: "★", disliked: "✕" })[mood(r)] || "";
         const still = (t) => `/fun/api/m/render/poster?filename=${encodeURIComponent(t.media.filename)}&subfolder=${encodeURIComponent(t.media.subfolder || "")}&type=${encodeURIComponent(t.media.type || "output")}${t.promptId ? `&v=${encodeURIComponent(t.promptId)}` : ""}`;
-        const made = (t) => ({ [FOLDERS.upscale]: ", upscaled", [FOLDERS.interpolate]: ", interpolated" })[t.media.subfolder] || "";
+        const made = (t) => [["upscale", ", upscaled"], ["interpolate", ", interpolated"]].filter(([k]) => t.media.subfolder === FOLDERS[k] || (t.media.steps || []).includes(k)).map(([, word]) => word).join("");
         const items = list.map((t, i) => ({ id: String(i), label: `Take ${i + 1}${made(t)}`, thumb: still(t), icon: "play", badge: mark(i === at ? takesOf(pr, sc).head.rating : t.rating) || undefined }));
         const step = (label, d, off, title) => c.button.sm({ label, title, disabled: off, onClick: go(d) });
         return [fold("scene-takes", at < 0 ? `${list.length} take${list.length === 1 ? "" : "s"}, none on the clip` : `Take ${at + 1} of ${list.length}`, [

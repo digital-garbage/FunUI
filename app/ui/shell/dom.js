@@ -39,6 +39,8 @@ export function createDom(doc = document) {
     mac: /Mac|iP(hone|ad)/.test((win.navigator || {}).platform || ""),
     /** A dialog is open, so nothing behind it should react. */
     dialogOpen: () => !!doc.querySelector('[role="dialog"]'),
+    /** A dialog that shuts the rest of the page off is open. */
+    modalOpen: () => !!doc.querySelector('[aria-modal="true"], [role="alertdialog"]'),
     /** Text is being selected inside `node` (a redraw would cancel the drag). */
     selectingIn(node) { const s = doc.getSelection(); return !!s && !s.isCollapsed && node.contains(s.anchorNode); },
     /** Save a file from a URL the browser may fetch. */

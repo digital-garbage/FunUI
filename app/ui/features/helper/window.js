@@ -43,13 +43,13 @@ const cut = (v, n) => (typeof v === "string" ? v.slice(0, n) : "");
 function saved(id) {
   try {
     const list = JSON.parse(localStorage.getItem(LOGKEY(id)) || "[]");
-    return (Array.isArray(list) ? list : []).filter((x) => x && typeof x.you === "string").map((x) => ({ you: x.you, thinking: cut(x.thinking, 20000), live: "", reply: cut(x.reply, 20000), status: cut(x.status, 300), done: [], plan: Array.isArray(x.plan) ? x.plan.slice(0, 60).map((i) => ({ text: cut(i && i.text, 300), state: cut(i && i.state, 10), note: cut(i && i.note, 200) })) : null, t0: Number(x.t0) || 0, t1: Number(x.t1) || 1, open: false, seed: Number(x.seed) || 0, stopped: false, abort: new AbortController() }));
+    return (Array.isArray(list) ? list : []).filter((x) => x && typeof x.you === "string").map((x) => ({ you: x.you, thinking: cut(x.thinking, 20000), live: "", reply: cut(x.reply, 20000), status: cut(x.status, 300), done: (Array.isArray(x.done) ? x.done : []).slice(0, 80).map((l) => cut(l, 500)).filter(Boolean), plan: Array.isArray(x.plan) ? x.plan.slice(0, 60).map((i) => ({ text: cut(i && i.text, 300), state: cut(i && i.state, 10), note: cut(i && i.note, 200) })) : null, t0: Number(x.t0) || 0, t1: Number(x.t1) || 1, open: false, seed: Number(x.seed) || 0, stopped: false, abort: new AbortController() }));
   } catch { return []; }          // storage blocked: the history lasts until the page is closed
 }
 function remember(id, list) {
   try {
     if (!list.length) localStorage.removeItem(LOGKEY(id));
-    else localStorage.setItem(LOGKEY(id), JSON.stringify(list.filter((t) => t.t1).slice(-KEEP).map((t) => ({ you: t.you, thinking: t.thinking, reply: t.reply, status: t.status, plan: t.plan || null, t0: t.t0, t1: t.t1, seed: t.seed }))));
+    else localStorage.setItem(LOGKEY(id), JSON.stringify(list.filter((t) => t.t1).slice(-KEEP).map((t) => ({ you: t.you, thinking: t.thinking, reply: t.reply, status: t.status, done: t.done, plan: t.plan || null, t0: t.t0, t1: t.t1, seed: t.seed }))));
   } catch { /* lasts until the page is closed */ }
 }
 let draft = "";

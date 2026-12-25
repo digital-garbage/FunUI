@@ -54,7 +54,7 @@ export default {
         run: () => { const fix = p().pref("random_seed", true) !== false; p().setPref("random_seed", !fix); say(fix ? "Seed fixed: the Seed in the Sampler window is used" : "A fresh seed on every Generate"); } }),
     ];
     const onDown = (e) => {
-      if (e.button !== 1 || wheel || app.dom.dialogOpen()) return;       // nothing behind a dialog
+      if (e.button !== 1 || wheel || app.dom.modalOpen()) return;       // nothing behind a dialog; a floating window is worked beside
       e.preventDefault();
       const prefs = readPrefs(app), on = (a) => prefs.enabled ? prefs.enabled.includes(a.id) : !a.optIn;
       const items = (app.actions || []).filter((a) => on(a) && (!a.when || a.when())).slice(0, 12).map((a) => ({ id: a.id, label: a.label, icon: a.icon }));
