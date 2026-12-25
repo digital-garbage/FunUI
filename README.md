@@ -16,6 +16,24 @@
 > [!WARNING]
 > Helper is still a work in progress. It may loop, misunderstand your intent or misuse a tool. Review every proposed change before accepting it.
 
+## Contents
+
+- [Installation](#installation)
+- [What's FunUI?](#whats-funui)
+- [A look around](#a-look-around)
+  - [Write the story once](#write-the-story-once)
+  - [Start a project in three steps](#start-a-project-in-three-steps)
+  - [A pipeline without a graph](#a-pipeline-without-a-graph)
+  - [Every module, one page](#every-module-one-page)
+  - [Quick sampler settings](#quick-sampler-settings)
+  - [Picker wheel](#picker-wheel)
+  - [Dark or light](#dark-or-light)
+- [Models](#models)
+- [Documentation](#documentation)
+- [Feedback](#feedback)
+- [Intent](#intent)
+- [Thank you](#thank-you)
+
 ## Installation
 
 Quickly install FunUI based on your desired workflow:
@@ -69,6 +87,7 @@ How does it do it?
 - **Streaming:** H3 makes a long video chunk after chunk, and you watch the finished part while the next one is being made (experimental).
 - **Learning from ratings:** rate your clips, and Attention steering leans the next ones towards what you liked. **Ideas** adds fitting things, actions, camera moves, sounds and light from your earlier prompts and shortcuts, or makes the video from them alone, and ratings decide which come back (experimental).
 - **LoRA training:** make a LoRA from your own pictures and clips, with captions written for you if you wish. It installs as an add-on.
+- **Movement infusion:** camera moves, cut times, views and focus are written into your prompt for you.
 - **Reference sheet:** combine several pictures into one labelled sheet and use it as a single reference.
 - **Helper:** say in plain words what to change, and a language model changes the project for you. It asks before each change, and every change can be undone. Switch it on under **Editor** in Settings.
 - **Quick A/B:** make a clip again without the enhancements, at the same seed, and compare both side by side. Put it on the picker wheel in **Settings > Editor** to use it.

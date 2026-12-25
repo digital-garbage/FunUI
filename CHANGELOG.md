@@ -5,6 +5,14 @@ What is new in each version, in plain words. Newest first.
 ## [6.0.0] "Dulcet Daffodil" - unreleased
 
 - FunUI runs on its own engine and needs no other backend.
+- **Streaming** (experimental): MiniMax H3 makes a long video chunk after chunk, and you watch the finished part while the next one is being made.
+- **Two stages**: the first steps run on a smaller picture and the last at full size, for cheaper steps at the same final size.
+- **Few-step**: pi-H3, PTD and AnyFlow 2 adapters render in their own few steps.
+- **Sparse attention (SLA)** makes MiniMax H3 faster with some loss of quality, and **Compile the model** makes steps faster after a slow first run. Both need an NVIDIA card.
+- **Movement infusion** writes camera moves, cut times, views and focus into your prompt, so the camera moves without you describing it.
+- **LoRA training**: make a LoRA from your own pictures and clips, with captions written for you if you wish. It installs as an add-on.
+- **Helper**: say in plain words what to change, and a language model changes the project. It asks before each change. Switch it on under **Editor** in Settings.
+- **Reference sheet** combines several pictures into one labelled sheet, and the **Project Setup Wizard** sets up a new project one step at a time.
 - MiniMax H3 (video with sound), MiniMax H3-Image and Stable Diffusion 1.5 run natively. Compared with ComfyUI, results match and speed is on par on an RTX PRO 6000.
 - Quantized model files (int8, nvfp4, mxfp8, and w3a8 to w6a8, which take 3 to 6 bits a value) run as they are. The packed ones are unpacked to int8 once where the card has the room, and at every step where it has not.
 - MiniMax H3 supports CrispVAE in BF16 and INT8 ConvRot. Select a combined file as the main video VAE, or use **Decode-only VAE** for a decoder file and keep the main encoder for references. The content anchor covers the whole clip or, in Streaming, the current decode window.
