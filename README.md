@@ -175,7 +175,7 @@ Thanks for understanding.
 
 I express my deepest gratitude to everyone who inspired FunUI, helped with its development at any stage, and whose ideas and researches have been ported into it:
 
-- [ComfyUI](https://github.com/comfyanonymous/ComfyUI) (GPL-3.0) by comfyanonymous and contributors, and its whole community - FunUI's MiniMax H3 denoiser, video and audio autoencoders, Qwen3-VL text encoder and sampling math, and its LTX denoiser, video autoencoder and sound decoder, are ported from ComfyUI's code and checked against it;
+- [ComfyUI](https://github.com/comfyanonymous/ComfyUI) (GPL-3.0) by comfyanonymous and contributors, and its whole community - FunUI's MiniMax H3 denoiser, video and audio autoencoders, Qwen3-VL text encoder and sampling math, and its LTX denoiser, text reader, video autoencoder and sound decoder, are ported from ComfyUI's code and checked against it;
 - NVIDIA's [BigVGAN](https://github.com/NVIDIA/BigVGAN) (MIT) - the anti-aliased activations of the LTX vocoder follow it;
 - [ComfyUI-H3-Motion-Context](https://github.com/NikoDemon80/ComfyUI-H3-Motion-Context) (GPL-3.0) by NikoDemon80, with masked hold credited to Roycho and seitanism, inspired H3 motion continuity;
 - Anthropic and Claude Code;

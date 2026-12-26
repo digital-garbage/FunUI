@@ -3,6 +3,7 @@
 torch
 safetensors
 tokenizers
+sentencepiece
 numpy
 aiohttp
 pillow
