@@ -142,7 +142,7 @@ def module_of(node, mods) -> Optional[str]:
     return node[len(MODULE):] if node.startswith(MODULE) and node[len(MODULE):] in mods else None
 NONE = "None"
 from shared import samplers as _names
-SAMPLERS = {"h3": _names.H3_SAMPLERS}          # the steppers a family offers; the others get the common list
+SAMPLERS = {"h3": _names.H3_SAMPLERS, "ltx": _names.LTX_SAMPLERS}          # the steppers a family offers; the others get the common list
 DEFAULT_SAMPLERS = _names.SAMPLERS
 SCHEDULES = {"h3": _names.H3_SCHEDULERS, "ltx": _names.LTX_SCHEDULERS}
 # The four groups the pipeline is shown in (tabs), as in v5. A feature sits in the group of the station it joins.
@@ -255,6 +255,15 @@ def default_family(caps: dict) -> Optional[str]:
     return next((f for f in order if _ready(fams[f], caps)), order[0] if order else None)
 
 
+def sampling_for(family: str, values: dict, defaults: dict, another: bool = False) -> dict:
+    """The sampling inputs a model starts with. Steps, sampler and the rest are a model's own: `another` model takes its
+    defaults and keeps only the seed and the text precision. A sampler or schedule the model does not have is never kept."""
+    if another:
+        return {k: values[k] if k in ("seed", "text_precision") else v for k, v in defaults.items()}
+    offered = {"sampler": SAMPLERS.get(family, DEFAULT_SAMPLERS), "schedule": SCHEDULES.get(family, _names.SCHEDULERS)}
+    return {k: defaults[k] if k in offered and v not in offered[k] and k in defaults else v for k, v in values.items()}
+
+
 def slots_for(family: str, caps: dict, keep: Optional[Dict[str, dict]] = None) -> List[dict]:
     """The stations of one model, filled with its defaults; `keep` carries values over from a previous pick."""
     model = families(caps)[family]
@@ -264,6 +273,8 @@ def slots_for(family: str, caps: dict, keep: Optional[Dict[str, dict]] = None) -
     def kept(slot_id, values):
         old = keep.get(slot_id) or {}
         return {k: old.get(k, v) for k, v in values.items()}
+
+    was = (keep.get("model") or {}).get("family")
 
     files = {}
     for part in model.components:
@@ -367,7 +378,8 @@ def slots_for(family: str, caps: dict, keep: Optional[Dict[str, dict]] = None) -
         {"id": "size", "group": "Preparation", "node": SIZE, "station": True, "inputs": kept("size", size),
          "roles": size_roles},
         {"id": "sampling", "group": "Sampling", "node": SAMPLING, "station": True,
-         "inputs": kept("sampling", sampling), "roles": roles_sampling},
+         "inputs": sampling_for(family, kept("sampling", sampling), sampling, another=bool(was) and was != family),
+         "roles": roles_sampling},
     ] + extra
 
 

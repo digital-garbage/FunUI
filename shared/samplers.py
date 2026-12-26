@@ -11,4 +11,5 @@ H3_EXTRA = ("dflow_ord1", "dflow_ord2", "dflow_ord2_ab2", "consistency", "h3_ada
 SCHEDULERS = ("simple", "normal", "sgm_uniform", "karras", "exponential", "ddim_uniform", "beta", "beta57", "linear_quadratic", "kl_optimal")
 H3_SAMPLERS = SAMPLERS + H3_EXTRA
 H3_SCHEDULERS = SCHEDULERS + ("h3_balanced", "h3_refine")
+LTX_SAMPLERS = SAMPLERS + ("consistency",)
 LTX_SCHEDULERS = ("ltx_distilled", "ltx") + SCHEDULERS

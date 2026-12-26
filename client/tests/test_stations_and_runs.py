@@ -1901,3 +1901,12 @@ def test_the_old_only_ideas_switch_becomes_a_way_of_using_ideas(old, new):
     slots = [{"node": stations.SETTINGS, "inputs": {"settings": json.dumps({"ideas": {"enabled": True, "only_tensor": old}})}}]
     got = json.loads(stations._ideas_use(slots)[0]["inputs"]["settings"])["ideas"]
     assert "only_tensor" not in got and got.get("use") == new
+
+
+def test_a_model_brings_its_own_sampling_and_never_keeps_one_it_lacks():
+    defaults = {"seed": 0, "steps": 8, "sampler": "euler", "schedule": "ltx_distilled", "cfg": 1.0}
+    old = {"seed": 41, "steps": 4, "sampler": "h3_detail", "schedule": "h3_balanced", "cfg": 1.0, "shift": 5.0}
+    assert stations.sampling_for("ltx", old, defaults, another=True) == dict(defaults, seed=41)
+    stayed = stations.sampling_for("ltx", dict(old, steps=12), defaults)
+    assert (stayed["steps"], stayed["sampler"], stayed["schedule"]) == (12, "euler", "ltx_distilled")
+    assert stations.sampling_for("ltx", dict(old, sampler="consistency"), defaults)["sampler"] == "consistency"

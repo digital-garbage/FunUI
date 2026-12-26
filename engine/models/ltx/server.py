@@ -198,7 +198,7 @@ def sampling_settings(manifest) -> dict:
         raise ValueError("Steps must be between 1 and 200.")
     if not 0.0 <= float(values["cfg"]) <= 30.0:
         raise ValueError("CFG must be between 0 and 30.")
-    if values["sampler"] not in names.SAMPLERS or values["sampler"] not in steppers.STEPPERS:
+    if values["sampler"] not in names.LTX_SAMPLERS or values["sampler"] not in steppers.STEPPERS:
         raise ValueError(f"LTX has no sampler {values['sampler']!r}.")
     if values["schedule"] not in names.LTX_SCHEDULERS or values["schedule"] not in schedules.SCHEDULES:
         raise ValueError(f"LTX has no schedule {values['schedule']!r}.")

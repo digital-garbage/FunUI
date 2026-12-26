@@ -795,6 +795,9 @@ def build_app(backend: Backend, cache: Optional[Path] = None, key: str = "") -> 
                 slots = fresh                         # another model: its own stations, values carried where they fit
             else:                                     # a project saved earlier: what each input is for comes from the model as it is now
                 slots = [dict(s, roles=f["roles"]) if s.get("id") == f["id"] else s for f, s in zip(fresh, slots)]
+                for s, f in zip(slots, fresh):        # and a sampler or schedule this model does not have gives way to its own
+                    if s.get("id") == "sampling":
+                        s["inputs"] = stations.sampling_for(picked, s.get("inputs") or {}, f["inputs"])
         answer = await off(lambda: _pipeline_answer(slots, caps, backend, scene_prompt="prompt" not in (body.get("inputs") or {})))          # it may read or prepare whole videos
         answer["refused"] = refused + answer["refused"]
         answer["queueable"] = answer["queueable"] and not refused

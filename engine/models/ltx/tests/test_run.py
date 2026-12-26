@@ -178,6 +178,7 @@ def test_the_prompt_the_seed_and_the_guidance_reach_the_model(made, monkeypatch)
     assert not torch.equal(calls(sampling={"seed": 4})[0][0][1], plain[0][1])
     guided, _ = calls(sampling={"cfg": 3.0, "schedule": "ltx"}, prompt={"negative": "snow"})
     assert len(guided) == 6 and not torch.equal(guided[0][0], guided[1][0])      # the prompt and the negative take turns
+    assert len(calls(sampling={"sampler": "consistency"})[0]) == 3
     _, job = calls(prompt={"negative": "snow"})
     assert any("negative prompt was not used" in n for n in job.notes)
 
