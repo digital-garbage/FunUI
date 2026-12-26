@@ -683,10 +683,12 @@ test("another model brings its own forms and files, and the seed box shows only 
   const asked = [], prefs = { random_seed: true };
   const ps = { slots: () => [slot, steps], snapshot: () => ({ slots: [] }), ensureLoaded: async () => {}, subscribe: () => () => {}, restore: async () => ({ refused: [] }),
     loading: () => false, loadError: () => null, saveNotes: () => [], incomplete: () => [], refused: () => [], queueable: () => true, removedIds: () => [], offered: () => [], activeModules: () => [], currentValues: () => ({}),
-    save: async (b) => { for (const [id, v] of Object.entries(b.inputs)) Object.assign(id === "model" ? slot.inputs : steps.inputs, v); } };
+    save: async (b) => { for (const [id, v] of Object.entries(b.inputs)) Object.assign(id === "model" ? slot.inputs : steps.inputs, v);
+      if (slot.inputs.family === "sd15") steps.roles = [...steps.roles.slice(0, 1), { at: "project.video", input: "length", drives: "frames", grid: [8, 1] }]; } };          // the new model's own roles come back with the save
   const api = { describeNodes: async (classes, fresh, family) => { asked.push(family); return { nodes: { "FunUI Model": { title: "Model", widgets: [{ name: "family", type: "COMBO", choices: ["h3", "sd15"] }, { name: "denoiser", type: "COMBO", choices: [`${family}.safetensors`] }] },
     "FunUI Sampling": { title: "Steps and sampler", widgets: [{ name: "seed", type: "INT" }, { name: "steps", type: "INT" }] } } }; } };
-  const page = models({ dom: createDom(), pipeline: ps, api, project: { project: {}, video: {}, pref: (k, d) => prefs[k] ?? d, setPref: (k, v) => { prefs[k] = v; } } })();
+  const open = { num_frames_per_scene: 124 };
+  const page = models({ dom: createDom(), pipeline: ps, api, project: { project: open, video: {}, setField: (k, v) => { open[k] = v; }, pref: (k, d) => prefs[k] ?? d, setPref: (k, v) => { prefs[k] = v; } } })();
   document.body.append(page.node);
   await new Promise((r) => setTimeout(r, 5));
   const win = () => [...document.body.querySelectorAll(".cx-modal")].pop();
@@ -696,6 +698,7 @@ test("another model brings its own forms and files, and the seed box shows only 
   family.value = "sd15"; family.dispatchEvent(new window.Event("change", { bubbles: true }));
   await new Promise((r) => setTimeout(r, 10));
   assert.deepEqual(asked, ["h3", "sd15"]);
+  assert.equal(open.num_frames_per_scene, 121, "the project's length moves to a count the new model makes");
   assert.match(win().textContent, /sd15\.safetensors/);
   row("Steps and sampler").click();
   assert.ok(!win().querySelector('input[aria-label="seed"]'), "a random seed each time: no box that is not used");

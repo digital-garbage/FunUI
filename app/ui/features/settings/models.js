@@ -3,8 +3,8 @@
 import { composer as c } from "../../composer/composer.js";
 import { moduleRows } from "./modulelist.js";
 import { plainly } from "../../shell/plainly.js";
-import { DRIVEN } from "../../shell/scenes.js";
-import { familyOf } from "../../shell/frame_grid.js";
+import { DRIVEN, snapFrames } from "../../shell/scenes.js";
+import { familyOf, gridOf } from "../../shell/frame_grid.js";
 import { seedMode, stepsNote } from "./field.js";
 import { labelOf, showing, shownValues, waiting as greyed } from "./wiring.js";
 
@@ -66,13 +66,23 @@ export const models = (app) => function mount(ctx = {}) {
     try { got = (await api.describeNodes(missing, fresh, family)).nodes || {}; note = ""; } catch (err) { note = err.message; }
     if (got && family === specsOf) missing.forEach((n) => { specs[n] = got[n] || null; });      // only an answer can say a file is missing; no answer is asked again next time
   }
+  // The project's length stays with it from model to model, but each model makes only its own frame counts.
+  function fitLength() {
+    const grid = gridOf(slotsNow()), open = app.project && app.project.project;
+    if (!grid || !open || !Number.isInteger(open.num_frames_per_scene)) return;
+    const fitted = snapFrames(open.num_frames_per_scene, "round", grid);
+    if (fitted !== open.num_frames_per_scene) app.project.setField("num_frames_per_scene", fitted);
+  }
   const setInput = (slot, name) => (value) => together(() => putInput(slot, name, value));
   async function putInput(slot, name, value) {
     const live = slotsNow().find((x) => x.id === slot.id) || slot;           // the slot as it is now, not as drawn: an answer may have replaced it
     if (live.node !== slot.node) return say(`That setting belonged to a step that was replaced meanwhile: the value was not kept.`);
     if (JSON.stringify((live.inputs || {})[name]) === JSON.stringify(value)) return;          // a blur that changed nothing saves nothing
     await ps.save({ inputs: { [slot.id]: { [name]: value } } });
-    if (name === "family") await describe();          // another model: the forms are read again before the page is drawn
+    if (name === "family") {                          // another model: the forms are read again before the page is drawn
+      await describe();
+      fitLength();
+    }
     const spec = specs[slot.node];
     if (spec && (spec.widgets || []).some((w) => (w.shows || []).some((c) => c.input === name))) {      // a choice that brings fields: what they show is what runs
       const now = slotsNow().find((x) => x.id === slot.id);
