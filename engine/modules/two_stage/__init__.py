@@ -69,7 +69,7 @@ SETTINGS = {
                 "the first stage there is no noise left to grow, so Bicubic is used.",
         "when": _SAMPLING},
     "upscaler": {"type": "model", "kind": "upscaler", "default": "", "label": "Latent upscaler file",
-                 "hint": "MiniMax H3's latent upscaler (latent_upscale_models).",
+                 "hint": "The model's own latent upscaler, from the latent_upscale_models folder. With LTX's x2 file, set First stage size to 0.5.",
                  "when": {"enabled": True, "finish_by": "sampling", "resize": "upscaler"}},
     "back_up": {"type": "float", "default": 0.5, "min": 0.0, "max": 1.0, "step": 0.05, "ui": "slider",
                 "label": "Noise added at the hand-over",

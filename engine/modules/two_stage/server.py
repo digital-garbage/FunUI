@@ -233,6 +233,10 @@ def _stops(exc) -> bool:
 
 def sample(run) -> None:
     s = run.settings
+    finishes = run.values.get("finishes")             # a model that cannot finish every way says which ways it can
+    if finishes and s.get("finish_by", "sampling") not in finishes:
+        run.note("Steppe and Growing picture work on MiniMax H3 only: the run finishes with a second sampling pass")
+        s = {**s, "finish_by": "sampling"}
     steppe = None
     if s.get("finish_by") == "steppe":
         try:
@@ -249,8 +253,10 @@ def sample(run) -> None:
             if not sha:
                 raise ValueError("the latent upscaler is chosen but no file is picked")
             path = Path(run.ctx.model_file(sha))
-            key = ("two_stage", "upscaler", sha)
-            upscaler, parts = run.ctx.extra(key, lambda: _load_upscaler(path), lambda net: {"two_stage.upscaler": net})
+            own = run.values.get("load_upscaler")                  # (its name, the loader) of a model with an upscaler of its own
+            key = ("two_stage", "upscaler", sha, *([own[0]] if own else []))
+            load = own[1] if own else _load_upscaler
+            upscaler, parts = run.ctx.extra(key, lambda: load(path), lambda net: {"two_stage.upscaler": net})
             name = parts["two_stage.upscaler"]
             use = lambda: run.ctx.memory.use(name)
         except Exception as exc:          # a refused file is the file's problem, not the module's: the run goes on without it

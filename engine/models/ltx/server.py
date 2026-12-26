@@ -12,9 +12,11 @@ from typing import Dict
 import torch
 
 from backend import attention, pictures, weights
+from backend.hooks import UNSPLIT
 from backend.quant import install_quantized
+from shared.samplers import LTX_SAMPLERS, LTX_SCHEDULERS
 
-from . import dit, sampling
+from . import dit, sampling, upsampler
 from . import text_encoder as te
 from .audio_vae import SoundDecoder
 from .video_vae import VideoVAE, decode_tiled
@@ -198,7 +200,7 @@ def sampling_settings(manifest) -> dict:
         raise ValueError("Steps must be between 1 and 200.")
     if not 0.0 <= float(values["cfg"]) <= 30.0:
         raise ValueError("CFG must be between 0 and 30.")
-    if values["sampler"] not in names.LTX_SAMPLERS or values["sampler"] not in steppers.STEPPERS:
+    if values["sampler"] not in LTX_SAMPLERS or values["sampler"] not in steppers.STEPPERS:
         raise ValueError(f"LTX has no sampler {values['sampler']!r}.")
     if values["schedule"] not in names.LTX_SCHEDULERS or values["schedule"] not in schedules.SCHEDULES:
         raise ValueError(f"LTX has no schedule {values['schedule']!r}.")
@@ -231,7 +233,7 @@ def _start_picture(manifest, ctx, width: int, height: int):
         w, h = pictures.size(path)
         if abs(w * height / (h * width) - 1) > 0.05:
             ctx.note("Pictures", f"the first frame is {w}x{h} and the clip {width}x{height}: it was stretched to fit")
-        return pictures.load(path, width, height)
+        return path
     return None
 
 
@@ -253,6 +255,79 @@ def _decode_tile(latent, device, bytes_per_pixel) -> tuple:
         if room(tile) <= free * 0.8:
             break
     return tuple(tile)
+
+
+def pack(video, audio):
+    """Both latents as one row of numbers, which is what the samplers step."""
+    return torch.cat((video.reshape(video.shape[0], 1, -1), audio.reshape(audio.shape[0], 1, -1)), dim=-1)
+
+
+def _plan(stages, sigmas, video_shape, settings, ms, ctx):
+    """What Two stages asks of this run: {first, second, grid, picture}, or None for one pass."""
+    if stages is None:
+        return None
+    if stages.scheduler2 and stages.scheduler2 not in LTX_SCHEDULERS:      # picked for another model
+        ctx.note("Two stages", f"LTX has no scheduler {stages.scheduler2!r}: the first stage's is used")
+        stages.scheduler2 = ""
+    plan = stages.plan(sigmas, video_shape[-2], video_shape[-1], ms, frames=video_shape[2])
+    if isinstance(plan, str):
+        ctx.note("Two stages", f"not used this time: {plan}")
+        return None
+    if stages.sampler2 and stages.sampler2 not in LTX_SAMPLERS:
+        ctx.note("Two stages", f"LTX has no sampler {stages.sampler2!r}: the full size uses the run's own")
+        stages.sampler2 = ""
+    return plan
+
+
+def _two_stages(plan, stages, run_stage, stage_to, step_hooks, noise, start, small_start, video_shape, sampler, ms, seed, device, ctx):
+    """The first steps on a smaller picture, its guess enlarged, the last steps at the full size."""
+    first, second, (h1, w1) = plan["first"], plan["second"], plan["grid"]
+    h, w = video_shape[-2:]
+    small = torch.Size([*video_shape[:3], h1, w1])
+    n1, total = len(first) - 1, len(first) - 1 + len(second) - 1
+    ctx.note("Two stages", f"first {n1} step(s) at latent {h1}x{w1} instead of {h}x{w}, then {len(second) - 1} at the full size")
+    seen = {}
+
+    def keep(i, x, denoised):
+        seen["x0"] = denoised
+
+    hooks1 = {**step_hooks, "stage": (0, total, False), "step_after": list(step_hooks["step_after"]) + [keep]}
+    drawn = pack(noise[0][:, :, :, :h1, :w1].contiguous(), noise[1])      # a crop of the full noise: a resize would smooth it
+    x = ms.noise_scaling(first[:1], drawn, torch.zeros_like(drawn)).to(device)
+    stage_to(1)
+    try:
+        video, audio = run_stage(small, x, first, sampler, hooks1, small_start)
+        if "x0" not in seen:
+            raise RuntimeError("The first stage gave no clean guess to hand over.")
+        if stages.spectral and float(first[-1]) > 0:
+            # SPEED's hand-over: the noisy state itself grows, and the full size starts at the matching higher noise level
+            from engine.modules.two_stage import c2s
+            gen = torch.Generator().manual_seed(seed + 7919)
+            at = float(first[-1])
+            grown, at_new = c2s.expand(video.float().cpu(), (video_shape[2], h, w), at, gen)
+            x = pack(grown, c2s.renoise(audio.float().cpu(), at, at_new, gen)).to(device)
+            second = second.clone()
+            second[0] = at_new
+            ctx.note("Two stages", f"spectral hand-over at noise level {at:.3f}: the full size starts at {at_new:.3f}")
+        else:
+            guess = seen.pop("x0").float().cpu()
+            cut = small[1:].numel()
+            enlarged = stages.enlarge(guess[:, :, :cut].reshape(guess.shape[0], *small[1:]), h, w)
+            if start is not None:
+                enlarged = enlarged.clone()
+                enlarged[:, :, :1] = start
+            handed = pack(enlarged.float(), guess[:, :, cut:].reshape(guess.shape[0], *noise[1].shape[1:]))
+            x = ms.noise_scaling(second[:1], pack(*noise), handed).to(device)
+
+        def shift(fns):
+            return [(lambda f: (lambda i, *a: f(i + n1, *a)))(f) for f in fns]
+
+        hooks2 = {**step_hooks, "stage": (n1, total, True),
+                  "step_before": shift(step_hooks["step_before"]), "step_after": shift(step_hooks["step_after"])}
+        stage_to(2)
+        return run_stage(video_shape, x, second, stages.sampler2 or sampler, hooks2, start)
+    finally:
+        stage_to(None)
 
 
 def run(manifest, ctx) -> dict:
@@ -305,7 +380,8 @@ def run(manifest, ctx) -> dict:
         ctx.note("LTX", "The negative prompt was not used: it needs a CFG other than 1.")
     ctx.check_cancel()
 
-    picture = _start_picture(manifest, ctx, width, height)
+    picture_path = _start_picture(manifest, ctx, width, height)
+    picture = None if picture_path is None else pictures.load(picture_path, width, height)
     video_shape = torch.Size([1, 128, (frames - 1) // 8 + 1, height // 32, width // 32])
     audio_shape = torch.Size([1, 8, max(1, round(frames / FPS * AUDIO_LATENTS_PER_SECOND)), 16])
     shapes = [video_shape, audio_shape]
@@ -317,23 +393,22 @@ def run(manifest, ctx) -> dict:
     generator = torch.Generator(device="cpu").manual_seed(manifest["seed"])
     noise = [torch.randn(shape, generator=generator, dtype=torch.float32) for shape in shapes]
     clean = [torch.zeros(shape) for shape in shapes]
-    mask = None
     if start is not None:
         clean[0][:, :, :1] = start
-        mask = torch.ones(1, 1, *video_shape[2:])
-        mask[:, :, :1] = 0.0
 
     def pack(video, audio):
         return torch.cat((video.reshape(video.shape[0], 1, -1), audio.reshape(audio.shape[0], 1, -1)), dim=-1)
 
-    def unpack(x):
-        cut = video_shape[1:].numel()
-        return (x[:, :, :cut].reshape(x.shape[0], *video_shape[1:]), x[:, :, cut:].reshape(x.shape[0], *audio_shape[1:]))
-
     ms = sampling.LTXSampling(tokens=video_shape[2:].numel())
     sigmas = hooks.schedule(schedules.SCHEDULES[settings["schedule"]](ms, settings["steps"]))
     hooks.state.steps = steps = len(sigmas) - 1
-    ctx.join("sample", model=model)
+    values = {"stages": None, "finishes": ("sampling",),
+              "load_upscaler": ("ltx", lambda path: upsampler.load(path, model.video_vae.per_channel_statistics, ctx.dtype))}
+    ctx.join("sample", model=model, values=values)
+    plan = _plan(values["stages"], sigmas, video_shape, settings, ms, ctx)
+    if plan:
+        hooks.state.steps = steps = len(plan["first"]) - 1 + len(plan["second"]) - 1
+        plan["picture"] = picture_path
 
     extra = {}
     provider = getattr(hooks.state, "attention", attention.SDPA)
@@ -341,28 +416,18 @@ def run(manifest, ctx) -> dict:
         extra["attend"] = hooks.wrap("attention", attention.function(provider))
 
     working = WORKING_BASE + video_shape[2:].numel() * WORKING_PER_TOKEN
+    small_start = None
+    if plan and picture is not None:                              # the small first stage keeps a small copy of the first frame
+        h1, w1 = plan["grid"]
+        pixels = compressed(pictures.load(plan["picture"], w1 * 32, h1 * 32)).movedim(-1, 1).unsqueeze(2) * 2 - 1
+        with ctx.memory.use(names["ltx.vae"]):
+            small_start = model.video_vae.encode(pixels.to(ctx.device, ctx.dtype)).float().cpu()
+
     with ctx.memory.use(names["ltx.dit"], working_bytes=working):
         device, dtype = ctx.device, ctx.dtype
         read = lambda states: model.denoiser.preprocess_text_embeds(states.to(device, dtype))
         context = read(cond)
         other = None if uncond is None else read(uncond)
-        held = None if mask is None else (mask.to(device), clean[0].to(device))
-
-        def model_call(x, sigma, words):
-            video, audio = unpack(x)
-            if held is not None:                                 # the start picture stays what it is, at noise level zero
-                video = video * held[0] + held[1] * (1 - held[0])
-            velocity = model.denoiser(video.to(dtype), audio.to(dtype), sigma, words, frame_rate=FPS,
-                                      denoise_mask=None if held is None else held[0].expand(x.shape[0], -1, -1, -1, -1), **extra)
-            out = ms.calculate_denoised(sigma, pack(*(v.float() for v in velocity)), pack(video, audio).float())
-            if held is not None:
-                video, audio = unpack(out)
-                out = pack(video * held[0] + held[1] * (1 - held[0]), audio)
-            return out
-
-        x = ms.noise_scaling(sigmas[:1], pack(*noise), pack(*clean)).to(device)
-        denoise = guidance.cfg(hooks.wrap("model_call", model_call), context, other, cfg, hooks=hooks.guidance(),
-                               together=False)                     # one side at a time: two video latents at once cost more room than time
 
         def before(i, sigma, x):
             ctx.check_cancel()
@@ -373,12 +438,59 @@ def run(manifest, ctx) -> dict:
             ctx.progress(i + 1, steps)
 
         step_hooks = hooks.stepper(before, after, sampling=ms, seed=manifest["seed"])
-        step_hooks["video_of"] = lambda packed: (unpack(packed)[0], lambda v: pack(v, unpack(packed)[1]))
-        hooks.state.video_of = step_hooks["video_of"]
-        with torch.no_grad():
-            loop = hooks.wrap("loop", steppers.STEPPERS[settings["sampler"]])
-            samples = loop(denoise, x, sigmas.to(device), step_hooks)
-        video, audio = unpack(samples.cpu())
+
+        def run_stage(shape, x, sig, sampler, stage_hooks, first_frame):
+            """One pass of the sampler over the packed latent x, the picture at `shape`, the first frame held at `first_frame`."""
+            cut = shape[1:].numel()
+
+            def unpack(x):
+                return (x[:, :, :cut].reshape(x.shape[0], *shape[1:]), x[:, :, cut:].reshape(x.shape[0], *audio_shape[1:]))
+
+            held = None
+            if first_frame is not None:
+                mask = torch.ones(1, 1, *shape[2:])
+                mask[:, :, :1] = 0.0
+                clean = torch.zeros(shape)
+                clean[:, :, :1] = first_frame
+                held = (mask.to(device), clean.to(device))
+
+            def model_call(x, sigma, words):
+                video, audio = unpack(x)
+                if held is not None:                              # the start picture stays what it is, at noise level zero
+                    video = video * held[0] + held[1] * (1 - held[0])
+                velocity = model.denoiser(video.to(dtype), audio.to(dtype), sigma, words, frame_rate=FPS,
+                                          denoise_mask=None if held is None else held[0].expand(x.shape[0], -1, -1, -1, -1), **extra)
+                out = ms.calculate_denoised(sigma, pack(*(v.float() for v in velocity)), pack(video, audio).float())
+                if held is not None:
+                    video, audio = unpack(out)
+                    out = pack(video * held[0] + held[1] * (1 - held[0]), audio)
+                return out
+
+            denoise = guidance.cfg(hooks.wrap("model_call", model_call), context, other, cfg, hooks=hooks.guidance(),
+                                   together=False)                # one side at a time: two video latents at once cost more room than time
+            stage_hooks["video_of"] = lambda packed: (unpack(packed)[0], lambda v: pack(v, unpack(packed)[1]))
+            hooks.state.video_of = stage_hooks["video_of"]
+            with torch.no_grad():
+                x = hooks.wrap("loop", steppers.STEPPERS[sampler])(denoise, x, sig.to(device), stage_hooks)
+            return unpack(x)
+
+        def stage_to(n):                                          # a LoRA set for one stage rides only while that stage runs
+            additions = getattr(hooks, "additions", None)
+            if additions is not None:
+                additions.current = n
+
+        if plan is None:
+            x = ms.noise_scaling(sigmas[:1], pack(*noise), pack(*clean)).to(device)
+            stage_to(UNSPLIT)
+            try:
+                video, audio = run_stage(video_shape, x, sigmas, settings["sampler"],
+                                         {**step_hooks, "stage": (0, steps, True)}, start)
+            finally:
+                stage_to(None)
+        else:
+            video, audio = _two_stages(plan, values["stages"], run_stage, stage_to, step_hooks, noise, start, small_start,
+                                       video_shape, settings["sampler"], ms, manifest["seed"], device, ctx)
+        video, audio = video.cpu(), audio.cpu()
     if start is not None:
         video[:, :, :1] = start
     ctx.check_cancel()

@@ -7,7 +7,7 @@ imported only on the server.
 CONTRACT = 2
 FAMILY = "ltx"
 TITLE = "LTX 2"
-TRAITS = ("video_file", "start_picture", "negative_prompt", "cfg")
+TRAITS = ("video_file", "stages", "start_picture", "negative_prompt", "cfg")
 COMPONENTS = ("denoiser", "text_encoder", "text_projection", "video_vae", "audio_vae")
 # The projection from the text encoder's states to the denoiser's text: some encoder files and whole checkpoints carry it
 # already, so a file of its own is only picked when neither does.

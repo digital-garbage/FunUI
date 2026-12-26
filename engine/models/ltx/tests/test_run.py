@@ -118,7 +118,10 @@ def request(caps, **inputs):
     slots = stations.slots_for("ltx", caps)
     values = {"prompt": {"text": "a red fox"}, "size": {"width": 96, "height": 64, "length": 17}, "sampling": {"seed": 3, "steps": 3}}
     for slot, given in inputs.items():
-        values.setdefault(slot, {}).update(given)
+        if slot == "two_stage":                                 # a menu module: its settings ride in the settings tree
+            values["settings"] = {"settings": json.dumps({slot: given})}
+        else:
+            values.setdefault(slot, {}).update(given)
     slots, refused = stations.apply_inputs(slots, values)
     assert not refused, refused
     answer = stations.plan(slots, caps)
@@ -320,3 +323,97 @@ def test_the_two_generations_of_text_encoder_are_not_mixed(made, made25, tmp_pat
         server.check_reader(reader, 3)
     server.check_reader(reader, 4)
     server.check_reader(made[0].library.own / "diffusion_models" / "ltx_dit.safetensors", 3)     # says nothing: let through
+
+
+def two_stages(made, monkeypatch, media=None, caps=None, **given):
+    """A staged run: -> (the frames, per model call (video shape, noise level, frames pinned), the job, the control)."""
+    caps = caps or made[2]
+    values = {"enabled": True, "size": 0.5, "steps": 2, "refine_steps": 1, **given}
+    manifest = request(caps, size={"width": 128, "height": 128}, two_stage=values)
+    if media:
+        manifest["inputs"]["media"] = media
+    seen = []
+    real = dit.LTXAVModel.forward
+
+    def spy(self, video, audio, sigma, context, **kw):
+        mask = kw.get("denoise_mask")
+        seen.append((tuple(video.shape[-3:]), round(float(sigma.reshape(-1)[0]), 4), None if mask is None else float(mask[0, 0, 0].max())))
+        return real(self, video, audio, sigma, context, **kw)
+
+    monkeypatch.setattr(dit.LTXAVModel, "forward", spy)
+    frames, _seconds, job, control = run(made, manifest)
+    assert frames.shape == (17, 128, 128, 3)
+    return seen, job, control
+
+
+@pytest.mark.parametrize("resize", ["spectral", "bicubic", "bislerp"])
+def test_two_stages_draw_small_then_at_the_full_size(made, monkeypatch, resize):
+    seen, job, control = two_stages(made, monkeypatch, resize=resize)
+    assert [s for s, _, _ in seen] == [(3, 2, 2), (3, 2, 2), (3, 4, 4)], job.notes
+    assert control.steps[-1] == (3, 3) and seen[0][1] == 1.0 and 0 < seen[2][1] < 1
+    assert any("first 2 step(s) at latent 2x2 instead of 4x4" in n for n in job.notes)
+
+
+@pytest.mark.parametrize("sampler", ["consistency", "h3_adaptive", "h3_detail"])
+def test_the_consistency_samplers_run_in_one_and_two_stages(made, monkeypatch, sampler):
+    seen, job, _ = two_stages(made, monkeypatch, sampler2=sampler)
+    assert len(seen) == 3
+    frames, *_ = run(made, request(made[2], sampling={"sampler": sampler}))
+    assert frames.shape[0] == 17
+
+
+def test_the_first_frame_is_held_in_both_stages(made, monkeypatch):
+    picture = io.BytesIO()
+    Image.new("RGB", (128, 128), (200, 30, 30)).save(picture, format="PNG")
+    media = {"source_image": [{"sha256": made[1].put(picture.getvalue(), "image/png"), "name": "start.png"}]}
+    for resize in ("spectral", "bicubic"):
+        seen, job, _ = two_stages(made, monkeypatch, media=media, resize=resize)
+        assert [(s, pinned) for s, _, pinned in seen] == [((3, 2, 2), 0.0), ((3, 2, 2), 0.0), ((3, 4, 4), 0.0)], job.notes      # the first frame's mask: nothing moves it
+
+
+def test_what_ltx_cannot_take_from_two_stages_is_said(made, monkeypatch):
+    seen, job, _ = two_stages(made, monkeypatch, finish_by="c2s", scheduler2="h3_balanced")
+    assert [s for s, _, _ in seen] == [(3, 2, 2), (3, 2, 2), (3, 4, 4)]
+    assert any("MiniMax H3 only" in n for n in job.notes) and any("no scheduler 'h3_balanced'" in n for n in job.notes)
+
+
+def upscaler_file(root, rational=False):
+    from engine.models.ltx import upsampler
+    config = {"in_channels": 128, "mid_channels": 32, "num_blocks_per_stage": 1, "dims": 3, "spatial_upsample": True,
+              "temporal_upsample": False, "rational_resampler": rational, "spatial_scale": 1.5 if rational else 2.0}
+    folder = root / "latent_upscale_models"
+    folder.mkdir(exist_ok=True)
+    path = folder / f"ltx_up_{int(rational)}.safetensors"
+    save_file(random_state(upsampler.LatentUpsampler(config), 9), path, metadata={"config": json.dumps(config)})
+    return path
+
+
+@pytest.mark.parametrize("rational", [False, True])
+def test_the_latent_upscaler_enlarges_the_hand_over(made, monkeypatch, rational):
+    from engine.models.ltx import upsampler
+    runner, assets, caps = made
+    path = upscaler_file(runner.library.own, rational)
+    runner.library.scan()
+    runner.library.hash_all()
+    listed = [m for m in runner.library.listing() if m["name"] == path.name]
+    assert listed and listed[0]["kind"] == "upscaler", listed
+    ran = []
+    real = upsampler.Upscaler.funui_latent_upscale
+    monkeypatch.setattr(upsampler.Upscaler, "funui_latent_upscale", lambda self, v, scale: ran.append(tuple(v.shape)) or real(self, v, scale))
+    caps = {**caps, "models": runner.library.listing()}
+    seen, job, _ = two_stages(made, monkeypatch, caps=caps, resize="upscaler", upscaler=listed[0]["sha256"])
+    assert ran == [(1, 128, 3, 2, 2)], job.notes
+    assert [s for s, _, _ in seen][-1] == (3, 4, 4)
+
+
+def test_an_upscaler_that_is_not_ltx_is_left_out_and_said(made, monkeypatch):
+    runner = made[0]
+    folder = runner.library.own / "latent_upscale_models"
+    folder.mkdir(exist_ok=True)
+    save_file({"x.weight": torch.zeros(2)}, folder / "other.safetensors")
+    runner.library.scan()
+    runner.library.hash_all()
+    listed = next(m for m in runner.library.listing() if m["name"] == "other.safetensors")
+    seen, job, _ = two_stages(made, monkeypatch, caps={**made[2], "models": runner.library.listing()}, resize="upscaler",
+                              upscaler=listed["sha256"])
+    assert any("not an LTX latent upscaler" in n for n in job.notes) and len(seen) == 3
