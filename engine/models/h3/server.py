@@ -991,13 +991,17 @@ def _place_lora_weights(ctx, key, name, state):
 
 
 def run(manifest, ctx) -> dict:
+    return timed(_run, manifest, ctx)
+
+
+def timed(work, manifest, ctx) -> dict:
     """The stages of one job, timed: the seconds each took go on the job as a note (so a slow run shows where the time went)."""
     marks = []
     try:
         ctx.stage_marks = marks
     except AttributeError:                                           # a context that takes no attributes (tests): nothing is timed
         marks = None
-    result = _run(manifest, ctx)
+    result = work(manifest, ctx)
     if marks:
         note = getattr(ctx, "note", None)
         if callable(note):

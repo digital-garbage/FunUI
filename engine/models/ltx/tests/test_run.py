@@ -451,6 +451,20 @@ def test_a_decode_that_runs_out_of_room_is_done_in_pieces(made, monkeypatch):
     assert frames.shape == (17, 64, 96, 3) and any("decoding it in pieces" in n for n in job.notes)
 
 
+def test_the_job_says_how_long_each_stage_took(made):
+    _frames, _seconds, job, _c = run(made, request(made[2]))
+    line = next(n for n in job.notes if n.startswith("Timing"))
+    assert all(stage in line for stage in ("encoding the prompt", "sampling", "s per step", "decoding the picture", "decoding the sound", "saving the video"))
+
+
+def test_decoded_frames_come_over_in_order_and_in_range():
+    video = torch.randn(1, 3, 20, 1024, 1024) * 0.8
+    assert torch.equal(server._frames(video), ((video[0].movedim(0, -1) + 1) / 2).clamp(0, 1))
+    video[0, 1, 18, 3, 3] = float("nan")
+    with pytest.raises(FloatingPointError):
+        server._frames(video)
+
+
 WIDE = dict(TRANSFORMER, num_attention_heads=2, attention_head_dim=128, audio_num_attention_heads=2, audio_attention_head_dim=16,
             cross_attention_dim=256, audio_cross_attention_dim=32, connector_attention_head_dim=128, audio_connector_attention_head_dim=16,
             connector_num_attention_heads=2, audio_connector_num_attention_heads=2)

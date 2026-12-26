@@ -3,7 +3,8 @@ whose every point looks at a window around itself, and a fifth stage paints the 
 that context.
 
 Ported from ComfyUI (GPL-3.0), comfy/ldm/lightricks/vae/na_diffusion_decoder.py, with the same weight names. The window
-attention and the query/key rotation are comfy-kitchen's kernels, as there. Everything is [B, frames, rows, columns,
+attention and the query/key rotation are comfy-kitchen's kernels, as there; the fifth stage, which is most of the work, runs
+through fast_stage.py where it can. Everything is [B, frames, rows, columns,
 channels] and is worked through a few frames at a time, to keep the scratch room small.
 """
 
@@ -13,6 +14,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+from . import fast_stage
 from .dit import timestep_features
 
 __all__ = ["DiffusionDecoder"]
@@ -152,11 +154,13 @@ class PaintingBlock(nn.Module):
         self.norm2 = RMSNorm(dim, **kw)
         self.mlp = SwiGLU(dim, _hidden(dim), **kw)
 
-    def forward(self, x, context, modulation):
+    def forward(self, x, context, modulation, fast=False):
         table = self.scale_shift_table.to(x)
         scale1, shift1, _, scale2, shift2, _, _ = (m + table[i] for i, m in enumerate(modulation))
         for t0, t1 in _frames_at_once(x):
             x[:, t0:t1] += self.context_proj(context[:, t0:t1])
+        if fast:
+            return fast_stage.feed(fast_stage.attend(x, self, scale1, shift1), self, scale2, shift2)
         x = self.attn(x, lambda s: self.norm1(s) * (1 + scale1) + shift1)
         return self.mlp(x, lambda s: self.norm2(s) * (1 + scale2) + shift2)
 
@@ -219,6 +223,16 @@ class DiffusionDecoder(nn.Module):
                                          for _ in range(depths[-1]))
         self.norm_out = RMSNorm(last, **kw)
         self.conv_out = Linear(last, pixels, **kw)
+        self.head_dim = head
+        self.slow_because = ""                                  # why the fast kernels failed here once: they are not tried again
+
+    def fast(self, x) -> bool:
+        return not self.slow_because and fast_stage.usable(x, self.head_dim)
+
+    def bytes_per_pixel(self, latent) -> int:
+        """What one output pixel and frame needs on the card in bf16. The released layout traces to about 280 the plain way and to 105 in
+        the fast stage's narrowest strips; the rest is room for the kernels' own scratch."""
+        return 150 if self.fast(latent.new_empty(0, self.norm_out.weight.shape[0])) else 340
 
     def context(self, z):
         """[B, 128, f, h, w] -> what the pixels are painted from, [B, 8f - 7, 8h, 8w, channels]."""
@@ -232,21 +246,25 @@ class DiffusionDecoder(nn.Module):
             x = widen(x)
         return x[:, :-n * self.frames_up] if n else x
 
-    def paint(self, context, noisy, t):
+    def paint(self, context, noisy, t, fast=False):
         """One step: noisy pixels [B, 3, F, H, W] and their time -> the clean pixels."""
         p = self.patch_size
         b, c, f, height, width = noisy.shape
         h, w = height // p, width // p                          # a patch's channels: colour, then column, then row
-        x = noisy.reshape(b, c, f, h, p, w, p).permute(0, 2, 3, 5, 1, 6, 4).reshape(b, f, h, w, c * p * p)
-        x = self.conv_in_x_t(x)
+        x = context.new_empty(b, f, h, w, context.shape[-1])
+        for t0, t1 in _frames_at_once(x):
+            part = noisy[:, :, t0:t1].reshape(b, c, t1 - t0, h, p, w, p).permute(0, 2, 3, 5, 1, 6, 4)
+            x[:, t0:t1] = self.conv_in_x_t(part.reshape(b, t1 - t0, h, w, c * p * p))
         time = self.t_embedder.mlp(timestep_features(self.time_scale * t).to(x.dtype))
         modulation = self.shared_adaln.proj(F.silu(time))
         modulation = [m[:, None, None, None] for m in modulation.chunk(PaintingBlock.CHUNKS, dim=-1)]
         for block in self.diff_blocks:
-            x = block(x, context, modulation)
-        x = self.conv_out(self.norm_out(x))
-        x = x.reshape(b, f, h, w, c, p, p).permute(0, 4, 1, 2, 6, 3, 5)
-        return x.reshape(b, c, f, height, width)
+            x = block(x, context, modulation, fast)
+        out = x.new_empty(b, c, f, height, width)
+        for t0, t1 in _frames_at_once(x):
+            part = self.conv_out(self.norm_out(x[:, t0:t1])).reshape(b, t1 - t0, h, w, c, p, p).permute(0, 4, 1, 2, 6, 3, 5)
+            out[:, :, t0:t1] = part.reshape(b, c, t1 - t0, height, width)
+        return out
 
     def forward(self, z):
         """[B, 128, f, h, w], un-normalized -> [B, 3, 8f - 7, 32h, 32w] pictures in about -1..1."""
@@ -255,4 +273,13 @@ class DiffusionDecoder(nn.Module):
         noise = torch.Generator(device=z.device).manual_seed(0)     # the same latent always paints the same picture
         noisy = torch.randn((b, 3, f, h * self.patch_size, w * self.patch_size), dtype=z.dtype, device=z.device,
                             generator=noise)
-        return self.paint(context, noisy, z.new_ones(b, dtype=torch.float32))
+        time = z.new_ones(b, dtype=torch.float32)
+        if b == 1 and self.fast(context):
+            try:
+                with torch.cuda.device(z.device if z.is_cuda else -1):       # Triton runs on the current card (-1 changes nothing)
+                    return self.paint(context, noisy, time, fast=True)
+            except torch.OutOfMemoryError:
+                raise                                           # the caller cuts the clip into pieces
+            except Exception as exc:  # noqa: BLE001 -- whatever this card's compiler makes of the kernels, the plain path still works
+                self.slow_because = f"{type(exc).__name__}: {str(exc)[:200]}"
+        return self.paint(context, noisy, time)

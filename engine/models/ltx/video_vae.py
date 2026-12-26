@@ -218,9 +218,6 @@ class VideoVAE(nn.Module):
         padding = encoder.get("spatial_padding_mode", "zeros")
         patch = encoder.get("patch_size", 4)
         self.encoder = Encoder(blocks, base, patch, padding, **kw)
-        # What one output pixel and frame needs on the card in bf16; the run cuts the clip into tiles only when the whole does not
-        # fit. The released layouts trace to about 280 (2.5) and 96 (2.3); the rest is room for the kernels' own scratch.
-        self.decode_bytes_per_pixel = 340 if diffusion else 150
         if diffusion:
             self.decoder = DiffusionDecoder(config["decoder"], LATENT_CHANNELS, **kw)
         else:
@@ -232,6 +229,11 @@ class VideoVAE(nn.Module):
         """Pictures [B, 3, F, H, W] in -1..1, F = 1 + 8n (extra frames are cut) -> normalized latent."""
         frames = 1 + max(0, pictures.shape[2] - 1) // 8 * 8
         return self.per_channel_statistics.normalize(self.encoder(pictures[:, :, :frames]))
+
+    def decode_bytes_per_pixel(self, latent) -> int:
+        """What one output pixel and frame needs on the card in bf16; the run cuts the clip into tiles only when the whole does not
+        fit. The convolutional layout traces to about 96; the rest is room for the kernels' own scratch."""
+        return self.decoder.bytes_per_pixel(latent) if isinstance(self.decoder, DiffusionDecoder) else 150
 
     def decode(self, latent):
         return self.decoder(self.per_channel_statistics.un_normalize(latent))

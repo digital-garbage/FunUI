@@ -14,7 +14,7 @@ import torch
 from backend import attention, pictures, weights
 from backend.hooks import UNSPLIT
 from backend.quant import draft_stage, install_quantized
-from engine.models.h3.server import _place_lora_weights, convert_weights, slow_weights
+from engine.models.h3.server import _place_lora_weights, _say, convert_weights, slow_weights, timed
 from shared.samplers import LTX_SAMPLERS, LTX_SCHEDULERS
 
 from . import WEIGHTS, dit, sampling, upsampler
@@ -268,17 +268,31 @@ def _fit_tile(sizes, room, bytes_per_pixel) -> tuple:
 
 def _decode_video(vae, latent, device, check, note) -> torch.Tensor:
     """The pictures, decoded whole when the card has room and in overlapping pieces when not."""
-    tile = _decode_tile(latent, device, vae.decode_bytes_per_pixel)
+    tile = _decode_tile(latent, device, vae.decode_bytes_per_pixel(latent))
     if tile is None:
         try:
-            return vae.decode(latent).float().cpu()
+            return _frames(vae.decode(latent))
         except torch.OutOfMemoryError:
             note("the card ran out of room decoding the video in one piece: decoding it in pieces")
         torch.cuda.empty_cache()              # outside the handler, so the failed try's tensors are gone
         tile = tuple(min(s, t) for s, t in zip(latent.shape[2:], (10, 16, 16)))
     else:
         note(f"not enough room to decode the video in one piece: decoded in pieces of latent {'x'.join(map(str, tile))}")
-    return decode_tiled(vae, latent, tile=tile, check=check)
+    return _frames(decode_tiled(vae, latent, tile=tile, check=check))
+
+
+def _frames(decoded) -> torch.Tensor:
+    """What a VAE made, [1, 3, F, H, W] in -1..1, as pictures [F, H, W, 3] in 0..1 on the CPU. The work is done where the video is,
+    a few frames at a time, so neither side holds a second copy."""
+    _, c, f, h, w = decoded.shape
+    out = torch.empty(f, h, w, c)
+    step = max(1, (1 << 24) // (h * w))
+    for i in range(0, f, step):
+        part = ((decoded[0, :, i:i + step].float().movedim(0, -1) + 1) / 2).contiguous()
+        if not torch.isfinite(part).all():
+            raise FloatingPointError("The video decoder returned NaN or infinity.")
+        out[i:i + step].copy_(part.clamp_(0, 1))
+    return out
 
 
 def pack(video, audio):
@@ -355,6 +369,10 @@ def _two_stages(plan, stages, run_stage, stage_to, step_hooks, noise, start, sma
 
 
 def run(manifest, ctx) -> dict:
+    return timed(_run, manifest, ctx)
+
+
+def _run(manifest, ctx) -> dict:
     """Prompt (and a first picture) to a video with sound. Returns {"video": [sha256]}.
 
     `ctx` is the server's job context: `memory`, `model_file(sha256)`, `assets`, `device`, `dtype`, `job_id`,
@@ -383,6 +401,7 @@ def run(manifest, ctx) -> dict:
     key = ("ltx", tuple(sorted(chosen.items())), str(ctx.dtype), weights_format)
     hit = ctx.cache.get(key)
     if hit is None:
+        _say(ctx, "loading the model", compact="Loading the model")
         model = LTX(files, dtype=ctx.dtype, check=ctx.check_cancel, weights=weights_format, device=ctx.device)
         if model.weights_note:
             ctx.note("LTX", model.weights_note)
@@ -390,6 +409,7 @@ def run(manifest, ctx) -> dict:
     else:
         model, names = hit
     hooks = ctx.hooks
+    _say(ctx, "preparing")
     ctx.join("load", model=model)
     ctx.check_cancel()
 
@@ -402,6 +422,7 @@ def run(manifest, ctx) -> dict:
     ctx.join("prepare", model=model, values=prepared)
     cfg = float(settings["cfg"])
     negative = str(inputs.get("negative") or "")
+    _say(ctx, "encoding the prompt", compact="Encoding prompt")
     with ctx.memory.use(names["ltx.text"], working_bytes=TEXT_WORKING), ctx.memory.use(names["ltx.projection"]):
         cond = model.encode(prepared["prompt"], precision)
         uncond = model.encode(negative, precision) if cfg != 1.0 else None
@@ -473,9 +494,11 @@ def run(manifest, ctx) -> dict:
         with ctx.memory.use(names["ltx.vae"]):
             small_start = model.video_vae.encode(pixels.to(ctx.device, ctx.dtype)).float().cpu()
 
+    _say(ctx, "bringing the model to the card")
     # LoRAs asked to be merged are folded into int8 weights here (and taken out again for a run with other ones)
     _place_lora_weights(ctx, key, names["ltx.dit"], model.__dict__.setdefault("merge_state", {}))
     with ctx.memory.use(names["ltx.dit"], working_bytes=working):
+        _say(ctx, f"sampling {steps} steps", compact=f"Sampling {steps} steps")
         device, dtype = ctx.device, ctx.dtype
         read = lambda states: model.denoiser.preprocess_text_embeds(states.to(device, dtype))
         def edited(states):                                    # what modules do to the words, before the denoiser's text blocks
@@ -559,16 +582,19 @@ def run(manifest, ctx) -> dict:
     ctx.memory.release(names["ltx.dit"])
 
     ctx.join("decode", model=model)
+    _say(ctx, "decoding the picture", compact="Decoding video and audio")
     with ctx.memory.use(names["ltx.vae"]):
         latent = video.to(ctx.device, ctx.dtype)
         with torch.no_grad():
-            decoded = _decode_video(model.video_vae, latent, ctx.device, ctx.check_cancel, lambda text: ctx.note("LTX", text))
-    frames_out = ((decoded[0].movedim(0, -1) + 1) / 2).clamp(0, 1)
+            frames_out = _decode_video(model.video_vae, latent, ctx.device, ctx.check_cancel, lambda text: ctx.note("LTX", text))
+    if getattr(model.video_vae.decoder, "slow_because", ""):
+        ctx.note("LTX", f"the fast video decoder did not run on this card, the plain one did ({model.video_vae.decoder.slow_because})")
+    _say(ctx, "decoding the sound")
     with ctx.memory.use(names["ltx.audio"]):
         with torch.no_grad():
             sound = model.audio_vae(audio.to(ctx.device))[0].float().clamp(-1, 1).cpu()
-    if not (torch.isfinite(frames_out).all() and torch.isfinite(sound).all()):
-        raise FloatingPointError("The decoders returned NaN or infinity.")
+    if not torch.isfinite(sound).all():
+        raise FloatingPointError("The sound decoder returned NaN or infinity.")
     rate = model.audio_vae.sample_rate
     wanted = round(frames_out.shape[0] / FPS * rate)                       # the sound ends with the picture
     sound = torch.nn.functional.pad(sound[..., :wanted], (0, max(0, wanted - sound.shape[-1])))
@@ -580,8 +606,10 @@ def run(manifest, ctx) -> dict:
                              encode={"encoder": "auto"})
             station["clean"] = ctx.save(data, "video/mp4")
         station["keep_clean"] = keep
+    _say(ctx, "finishing the picture")
     ctx.join("post", model=model, values=station)
     ctx.join("save", model=model)
+    _say(ctx, "saving the video", compact="Saving video")
     wav = wav_bytes(station["sound"], rate)
     ctx.save(wav, "audio/wav")                                              # kept even if the video cannot be written
     options = {"encode": station["encode"], "note": lambda t: ctx.note("Save", t)} if station.get("encode") else {}
