@@ -631,7 +631,7 @@ def test_ideas_run_on_ltx_25_too(made25, monkeypatch):
 
 @pytest.mark.parametrize("beside", [{}, {"two_stage": {"enabled": True, "method": "plain"}}, {"ideas": {"enabled": True, "use": "add"}},
                                     {"ideas": {"enabled": True, "use": "only"}}, {"sampling": {"cfg": 3.0}}, {"picture": True}], ids=str)
-@pytest.mark.parametrize("settings", [{"enabled": True}, {"enabled": True, "force": True, "force_prompt": 0.5, "force_previous": 1.0, "force_sound": -0.5}], ids=["learned", "forced"])
+@pytest.mark.parametrize("settings", [{"enabled": True}, {"enabled": True, "force": True, "force_prompt": 0.5, "force_previous": 1.0, "force_sound": -0.5, "force_structure": 0.5, "force_sound_prompt": 0.5}], ids=["learned", "forced"])
 def test_attention_steering_reaches_the_layers_and_comes_back_to_be_rated(made, monkeypatch, settings, beside):
     from client import learning, taste
     from engine.modules.attention_steering import client, ltx
@@ -660,10 +660,12 @@ def test_attention_steering_reaches_the_layers_and_comes_back_to_be_rated(made, 
     assert any("Steering applied" in n for n in job.notes), job.notes
     learning.finish("job12345", pending, {"captures": job.captures})
     if settings.get("force"):
+        said = next(n for n in job.notes if "Steering applied" in n)
+        assert not any(f"{name} 0" in said.partition("layers changed")[2] for name in ("structure", "sound_prompt"))
         assert seen == {(3, 1.0)} and client.KIND not in job.captures
         return
     amounts = np.array(manifest["learned"][client.KIND]["amounts"])
-    assert {a for _f, a in seen} == set(amounts[1]) - {0.}
+    assert {a for _f, a in seen} == set(amounts[1][[0, 2]]) - {0.}                  # the small model has two blocks
     taste.rate("job12345", "liked")
     newest = taste.Handle("default").rows(client.KIND)[-1]
     assert newest["prompt_id"] == "job12345" and np.allclose(newest["rows"]["focus"], amounts) and "cond" in newest["rows"]

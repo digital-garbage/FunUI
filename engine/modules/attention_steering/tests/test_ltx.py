@@ -6,11 +6,11 @@ import torch
 
 from backend.hooks import RunHooks
 from client import learning, taste
-from engine.modules.attention_steering import GROUPS, LEVERS, MAX_RANGE, client, ltx, ltx_learn
+from engine.modules.attention_steering import FORCED, GROUPS, LEVERS, LTX_RANGES, client, ltx, ltx_learn
 
 
 def clip(amounts, reward=1., faults=None, **rows):
-    row = {"prompt_id": repr(amounts), "reward": reward, "rows": {"focus": np.broadcast_to(np.asarray(amounts, "f4").reshape(-1, 1), (3, GROUPS)).copy(), **rows}}
+    row = {"prompt_id": repr(amounts), "reward": reward, "rows": {"focus": np.broadcast_to(np.asarray(amounts, "f4").reshape(-1, 1), (len(amounts), GROUPS)).copy(), **rows}}
     return {**row, "faults": faults} if faults else row
 
 
@@ -53,7 +53,7 @@ def finish(made):
 
 
 def test_each_lever_changes_its_own_layers_and_only_its_quarter():
-    amounts = np.zeros((3, 4))
+    amounts = np.zeros((5, 4))
     amounts[0, 1], amounts[2, 3] = .2, -.1
     made, notes, kept = job({"amounts": amounts.tolist()})
     call = made.hooks.wrap("attention", lambda q, k, v, info: torch.ones(1))
@@ -68,7 +68,7 @@ def test_each_lever_changes_its_own_layers_and_only_its_quarter():
 
 
 def test_a_fault_in_the_pull_leaves_the_clip_alone_and_teaches_nothing():
-    made, notes, kept = job({"amounts": [[0]*4, [.1]*4, [0]*4]})
+    made, notes, kept = job({"amounts": [[0]*4, [.1]*4, [0]*4, [0]*4, [0]*4]})
     call = made.hooks.wrap("attention", lambda q, k, v, info: q)
     q = torch.randn(1, 1, 24, 8)
     assert call(q, q, q, {"kind": "video_self", "block_index": 0, "blocks": 48}) is q        # frames missing
@@ -76,7 +76,7 @@ def test_a_fault_in_the_pull_leaves_the_clip_alone_and_teaches_nothing():
     assert "stopped with an error" in notes[-1] and not kept
 
 
-def test_forced_strength_uses_all_three_sliders_and_teaches_nothing():
+def test_forced_strength_uses_the_layer_sliders_and_teaches_nothing():
     made, notes, kept = job({}, {"force": True, "force_prompt": 2., "force_sound": -1.})
     call = made.hooks.wrap("attention", lambda q, k, v, info: torch.ones(1))
     info = {"block_index": 30, "blocks": 48, "frames": 2}
@@ -85,7 +85,7 @@ def test_forced_strength_uses_all_three_sliders_and_teaches_nothing():
     assert "Nothing is learned" in notes[-1] and not kept
 
 
-@pytest.mark.parametrize("bad", [[[.1]*4]*2, [[1.]*4]*3, [[float("nan")]*4]*3])
+@pytest.mark.parametrize("bad", [[[.1]*4]*2, [[1.1]*4]+[[0]*4]*4, [[-.4]*4]+[[0]*4]*4, [[0]*4]*4+[[.1]*4], [[float("nan")]*4]*5])
 def test_broken_amounts_are_refused(bad):
     with pytest.raises(ValueError):
         job({"amounts": bad})
@@ -93,7 +93,7 @@ def test_broken_amounts_are_refused(bad):
 
 def test_the_sound_half_of_the_prompt_is_never_moved():
     way = ltx_learn.base64.b64encode(np.ones(6, "<f2").tobytes()).decode()
-    made, _notes, _kept = job({"amounts": [[0]*4]*3, "direction": way})
+    made, _notes, _kept = job({"amounts": [[0]*4]*5, "direction": way})
     before, after = made.values["prompt"], made.values["steered_prompt"]
     assert torch.equal(before[..., 6:], after[..., 6:]) and not torch.equal(before[..., :6], after[..., :6])
     assert not ltx.nudge({"prompt": before}, way, 7) and not ltx.nudge({"prompt": before}, None, 6)
@@ -102,21 +102,36 @@ def test_the_sound_half_of_the_prompt_is_never_moved():
 def test_amounts_follow_what_is_liked():
     rng, rows = np.random.default_rng(0), []
     for i in range(40):
-        a = rng.uniform(-.12, .12, 3)
-        rows.append({**clip(a, 1. if a[1] > .02 else -1.), "prompt_id": str(i)})
+        a = rng.uniform(-.5, .5, 3)
+        rows.append({**clip(a, 1. if a[1] > .1 else -1.), "prompt_id": str(i)})
     ran = np.array([asked(rows[:n])[0].mean(1) for n in range(30, 41)])
-    assert ran[:, 1].mean() > .05 and abs(ran).max() <= MAX_RANGE
+    assert ran[:, 1].mean() > .2
     assert np.array_equal(asked(rows)[0], asked(rows)[0])
 
 
 @pytest.mark.parametrize("faults,lever,way", [({"motion": "little"}, 1, -1), ({"motion": "excessive"}, 1, 1), ({"quality": "flicker"}, 1, 1)])
 def test_a_complaint_with_a_direction_goes_that_way(faults, lever, way):
     ran = [asked([{**clip([0., 0., 0.], -1., faults), "prompt_id": f"{s}-{i}"} for i in range(5)])[0][lever].mean() for s in range(12)]
-    assert np.mean(ran) * way > .03
+    assert np.mean(ran) * way > .1
 
 
 def test_a_missed_prompt_raises_the_pull_to_it():
-    assert (asked([clip([0., 0., 0.])], least=.18)[0][0] >= .18).all()
+    assert (asked([clip([0., 0., 0.])], least=.18)[0][0] >= .75).all()
+    assert (asked([clip([0., 0., 0.])], least=.24)[0][0] == 1.).all()
+
+
+def test_amounts_grow_with_likes_and_never_leave_their_range():
+    rng, seen = np.random.default_rng(3), []
+    rows = []
+    for i in range(60):
+        a = asked(rows)[0]
+        seen.append(a)
+        rows.append({**clip([0., 0., 0.], 1. if a[0].mean() > .1 or rng.random() < .3 else -1.), "prompt_id": str(i)})
+        rows[-1]["rows"]["focus"] = a.astype("f4")
+    seen = np.stack(seen)
+    for i, name in enumerate(LEVERS):
+        assert seen[:, i].min() >= LTX_RANGES[name][0] and seen[:, i].max() <= LTX_RANGES[name][1]
+    assert abs(seen[1]).max() <= .6 and seen[-10:, 0].mean() > .2
 
 
 def test_ratings_of_the_two_models_share_a_record_and_do_not_mix(tmp_path, monkeypatch):
@@ -156,3 +171,26 @@ def test_liked_prompts_need_to_differ_before_they_give_a_direction():
     assert ltx_learn.direction(told(True)) is None
     found = ltx_learn.direction(told(False))
     assert found.shape == (8,) and found.argmax() == 3
+
+
+def test_structure_strengthens_one_block_against_leaving_every_place_as_it_is():
+    made, notes, _kept = job({}, {"force": True, "force_structure": .5, "force_sound_prompt": 1.})
+    q, k, v, mixed = torch.randn(4, 1, 2, 24, 8, generator=torch.Generator().manual_seed(5))
+    call = made.hooks.wrap("attention", lambda q, k, v, info: mixed)
+    got = {(kind, block): call(q, k, v, {"kind": kind, "block_index": block, "blocks": 48, "frames": 2})
+           for kind in ("video_self", "audio_self", "video_text", "audio_text") for block in (27, 28, 29)}
+    assert torch.allclose(got.pop(("video_self", 28)), mixed + .5*(mixed - v), atol=1e-6)
+    assert all(torch.equal(x, mixed * (2 if kind == "audio_text" else 1)) for (kind, _b), x in got.items())
+    finish(made)
+    assert "structure 1" in notes[-1] and "sound_prompt 3" in notes[-1]
+
+
+def test_every_lever_has_a_slider_a_range_and_a_start():
+    from engine.modules.attention_steering import SETTINGS
+    assert len(FORCED) == len(LEVERS) == len(LTX_RANGES) == len(ltx_learn.START) == len(ltx_learn.BLAME)
+    assert [f"force_{name}" for name in LEVERS] == list(FORCED) and set(FORCED) <= set(SETTINGS)
+
+
+def test_a_clip_from_before_a_lever_existed_still_counts():
+    amounts, notes = asked([{**clip([.3, 0., 0.]), "prompt_id": str(i)} for i in range(4)])
+    assert notes[0].startswith("4 LTX ratings") and amounts.shape == (len(LEVERS), GROUPS) and not amounts[3:].any()

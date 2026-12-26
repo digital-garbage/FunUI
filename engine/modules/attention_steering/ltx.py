@@ -2,16 +2,17 @@
 
 A lever is a kind of layer and what is changed there: the prompt (how much the picture takes from its text layer), the previous frame
 (how strongly the picture's own attention looks at the same place one frame earlier) and the sound (how much the picture takes from the
-sound). Each has one amount per quarter of the blocks. The attention itself stays with whatever computes it.
+sound), and how much the sound takes from the prompt. Each has one amount per quarter of the blocks. Structure is the attention of one
+block made to count for more: what it adds to the picture over leaving every place as it is. The attention itself stays with whatever computes it.
 """
 import base64
 
 import numpy as np
 import torch
 
-from . import GROUPS, LEVERS, MAX_RANGE, forced
+from . import FORCED, GROUPS, LEVERS, LTX_RANGES, STRUCTURE_BLOCK, forced
 
-LAYERS = {"video_text": "prompt", "video_self": "previous", "audio_to_video": "sound"}
+LAYERS = {"video_text": "prompt", "video_self": "previous", "audio_to_video": "sound", "audio_text": "sound_prompt"}
 AT_ONCE = 1 << 24          # numbers widened to float32 together
 NUDGE = .015               # how far the prompt's rows move toward what liked prompts share, of their own length
 
@@ -36,12 +37,13 @@ def toward_previous(q, k, frames, amount):
 
 def amounts_of(run):
     """([levers, groups] amounts, whether they are forced)."""
-    pushed = forced.amounts(run.settings, sound=True)
+    pushed = forced.amounts(run.settings, FORCED)
     if pushed:
         return np.repeat(np.array(pushed)[:, None], GROUPS, 1), True
     given = np.asarray((run.learned or {}).get("amounts", np.zeros((len(LEVERS), GROUPS))), dtype=float)
-    if given.shape != (len(LEVERS), GROUPS) or not np.isfinite(given).all() or abs(given).max() > MAX_RANGE:
-        raise ValueError(f"Attention steering amounts must be within ±{MAX_RANGE}.")
+    low, high = np.array([LTX_RANGES[name] for name in LEVERS]).T[:, :, None]
+    if given.shape != (len(LEVERS), GROUPS) or not ((low <= given) & (given <= high)).all():
+        raise ValueError(f"Attention steering amounts must be within {LTX_RANGES}.")
     return given, False
 
 
@@ -77,12 +79,20 @@ def sample(run):
         lever, block, blocks = LAYERS.get(info.get("kind")), info.get("block_index"), info.get("blocks")
         if lever is None or failed is not None or state.probing or not blocks:
             return call(q, k, v, info)
-        amount = float(amounts[LEVERS.index(lever), min(GROUPS - 1, block * GROUPS // blocks)])
+        group = min(GROUPS - 1, block * GROUPS // blocks)
+        amount = float(amounts[LEVERS.index(lever), group])
+        if lever != "previous":
+            used[lever] += bool(amount)
+            return call(q, k, v, info) * (1 + amount) if amount else call(q, k, v, info)
+        hold = float(amounts[LEVERS.index("structure"), group]) if block == min(STRUCTURE_BLOCK, blocks - 1) else 0.
+        if hold:
+            used["structure"] += 1
+            plain = call
+
+            def call(q, k, v, info):
+                return torch.lerp(v, plain(q, k, v, info), 1 + hold)
         if not amount:
             return call(q, k, v, info)
-        if lever != "previous":
-            used[lever] += 1
-            return call(q, k, v, info) * (1 + amount)
         try:
             pulled = toward_previous(q, k, info["frames"], amount)
             used[lever] += pulled is not q
