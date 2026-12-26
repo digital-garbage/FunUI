@@ -480,9 +480,10 @@ class LTXAVModel(nn.Module):
             "a_pe": rope_matrix(middle(a_times), self.audio_max_pos, self.audio_inner_dim, self.audio_heads, self.split, self.double, dtype),
             "v_cross_pe": rope_matrix((times[:, 0:1, :, 0] + times[:, 0:1, :, 1]) / 2.0, cross_max, **cross),
             "a_cross_pe": rope_matrix((a_times[..., 0] + a_times[..., 1]) / 2.0, cross_max, **cross),
-            "a_cross": self._modulate(self.av_ca_audio_scale_shift_adaln_single, a_levels, batch, dtype)[0],
-            "v_cross": self._modulate(self.av_ca_video_scale_shift_adaln_single, v_levels, batch, dtype)[0],
-            # each stream's gate into the other follows the other stream's highest noise level
+            # What the streams exchange follows the other stream's noise level, one for all tokens, as LTX 2.3 and 2.5 were trained: a
+            # kept start picture does not change how the sound hears it.
+            "a_cross": self._modulate(self.av_ca_audio_scale_shift_adaln_single, v_levels.amax(dim=1, keepdim=True), batch, dtype)[0],
+            "v_cross": self._modulate(self.av_ca_video_scale_shift_adaln_single, a_levels.amax(dim=1, keepdim=True), batch, dtype)[0],
             "v_gate": self._modulate(self.av_ca_a2v_gate_adaln_single, a_levels.amax(dim=1, keepdim=True) * factor, batch, dtype)[0],
             "a_gate": self._modulate(self.av_ca_v2a_gate_adaln_single, v_levels.amax(dim=1, keepdim=True) * factor, batch, dtype)[0],
         }

@@ -56,8 +56,12 @@ def test_text_to_video(pair, sigma):
     compare(ref, mine, video, audio, sigma, raw)
 
 
-def test_start_picture_and_kept_sound(pair):
+def test_start_picture_and_kept_sound(pair, monkeypatch):
     ref, mine, cfg = pair
+    # ComfyUI gives each token its own level here. LTX's own pipelines give all tokens the other stream's level, and so does FunUI.
+    for name in ("av_ca_audio_scale_shift_adaln_single", "av_ca_video_scale_shift_adaln_single"):
+        layer = getattr(ref, name)
+        monkeypatch.setattr(layer, "forward", lambda t, *a, inner=layer.forward, **kw: inner(t.max().expand_as(t), *a, **kw))
     video, audio, raw = inputs(cfg)
     mask = torch.ones(1, 1, FRAMES, H, W)
     mask[:, :, 0] = 0.0
