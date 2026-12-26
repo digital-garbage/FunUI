@@ -11,22 +11,23 @@ import numpy as np
 from . import GROUPS, LEVERS, LTX_RANGES, MAX_RANGE
 from .preferences import contrast
 
-START = (.25, 0., 0., 0., 0.)      # the first clip: a little more of the prompt
+START = (.25, 0., 0., 0.)      # the first clip: a little more of the prompt
 REACH, STEP = .5, .1        # how far amounts go at first, and how much further each liked clip near the edge lets them
 CURIOSITY = .25            # how much of the doubt a run acts on. More tries too much: in simulation clips got worse than without steering
 MEMORY = 60                # later ratings after which a vote counts half
 
 # Which complaints speak about a lever. A named fault elsewhere leaves the lever half approved.
-BLAME = {"prompt": {"composition"}, "previous": {"motion", "quality"}, "sound": {"motion"}, "structure": {"quality"}, "sound_prompt": set()}
+BLAME = {"prompt": {"composition"}, "previous": {"motion", "quality"}, "sound": {"motion"}, "structure": {"quality"}}
 # A complaint that says which way to go: (lever, direction).
 WAY = {("motion", "missing"): ("previous", -1), ("motion", "little"): ("previous", -1),
-       ("motion", "excessive"): ("previous", 1), ("quality", "flicker"): ("previous", 1)}
+       ("motion", "excessive"): ("previous", 1), ("quality", "flicker"): ("previous", 1),
+       ("quality", "blurry"): ("structure", 1)}
 
 
 def fits(row):
-    """Whether the clip was made with LTX. One from before a lever existed has fewer of them."""
+    """Whether the clip was made with LTX. It may hold fewer levers than there are now, or more."""
     shape = getattr(row["rows"].get("focus"), "shape", ())
-    return len(shape) == 2 and 0 < shape[0] <= len(LEVERS) and shape[1] == GROUPS
+    return len(shape) == 2 and shape[0] > 0 and shape[1] == GROUPS
 
 
 def vote(row, lever):
@@ -61,8 +62,6 @@ EXPECTED = np.r_[0., 0., np.zeros(GROUPS), .5]
 
 def lever_amounts(rows, weights, lever, curiosity, rng):
     at = LEVERS.index(lever)
-    if not any(LTX_RANGES[lever]):
-        return np.zeros(GROUPS)
     precision, pull = np.diag(SURE), SURE * EXPECTED
     low, high = LTX_RANGES[lever]
     reach = REACH
@@ -89,7 +88,7 @@ def lever_amounts(rows, weights, lever, curiosity, rng):
     draw = cover @ pull + curiosity * np.linalg.cholesky(cover) @ rng.standard_normal(len(SURE))
     levels = np.linspace(max(low, -reach), min(high, reach), 13)
     options = [np.full(GROUPS, a) for a in levels]
-    for group in range(GROUPS):                      # one quarter of the blocks may go its own way
+    for group in range(GROUPS if lever != "structure" else 0):       # one quarter of the blocks may go its own way; structure is one block
         for a in levels:
             for b in levels[::3]:
                 option = np.full(GROUPS, a)

@@ -53,7 +53,7 @@ def finish(made):
 
 
 def test_each_lever_changes_its_own_layers_and_only_its_quarter():
-    amounts = np.zeros((5, 4))
+    amounts = np.zeros((4, 4))
     amounts[0, 1], amounts[2, 3] = .2, -.1
     made, notes, kept = job({"amounts": amounts.tolist()})
     call = made.hooks.wrap("attention", lambda q, k, v, info: torch.ones(1))
@@ -68,7 +68,7 @@ def test_each_lever_changes_its_own_layers_and_only_its_quarter():
 
 
 def test_a_fault_in_the_pull_leaves_the_clip_alone_and_teaches_nothing():
-    made, notes, kept = job({"amounts": [[0]*4, [.1]*4, [0]*4, [0]*4, [0]*4]})
+    made, notes, kept = job({"amounts": [[0]*4, [.1]*4, [0]*4, [0]*4]})
     call = made.hooks.wrap("attention", lambda q, k, v, info: q)
     q = torch.randn(1, 1, 24, 8)
     assert call(q, q, q, {"kind": "video_self", "block_index": 0, "blocks": 48}) is q        # frames missing
@@ -85,7 +85,7 @@ def test_forced_strength_uses_the_layer_sliders_and_teaches_nothing():
     assert "Nothing is learned" in notes[-1] and not kept
 
 
-@pytest.mark.parametrize("bad", [[[.1]*4]*2, [[1.1]*4]+[[0]*4]*4, [[-.4]*4]+[[0]*4]*4, [[0]*4]*4+[[.1]*4], [[float("nan")]*4]*5])
+@pytest.mark.parametrize("bad", [[[.1]*4]*2, [[1.1]*4]+[[0]*4]*3, [[-.4]*4]+[[0]*4]*3, [[0]*4]*3+[[-.3]*4], [[float("nan")]*4]*4])
 def test_broken_amounts_are_refused(bad):
     with pytest.raises(ValueError):
         job({"amounts": bad})
@@ -93,7 +93,7 @@ def test_broken_amounts_are_refused(bad):
 
 def test_the_sound_half_of_the_prompt_is_never_moved():
     way = ltx_learn.base64.b64encode(np.ones(6, "<f2").tobytes()).decode()
-    made, _notes, _kept = job({"amounts": [[0]*4]*5, "direction": way})
+    made, _notes, _kept = job({"amounts": [[0]*4]*4, "direction": way})
     before, after = made.values["prompt"], made.values["steered_prompt"]
     assert torch.equal(before[..., 6:], after[..., 6:]) and not torch.equal(before[..., :6], after[..., :6])
     assert not ltx.nudge({"prompt": before}, way, 7) and not ltx.nudge({"prompt": before}, None, 6)
@@ -109,7 +109,7 @@ def test_amounts_follow_what_is_liked():
     assert np.array_equal(asked(rows)[0], asked(rows)[0])
 
 
-@pytest.mark.parametrize("faults,lever,way", [({"motion": "little"}, 1, -1), ({"motion": "excessive"}, 1, 1), ({"quality": "flicker"}, 1, 1)])
+@pytest.mark.parametrize("faults,lever,way", [({"motion": "little"}, 1, -1), ({"motion": "excessive"}, 1, 1), ({"quality": "flicker"}, 1, 1), ({"quality": "blurry"}, 3, 1)])
 def test_a_complaint_with_a_direction_goes_that_way(faults, lever, way):
     ran = [asked([{**clip([0., 0., 0.], -1., faults), "prompt_id": f"{s}-{i}"} for i in range(5)])[0][lever].mean() for s in range(12)]
     assert np.mean(ran) * way > .1
@@ -174,15 +174,15 @@ def test_liked_prompts_need_to_differ_before_they_give_a_direction():
 
 
 def test_structure_strengthens_one_block_against_leaving_every_place_as_it_is():
-    made, notes, _kept = job({}, {"force": True, "force_structure": .5, "force_sound_prompt": 1.})
+    made, notes, _kept = job({}, {"force": True, "force_structure": .5})
     q, k, v, mixed = torch.randn(4, 1, 2, 24, 8, generator=torch.Generator().manual_seed(5))
     call = made.hooks.wrap("attention", lambda q, k, v, info: mixed)
     got = {(kind, block): call(q, k, v, {"kind": kind, "block_index": block, "blocks": 48, "frames": 2})
            for kind in ("video_self", "audio_self", "video_text", "audio_text") for block in (27, 28, 29)}
     assert torch.allclose(got.pop(("video_self", 28)), mixed + .5*(mixed - v), atol=1e-6)
-    assert all(torch.equal(x, mixed * (2 if kind == "audio_text" else 1)) for (kind, _b), x in got.items())
+    assert all(torch.equal(x, mixed) for x in got.values())
     finish(made)
-    assert "structure 1" in notes[-1] and "sound_prompt 3" in notes[-1]
+    assert "structure 1" in notes[-1]
 
 
 def test_every_lever_has_a_slider_a_range_and_a_start():
@@ -193,4 +193,6 @@ def test_every_lever_has_a_slider_a_range_and_a_start():
 
 def test_a_clip_from_before_a_lever_existed_still_counts():
     amounts, notes = asked([{**clip([.3, 0., 0.]), "prompt_id": str(i)} for i in range(4)])
-    assert notes[0].startswith("4 LTX ratings") and amounts.shape == (len(LEVERS), GROUPS) and not amounts[3:].any()
+    assert notes[0].startswith("4 LTX ratings") and amounts.shape == (len(LEVERS), GROUPS)
+    assert (amounts[3] == amounts[3][0]).all()
+    assert ltx_learn.fits(clip([0.]*5)) and not ltx_learn.fits({"rows": {"focus": np.zeros(2)}})

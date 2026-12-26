@@ -20,13 +20,12 @@ MAX_RANGE = .24  # four times the initial range, at most one logit per key
 RANGE_STEP = .02
 
 # LTX: what is steered, and into how many parts its blocks are cut. A clip's record is [levers, groups].
-LEVERS = ("prompt", "previous", "sound", "structure", "sound_prompt")
-# How far ratings may take each, inside what stayed clean on real clips. Less prompt loses the action long before the picture suffers, and
+LEVERS = ("prompt", "previous", "sound", "structure")
+# How far ratings may take each, inside what stayed clean on real clips. Less prompt or structure loses the action long before the picture suffers, and
 # a picture that hears too little of the sound has nothing to move the lips to. From 2 up the picture trembles, freezes or breaks.
-LTX_RANGES = {"prompt": (-.25, 1.), "previous": (-1., 1.), "sound": (-.5, 1.),
-              "structure": (0., 0.), "sound_prompt": (0., 0.)}           # no range yet: ratings leave these two alone
+LTX_RANGES = {"prompt": (-.25, 1.), "previous": (-1., 1.), "sound": (-.5, 1.), "structure": (-.25, 1.)}
 STRUCTURE_BLOCK = 28       # the block whose own attention Lightricks weakens to see what structure is worth (STG)
-FORCED = ("force_prompt", "force_previous", "force_sound", "force_structure", "force_sound_prompt")
+FORCED = ("force_prompt", "force_previous", "force_sound", "force_structure")
 GROUPS = 4
 
 
@@ -53,11 +52,8 @@ SETTINGS = {
                     "hint": "How much the motion follows the sound, such as lips and footsteps. The sound itself stays the same. Ratings stay between -0.5 and 1.",
                     "when": {"enabled": True, "force": True}, "trait": "sound_layers"},
     "force_structure": {"type": "float", "default": 0., "min": -8., "max": 8., "step": .02, "ui": "slider", "label": "Structure",
-                        "hint": "Above 0 should hold shapes and moving things together better, below 0 loosens them. Ratings do not touch it yet.",
+                        "hint": "Above 0 adds detail, below 0 takes motion away. Ratings stay between -0.25 and 1. Pictures get overloaded with detail from about 2.",
                         "when": {"enabled": True, "force": True}, "trait": "sound_layers"},
-    "force_sound_prompt": {"type": "float", "default": 0., "min": -8., "max": 8., "step": .02, "ui": "slider", "label": "Pull of the sound to the prompt",
-                           "hint": "Above 0 the sound follows your prompt more, for lines or noises it skips. Too much can spoil the sound. Ratings do not touch it yet.",
-                           "when": {"enabled": True, "force": True}, "trait": "sound_layers"},
 }
 
 # Both directions can vary independently. Include single-control trials too.

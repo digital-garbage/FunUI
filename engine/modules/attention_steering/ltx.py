@@ -2,7 +2,7 @@
 
 A lever is a kind of layer and what is changed there: the prompt (how much the picture takes from its text layer), the previous frame
 (how strongly the picture's own attention looks at the same place one frame earlier) and the sound (how much the picture takes from the
-sound), and how much the sound takes from the prompt. Each has one amount per quarter of the blocks. Structure is the attention of one
+sound). Each has one amount per quarter of the blocks. Structure is the attention of one
 block made to count for more: what it adds to the picture over leaving every place as it is. The attention itself stays with whatever computes it.
 """
 import base64
@@ -12,7 +12,7 @@ import torch
 
 from . import FORCED, GROUPS, LEVERS, LTX_RANGES, STRUCTURE_BLOCK, forced
 
-LAYERS = {"video_text": "prompt", "video_self": "previous", "audio_to_video": "sound", "audio_text": "sound_prompt"}
+LAYERS = {"video_text": "prompt", "video_self": "previous", "audio_to_video": "sound"}
 AT_ONCE = 1 << 24          # numbers widened to float32 together
 NUDGE = .015               # how far the prompt's rows move toward what liked prompts share, of their own length
 
