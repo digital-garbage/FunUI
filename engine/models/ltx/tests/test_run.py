@@ -442,3 +442,111 @@ def test_a_decode_that_runs_out_of_room_is_done_in_pieces(made, monkeypatch):
     monkeypatch.setattr(VideoVAE, "decode", once)
     frames, _seconds, job, _c = run(made, request(made[2]))
     assert frames.shape == (17, 64, 96, 3) and any("decoding it in pieces" in n for n in job.notes)
+
+
+WIDE = dict(TRANSFORMER, num_attention_heads=2, attention_head_dim=128, audio_num_attention_heads=2, audio_attention_head_dim=16,
+            cross_attention_dim=256, audio_cross_attention_dim=32, connector_attention_head_dim=128, audio_connector_attention_head_dim=16,
+            connector_num_attention_heads=2, audio_connector_num_attention_heads=2)
+
+
+@pytest.fixture(scope="module")
+def wide(made, tmp_path_factory):
+    """A denoiser with widths the weight formats can take, and blocks enough that some are in the middle."""
+    runner = made[0]
+    folder = runner.library.own / "diffusion_models"
+    path = folder / "ltx_wide.safetensors"
+    save_file(random_state(dit.LTXAVModel(**WIDE, num_layers=6), 11, "model.diffusion_model.", scale=0.02), path,
+              metadata={"config": json.dumps({"transformer": WIDE})})
+    width = GEMMA.hidden_size * (GEMMA.num_hidden_layers + 1)
+    projection = runner.library.own / "text_encoders" / "projection_wide.safetensors"
+    save_file(random_state(te.TextProjection(width, 256, 32, hidden_size=16), 12, "text_embedding_projection."), projection)
+    runner.library.scan()
+    runner.library.hash_all()
+    return {**made[2], "models": runner.library.listing(), "providers": {"weights": ["stored", *server.WEIGHTS]}}
+
+
+@pytest.mark.parametrize("weights", ["stored", *server.WEIGHTS])
+def test_each_weight_format_runs_on_ltx(made, wide, weights):
+    manifest = request(wide, model={"denoiser": "ltx_wide.safetensors", "text_projection": "projection_wide.safetensors",
+                                    "weights": weights}, two_stage={"enabled": True, "size": 0.5, "steps": 2, "refine_steps": 1},
+                       size={"width": 128, "height": 128})
+    assert manifest["model"].get("weights", "stored") == weights
+    frames, _seconds, job, _c = run(made, manifest)
+    assert frames.shape == (17, 128, 128, 3)
+    said = " ".join(job.notes)
+    if weights != "stored":
+        assert "nothing to convert" not in said and "nothing could be converted" not in said and weights.split("_")[0] in said, job.notes
+
+
+@pytest.mark.parametrize("weights", server.WEIGHTS)
+def test_converted_weights_give_nearly_the_stored_answer(made, wide, weights):
+    path = made[0].library.own / "diffusion_models" / "ltx_wide.safetensors"
+    stored, converted = server.load_denoiser(path).float(), server.load_denoiser(path).float()
+    server.convert_weights(converted, weights, torch.device("cpu"))
+    g = torch.Generator().manual_seed(5)
+    video, audio = torch.randn(1, 128, 2, 2, 2, generator=g), torch.randn(1, 8, 5, 16, generator=g)
+    context = stored.preprocess_text_embeds(torch.randn(1, 8, 256 + 32, generator=g))
+    with torch.no_grad():
+        want, got = (m(video, audio, torch.tensor([0.7]), context, frame_rate=24.0) for m in (stored, converted))
+    for a, b in zip(want, got):
+        assert (a - b).norm() / a.norm() < 0.08, weights
+
+
+@pytest.mark.parametrize("weights", ["int8_fp4", "fp8_rot_fp4"])
+def test_the_fp4_copy_serves_the_first_stage_only(made, wide, monkeypatch, weights):
+    from backend.quant import FP8RotLinear, Int8RotLinear
+    used = []
+    for cls in (Int8RotLinear, FP8RotLinear):
+        name = "_drafted" if hasattr(cls, "_drafted") else "_fp4"
+        real = getattr(cls, name)
+        monkeypatch.setattr(cls, name, lambda self, x, real=real: used.append(1) or real(self, x))
+    manifest = request(wide, model={"denoiser": "ltx_wide.safetensors", "text_projection": "projection_wide.safetensors",
+                                    "weights": weights}, two_stage={"enabled": True, "size": 0.5, "steps": 2, "refine_steps": 1},
+                       size={"width": 128, "height": 128})
+    made[0].cache.discard(next(iter(made[0].cache.items), None))
+    calls = []
+    real = dit.LTXAVModel.forward
+    monkeypatch.setattr(dit.LTXAVModel, "forward", lambda self, v, *a, **kw: calls.append((tuple(v.shape[-2:]), len(used))) or real(self, v, *a, **kw))
+    run(made, manifest)
+    counts = [n for _, n in calls] + [len(used)]
+    assert [s for s, _ in calls] == [(2, 2), (2, 2), (4, 4)]
+    assert counts[1] > counts[0] and counts[2] > counts[1] and counts[3] == counts[2]          # the full-size call used no copy
+
+
+@pytest.mark.parametrize("merge", [False, True])
+def test_a_lora_reaches_int8_layers_merged_or_beside_them(made, wide, monkeypatch, merge):
+    runner = made[0]
+    folder = runner.library.own / "loras"
+    folder.mkdir(exist_ok=True)
+    g = torch.Generator().manual_seed(21)
+    sd = {}
+    for part in ("to_q", "to_v"):
+        name = f"diffusion_model.transformer_blocks.2.attn1.{part}"
+        sd[f"{name}.lora_A.weight"], sd[f"{name}.lora_B.weight"] = torch.randn(4, 256, generator=g), torch.randn(256, 4, generator=g)
+    save_file(sd, folder / "look.safetensors")
+    runner.library.scan()
+    runner.library.hash_all()
+    caps = {**wide, "models": runner.library.listing()}
+    sha = next(m["sha256"] for m in caps["models"] if m["name"] == "look.safetensors")
+    seen = []
+    real = dit.LTXAVModel.forward
+
+    def spy(self, *a, **kw):
+        out = real(self, *a, **kw)
+        seen.append(out[0].clone())
+        return out
+
+    monkeypatch.setattr(dit.LTXAVModel, "forward", spy)
+
+    def first_call(**lora):
+        seen.clear()
+        given = {"model": {"denoiser": "ltx_wide.safetensors", "text_projection": "projection_wide.safetensors", "weights": "int8"}}
+        if lora:
+            given["module.lora"] = lora
+        _f, _s, job, _c = run(made, request(caps, **given))
+        return seen[0], job
+
+    plain, _ = first_call()
+    with_it, job = first_call(file_1=sha, strength_1=1.0, merge=merge)
+    assert not torch.allclose(with_it, plain, rtol=1e-3), job.notes
+    assert torch.equal(first_call()[0], plain)                  # the next run without it is the model as it was

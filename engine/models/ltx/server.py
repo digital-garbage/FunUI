@@ -13,10 +13,11 @@ import torch
 
 from backend import attention, pictures, weights
 from backend.hooks import UNSPLIT
-from backend.quant import install_quantized
+from backend.quant import draft_stage, install_quantized
+from engine.models.h3.server import _place_lora_weights, convert_weights, slow_weights
 from shared.samplers import LTX_SAMPLERS, LTX_SCHEDULERS
 
-from . import dit, sampling, upsampler
+from . import WEIGHTS, dit, sampling, upsampler
 from . import text_encoder as te
 from .audio_vae import SoundDecoder
 from .video_vae import VideoVAE, decode_tiled
@@ -155,7 +156,7 @@ def load_audio_vae(path):
 class LTX:
     family = "ltx"
 
-    def __init__(self, files: Dict[str, Path], dtype=torch.float32, check=lambda: None):
+    def __init__(self, files: Dict[str, Path], dtype=torch.float32, check=lambda: None, weights: str = "stored", device=None):
         """`check` runs between the parts and raises when the run was stopped."""
         projection = projection_file(files)                      # said before anything big is read
         self.text_encoder, self.tokenizer = load_text_encoder(files["text_encoder"])
@@ -164,6 +165,8 @@ class LTX:
         check_reader(files["denoiser"], c.version)
         self.projection = load_projection(projection, c.hidden_size * (c.num_hidden_layers + 1), c.hidden_size)
         self.denoiser = load_denoiser(files["denoiser"])
+        check()
+        self.weights_note = convert_weights(self.denoiser, weights, device)
         check()
         self.video_vae = load_video_vae(files["video_vae"], dtype)
         self.audio_vae = load_audio_vae(files["audio_vae"])
@@ -369,14 +372,19 @@ def run(manifest, ctx) -> dict:
     precision = manifest["model"].get("text_precision") or "fp32"
     if precision not in TEXT_PRECISIONS:
         raise ValueError("The text precision is fp32, bf16 or fp16.")
-    if manifest["model"].get("weights") not in (None, "", "stored"):
-        raise ValueError("LTX runs its files as they are stored; it has no other weight format yet.")
     chosen = {part: entry["sha256"] for part, entry in manifest["model"]["files"].items()}
     files = {part: ctx.model_file(sha) for part, sha in chosen.items()}
-    key = ("ltx", tuple(sorted(chosen.items())), str(ctx.dtype))
+    weights_format = manifest["model"].get("weights", "stored")
+    if weights_format not in ("stored", *WEIGHTS):
+        raise ValueError(f"LTX weights are {' or '.join(('stored', *WEIGHTS))}; {weights_format!r} is not one of them.")
+    for line in slow_weights(weights_format, ctx.device):
+        ctx.note("LTX", line)
+    key = ("ltx", tuple(sorted(chosen.items())), str(ctx.dtype), weights_format)
     hit = ctx.cache.get(key)
     if hit is None:
-        model = LTX(files, dtype=ctx.dtype, check=ctx.check_cancel)
+        model = LTX(files, dtype=ctx.dtype, check=ctx.check_cancel, weights=weights_format, device=ctx.device)
+        if model.weights_note:
+            ctx.note("LTX", model.weights_note)
         names = ctx.cache.add(key, model, model.parts(), stream={"ltx.dit": "transformer_blocks", "ltx.text": "model.layers"})
     else:
         model, names = hit
@@ -443,6 +451,8 @@ def run(manifest, ctx) -> dict:
         with ctx.memory.use(names["ltx.vae"]):
             small_start = model.video_vae.encode(pixels.to(ctx.device, ctx.dtype)).float().cpu()
 
+    # LoRAs asked to be merged are folded into int8 weights here (and taken out again for a run with other ones)
+    _place_lora_weights(ctx, key, names["ltx.dit"], model.__dict__.setdefault("merge_state", {}))
     with ctx.memory.use(names["ltx.dit"], working_bytes=working):
         device, dtype = ctx.device, ctx.dtype
         read = lambda states: model.denoiser.preprocess_text_embeds(states.to(device, dtype))
@@ -460,6 +470,7 @@ def run(manifest, ctx) -> dict:
         step_hooks = hooks.stepper(before, after, sampling=ms, seed=manifest["seed"])
 
         def run_stage(shape, x, sig, sampler, stage_hooks, first_frame):
+            small = tuple(shape) != tuple(video_shape)
             """One pass of the sampler over the packed latent x, the picture at `shape`, the first frame held at `first_frame`."""
             cut = shape[1:].numel()
 
@@ -490,7 +501,7 @@ def run(manifest, ctx) -> dict:
                                    together=False)                # one side at a time: two video latents at once cost more room than time
             stage_hooks["video_of"] = lambda packed: (unpack(packed)[0], lambda v: pack(v, unpack(packed)[1]))
             hooks.state.video_of = stage_hooks["video_of"]
-            with torch.no_grad():
+            with torch.no_grad(), draft_stage(small and getattr(model.denoiser, "fp4_draft", False)):
                 x = hooks.wrap("loop", steppers.STEPPERS[sampler])(denoise, x, sig.to(device), stage_hooks)
             return unpack(x)
 

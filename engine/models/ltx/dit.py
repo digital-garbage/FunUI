@@ -415,6 +415,15 @@ class LTXAVModel(nn.Module):
             video, audio = self.caption_projection(video), self.audio_caption_projection(audio)
         return torch.cat((self.video_embeddings_connector(video), self.audio_embeddings_connector(audio)), dim=-1)
 
+    def block_layers(self, index: int) -> list:
+        """The projections of one block that the video passes through, which the loader's weight formats convert. The sound's own
+        layers stay as stored: they are small, so converting them gains nothing."""
+        block = f"transformer_blocks.{index}"
+        out = [f"{block}.{a}.{p}" for a in ("attn1", "attn2") for p in ("to_q", "to_k", "to_v", "to_out.0")]
+        out += [f"{block}.ff.net.0.proj", f"{block}.ff.net.2"]
+        out += [f"{block}.audio_to_video_attn.{p}" for p in ("to_q", "to_out.0")]          # the video's side of the two that join it
+        return out + [f"{block}.video_to_audio_attn.{p}" for p in ("to_k", "to_v")]        # picture and sound
+
     def _contexts(self, context, batch):
         video, audio = torch.split(context, [self.inner_dim, self.audio_inner_dim], dim=-1)
         return video.reshape(batch, -1, self.inner_dim), audio.reshape(batch, -1, self.audio_inner_dim)

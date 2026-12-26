@@ -7,6 +7,7 @@ imported only on the server.
 CONTRACT = 2
 FAMILY = "ltx"
 TITLE = "LTX 2"
+WEIGHTS = ("mxfp8", "int8", "int8_fp4", "fp8", "fp8_rot", "fp8_rot_fp4", "fp8_fast")
 TRAITS = ("video_file", "stages", "start_picture", "negative_prompt", "cfg")
 COMPONENTS = ("denoiser", "text_encoder", "text_projection", "video_vae", "audio_vae")
 # The projection from the text encoder's states to the denoiser's text: some encoder files and whole checkpoints carry it
@@ -21,4 +22,3 @@ BASELINE = {
                  "steps": 8, "sampler": "euler", "schedule": "ltx_distilled", "cfg": 1.0},
 }
 MODES = {}
-WEIGHTS = ()

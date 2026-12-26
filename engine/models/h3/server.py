@@ -104,11 +104,24 @@ WEIGHTS = ("stored",) + tuple(_DECLARED_WEIGHTS)
 DRAFT_RANK = 32                # the low-rank part beside the fp4 draft weights (SVDQuant uses 32)
 
 
+def block_count(denoiser) -> int:
+    return len(getattr(denoiser, "transformer_blocks", None) or denoiser.blocks)
+
+
+def block_layers(denoiser, index: int) -> list:
+    """The big projections of one block, which the weight formats convert. A denoiser laid out another way than H3's names its own."""
+    own = getattr(denoiser, "block_layers", None)
+    return own(index) if own else [f"blocks.{index}.{part}" for part in ("attn.qkv_proj", "attn.out_proj", "mlp.fc1", "mlp.fc2")]
+
+
+def middle_layers(denoiser) -> list:
+    return [n for i in range(MX_KEEP_FIRST, block_count(denoiser) - MX_KEEP_LAST) for n in block_layers(denoiser, i)]
+
+
 def mxfp8_denoiser(denoiser, device=None) -> str:
     from backend.quant import GGUFLinear, to_mxfp8
-    count = len(denoiser.blocks)
-    names = [f"blocks.{i}.{part}" for i in range(MX_KEEP_FIRST, count - MX_KEEP_LAST)
-             for part in ("attn.qkv_proj", "attn.out_proj", "mlp.fc1", "mlp.fc2")]
+    count = block_count(denoiser)
+    names = middle_layers(denoiser)
     packed = [denoiser.get_submodule(n) for n in names]
     packed = [m for m in packed if isinstance(m, GGUFLinear)]
     before = sum(m.weight.numel() for m in packed)
@@ -127,15 +140,14 @@ def mxfp8_denoiser(denoiser, device=None) -> str:
 def fp8_denoiser(denoiser) -> str:
     """The projections of the middle blocks kept as float8 (e4m3), half the memory of bf16, widened to the input's type at every use. The first
     and last blocks stay as stored (as for MXFP8, low-precision weights there spoil the sound), and a value past float8's range is held at its edge."""
-    count = len(denoiser.blocks)
+    count = block_count(denoiser)
     done = 0
-    for i in range(MX_KEEP_FIRST, count - MX_KEEP_LAST):
-        for part in ("attn.qkv_proj", "attn.out_proj", "mlp.fc1", "mlp.fc2"):
-            layer = denoiser.get_submodule(f"blocks.{i}.{part}")
-            if layer.weight.dtype in (torch.bfloat16, torch.float16, torch.float32):
-                limit = torch.finfo(torch.float8_e4m3fn).max
-                layer.weight = torch.nn.Parameter(layer.weight.detach().float().clamp(-limit, limit).to(torch.float8_e4m3fn), requires_grad=False)
-                done += 1
+    for name in middle_layers(denoiser):
+        layer = denoiser.get_submodule(name)
+        if layer.weight.dtype in (torch.bfloat16, torch.float16, torch.float32):
+            limit = torch.finfo(torch.float8_e4m3fn).max
+            layer.weight = torch.nn.Parameter(layer.weight.detach().float().clamp(-limit, limit).to(torch.float8_e4m3fn), requires_grad=False)
+            done += 1
     return (f"fp8: {done} layers in blocks {MX_KEEP_FIRST}-{count - MX_KEEP_LAST - 1} stored as float8 (e4m3)" if done
             else "fp8: nothing to convert (the file is already quantized, or has too few blocks); loaded as stored")
 
@@ -145,13 +157,12 @@ def fp8_rot_denoiser(denoiser, device=None, draft: bool = False, rotate: bool = 
     layers are already rotated and are re-cut to float8 from it). With `draft`, each also gets an fp4 copy plus a rank-32 bf16 part, used only
     in the small first stage of Two stages. The first and last blocks stay as stored, as in the MXFP8 recipe."""
     from backend.quant import layer_speeds, to_fp8_rot
-    count = len(denoiser.blocks)
+    count = block_count(denoiser)
     try:                                              # each format's real speed on this card, measured once at load on one middle layer
-        speeds = layer_speeds(denoiser.get_submodule(f"blocks.{count // 2}.mlp.fc1"), device) if device is not None and count > 6 else ""
+        speeds = layer_speeds(denoiser.get_submodule(block_layers(denoiser, count // 2)[-2]), device) if device is not None and count > 6 else ""
     except Exception as exc:                          # noqa: BLE001 -- the measurement is a note, never a failed load
         speeds = f"layer speed not measured ({type(exc).__name__})"
-    names = [f"blocks.{i}.{part}" for i in range(MX_KEEP_FIRST, count - MX_KEEP_LAST)
-             for part in ("attn.qkv_proj", "attn.out_proj", "mlp.fc1", "mlp.fc2")]
+    names = middle_layers(denoiser)
     done, left = to_fp8_rot(denoiser, names, 256 if rotate else 0, device=device, draft_rank=DRAFT_RANK if draft else 0)
     denoiser.fp4_draft = bool(draft and done)
     if not done:
@@ -225,7 +236,7 @@ def int8_denoiser(denoiser, device=None, lazy=False) -> str:
     """The attention and MLP projections of every block as int8 with rotation (the layout Comfy-Org ships H3 in); the timestep
     modulation, embeddings, output layers and the text refiner stay as they are."""
     from backend.quant import to_int8_rot
-    names = [f"blocks.{i}.{part}" for i in range(len(denoiser.blocks)) for part in ("attn.qkv_proj", "attn.out_proj", "mlp.fc1", "mlp.fc2")]
+    names = [n for i in range(block_count(denoiser)) for n in block_layers(denoiser, i)]
     done, left = to_int8_rot(denoiser, names, 256, device=device, lazy=lazy)
     if not done:
         return "int8: nothing to convert (the file is already quantized); loaded as stored"
@@ -238,19 +249,42 @@ def int8_fp4_denoiser(denoiser, device=None, lazy=False) -> str:
     from backend.quant import Int8RotLinear
     from backend.quant import LazyInt8Linear
     first = int8_denoiser(denoiser, device, lazy)
-    count, done = len(denoiser.blocks), 0
-    for i in range(MX_KEEP_FIRST, count - MX_KEEP_LAST):
-        for part in ("attn.qkv_proj", "attn.out_proj", "mlp.fc1", "mlp.fc2"):
-            layer = denoiser.get_submodule(f"blocks.{i}.{part}")
-            if isinstance(layer, LazyInt8Linear) and layer.in_features % 16 == 0:
-                layer.draft_wanted = True                      # made with the weight, once the changes are known
-                done += 1
-            elif isinstance(layer, Int8RotLinear) and layer.in_features % 16 == 0:
-                layer.add_fp4_draft(device)
-                done += 1
+    count, done = block_count(denoiser), 0
+    for name in middle_layers(denoiser):
+        layer = denoiser.get_submodule(name)
+        if isinstance(layer, LazyInt8Linear) and layer.in_features % 16 == 0:
+            layer.draft_wanted = True                          # made with the weight, once the changes are known
+            done += 1
+        elif isinstance(layer, Int8RotLinear) and layer.in_features % 16 == 0:
+            layer.add_fp4_draft(device)
+            done += 1
     denoiser.fp4_draft = bool(done)
     return (f"{first}; {done} layers in blocks {MX_KEEP_FIRST}-{count - MX_KEEP_LAST - 1} also hold a plain fp4 copy, used only in the "
             "first stage of Two stages")
+
+
+def convert_weights(denoiser, weights: str, device=None, lazy: bool = False) -> str:
+    """The loader's weight format put on a denoiser. -> what was done, in words. `lazy`: int8 layers are made later, once the run knows
+    the changes to fold into them."""
+    return (mxfp8_denoiser(denoiser, device) if weights == "mxfp8"
+            else int8_denoiser(denoiser, device, lazy) if weights == "int8"
+            else int8_fp4_denoiser(denoiser, device, lazy) if weights == "int8_fp4"
+            else fp8_denoiser(denoiser) if weights == "fp8"
+            else fp8_rot_denoiser(denoiser, device, draft=weights == "fp8_rot_fp4") if weights.startswith("fp8_rot")
+            else fp8_rot_denoiser(denoiser, device, rotate=False) if weights == "fp8_fast" else "")
+
+
+def slow_weights(weights: str, device) -> list:
+    """What to say for a format this card has no fast kernels for. It still runs, on the plain path: said, never refused."""
+    from backend.quant import fp4_fast, fp8_rot_fast, mxfp8_fast
+    slow = []
+    if (weights.startswith("fp8_rot") or weights == "fp8_fast") and not fp8_rot_fast(device):
+        slow.append(f"{weights} weights have fast kernels only on NVIDIA Blackwell cards; on {device} they run on the plain path, which is slower")
+    if weights in ("fp8_rot_fp4", "int8_fp4") and not fp4_fast(device):
+        slow.append("the fp4 first stage has fast kernels only on NVIDIA Blackwell cards with the kernel package installed; here it runs on the plain path, which is slower")
+    if weights == "mxfp8" and not mxfp8_fast(device):
+        slow.append(f"mxfp8 weights have fast kernels only on NVIDIA Blackwell cards; on {device} they run on the plain path, which is slower")
+    return slow
 
 
 class H3:
@@ -266,12 +300,7 @@ class H3:
         self.tokenizer = H3Tokenizer()
         self.denoiser = load_denoiser(files["denoiser"], dtype)
         check()
-        self.weights_note = (mxfp8_denoiser(self.denoiser, device) if weights == "mxfp8"
-                             else int8_denoiser(self.denoiser, device, lazy=True) if weights == "int8"
-                             else int8_fp4_denoiser(self.denoiser, device, lazy=True) if weights == "int8_fp4"
-                             else fp8_denoiser(self.denoiser) if weights == "fp8"
-                             else fp8_rot_denoiser(self.denoiser, device, draft=weights == "fp8_rot_fp4") if weights.startswith("fp8_rot")
-                             else fp8_rot_denoiser(self.denoiser, device, rotate=False) if weights == "fp8_fast" else "")
+        self.weights_note = convert_weights(self.denoiser, weights, device, lazy=True)
         check()
         # the video decoder works in float32 on a CPU and fp16 on a GPU, as ComfyUI picks
         self.video_vae, self.video_info = load_video_vae(
@@ -1007,16 +1036,7 @@ def _run(manifest, ctx) -> dict:
     weights = manifest["model"].get("weights", "stored")
     if weights not in WEIGHTS:
         raise ValueError(f"MiniMax H3 weights are {' or '.join(WEIGHTS)}; {weights!r} is not one of them.")
-    # A format this card has no fast kernels for still runs, on the plain (slower) path: it is said, never refused.
-    from backend.quant import fp4_fast, fp8_rot_fast, mxfp8_fast
-    slow = []
-    if (weights.startswith("fp8_rot") or weights == "fp8_fast") and not fp8_rot_fast(ctx.device):
-        slow.append(f"{weights} weights have fast kernels only on NVIDIA Blackwell cards; on {ctx.device} they run on the plain path, which is slower")
-    if weights in ("fp8_rot_fp4", "int8_fp4") and not fp4_fast(ctx.device):
-        slow.append("the fp4 first stage has fast kernels only on NVIDIA Blackwell cards with the kernel package installed; here it runs on the plain path, which is slower")
-    if weights == "mxfp8" and not mxfp8_fast(ctx.device):
-        slow.append(f"mxfp8 weights have fast kernels only on NVIDIA Blackwell cards; on {ctx.device} they run on the plain path, which is slower")
-    for line in slow:
+    for line in slow_weights(weights, ctx.device):
         ctx.note("MiniMax H3", line)
     shas = {part: files[part]["sha256"] for part in ("denoiser", "text_encoder", "video_vae", "audio_vae")}
     key = ("h3", tuple(sorted(shas.items())), str(ctx.dtype), weights)
