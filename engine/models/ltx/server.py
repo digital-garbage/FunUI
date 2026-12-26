@@ -1,4 +1,4 @@
-"""Server side of LTX 2.3: read the model files, encode the prompt, denoise video and sound together, decode.
+"""Server side of LTX 2.3 and 2.5: read the model files, encode the prompt, denoise video and sound together, decode.
 
 Weights are memory-mapped and every layer casts them to what it computes in, so bf16, the scaled and int8 layouts of
 released files, and plain fp32 all run without a converted copy.
@@ -91,15 +91,32 @@ def load_denoiser(path):
 def load_text_encoder(path):
     """(Gemma, tokenizer)."""
     sd = weights.mapped(path)
-    piece = sd.pop("spiece_model", None)
-    if piece is None or "model.embed_tokens.weight" not in sd:
-        raise ValueError(f"{Path(path).name} is not a Gemma 3 text encoder file with its tokenizer inside.")
+    carried = {3: sd.pop("spiece_model", None), 4: sd.pop("tokenizer_json", None)}
+    name = Path(path).name
+    if "model.embed_tokens.weight" not in sd:
+        raise ValueError(f"{name} is not a Gemma text encoder file.")
     sd = {k: v for k, v in sd.items() if k.startswith("model.")}
     config = te.config_from_state_dict(sd)
+    packed = carried[config.version]
+    if packed is None:
+        raise ValueError(f"{name} has no tokenizer inside; LTX needs the Gemma {config.version} file that carries it.")
     with torch.device("meta"):
         model = te.Gemma(config)
     model = _assign(model, install_quantized(model, sd, device="meta", full_precision=True), "text encoder", path)
-    return model, te.Tokenizer(piece.numpy().tobytes())
+    tokenizer = te.Tokenizer if config.version == 3 else te.JsonTokenizer
+    return model, tokenizer(packed.numpy().tobytes())
+
+
+def check_reader(denoiser_path, version: int) -> None:
+    """Both Gemmas give states of the same size, so a wrong pair would load and paint nonsense."""
+    _, meta = weights.header(denoiser_path)
+    model = str((meta or {}).get("model_version") or "")
+    if not model.startswith("2."):
+        return                                               # a converted file that does not say which it is
+    wanted = 4 if model >= "2.5" else 3
+    if version != wanted:
+        raise ValueError(f"{Path(denoiser_path).name} is LTX {model}, which reads Gemma {wanted}; "
+                         f"the picked text encoder is Gemma {version}. Pick the matching one in Settings > Models & Pipeline.")
 
 
 def load_projection(path, width_in: int, hidden: int):
@@ -143,6 +160,7 @@ class LTX:
         self.text_encoder, self.tokenizer = load_text_encoder(files["text_encoder"])
         check()
         c = self.text_encoder.config
+        check_reader(files["denoiser"], c.version)
         self.projection = load_projection(projection, c.hidden_size * (c.num_hidden_layers + 1), c.hidden_size)
         self.denoiser = load_denoiser(files["denoiser"])
         check()

@@ -30,8 +30,10 @@ def _ltx(names: set, kind: str) -> List[str]:
         out.append("denoiser")
     if kind in ("text_encoder", "denoiser", "checkpoint") and "text_embedding_projection.video_aggregate_embed.weight" in names:
         out.append("text_projection")
-    # Gemma 3: the H3 text encoder has no norm before its feed-forward layers
-    if kind == "text_encoder" and "model.layers.0.pre_feedforward_layernorm.weight" in names and "spiece_model" in names:
+    # Gemma 3 or 4 with its tokenizer: the H3 text encoder has no norm before its feed-forward layers
+    gemma4 = "tokenizer_json" in names and "model.layers.0.layer_scalar" in names \
+        and "model.layers.0.per_layer_input_gate.weight" not in names
+    if kind == "text_encoder" and "model.layers.0.pre_feedforward_layernorm.weight" in names and ("spiece_model" in names or gemma4):
         out.append("text_encoder")
     if kind in ("vae", "checkpoint") and has("per_channel_statistics.mean-of-means", "vae.") and has("decoder.conv_in.conv.weight", "vae."):
         out.append("video_vae")

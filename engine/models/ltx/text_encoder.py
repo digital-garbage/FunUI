@@ -1,9 +1,10 @@
-"""LTX 2.3's text reader: Gemma 3 12B (text only) and the projection that turns all its hidden states into the text the
-denoiser reads, in plain torch.
+"""LTX's text readers: Gemma 3 12B (LTX 2.3) or Gemma 4 12B (LTX 2.5), text only, and the projection that turns all
+their hidden states into the text the denoiser reads, in plain torch.
 
-Ported from ComfyUI (GPL-3.0), comfy/text_encoders/llama.py and lt.py. The Gemma weights keep the names of the released
-text encoder file ("model.layers.N..."), which also carries the tokenizer as a "spiece_model" tensor; the projection is in
-the LTX checkpoint ("text_embedding_projection.").
+Ported from ComfyUI (GPL-3.0), comfy/text_encoders/llama.py, gemma4.py and lt.py. The Gemma weights keep the names of the
+released text encoder files ("model.layers.N..."), which also carry the tokenizer as a tensor ("spiece_model" for Gemma 3,
+"tokenizer_json" for Gemma 4). The projection ("text_embedding_projection.") is in that file, in the LTX checkpoint or on
+its own.
 
 The prompt is read as written, after a start token, with no chat template.
 """
@@ -15,7 +16,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-__all__ = ["GemmaConfig", "Gemma", "TextProjection", "Tokenizer", "config_from_state_dict", "encode"]
+__all__ = ["GemmaConfig", "Gemma", "TextProjection", "Tokenizer", "JsonTokenizer", "config_from_state_dict", "encode"]
 
 BOS = 2
 END_OF_TURN, IMAGE_TOKEN = 106, 262144
@@ -31,10 +32,13 @@ class GemmaConfig:
     num_key_value_heads: int = 8
     head_dim: int = 256
     window: int = 1024             # five layers in six see only this many tokens back; the sixth sees everything
+    version: int = 3
+    global_head_dim: int = 512     # Gemma 4 only: its sixth layers have wider and fewer heads
+    global_key_value_heads: int = 1
 
 
 def config_from_state_dict(state):
-    """Sizes from the tensors (or their shapes) of a Gemma 3 text model."""
+    """Sizes from the tensors (or their shapes) of a Gemma 3 or Gemma 4 12B text model."""
     def shape(key):
         value = state[key]
         return tuple(getattr(value, "shape", value))
@@ -43,13 +47,22 @@ def config_from_state_dict(state):
     while f"model.layers.{layers}.input_layernorm.weight" in state:
         layers += 1
     if "model.layers.0.pre_feedforward_layernorm.weight" not in state or "model.layers.0.self_attn.q_norm.weight" not in state:
-        raise ValueError("This text encoder is not Gemma 3.")
+        raise ValueError("This text encoder is neither Gemma 3 nor Gemma 4.")
     vocab, hidden = shape("model.embed_tokens.weight")
     head_dim = shape("model.layers.0.self_attn.q_norm.weight")[0]
+    extra = {}
+    if "model.layers.0.layer_scalar" in state:
+        extra["version"] = 4
+        if "model.layers.0.per_layer_input_gate.weight" in state:
+            raise ValueError("LTX needs the 12B Gemma 4; this is one of the small Gemma 4 models.")
+        if layers > 5:
+            wide = shape("model.layers.5.self_attn.q_norm.weight")[0]
+            extra.update(global_head_dim=wide,
+                         global_key_value_heads=shape("model.layers.5.self_attn.k_proj.weight")[0] // wide)
     return GemmaConfig(vocab_size=vocab, hidden_size=hidden, num_hidden_layers=layers, head_dim=head_dim,
                        intermediate_size=shape("model.layers.0.mlp.gate_proj.weight")[0],
                        num_attention_heads=shape("model.layers.0.self_attn.q_proj.weight")[0] // head_dim,
-                       num_key_value_heads=shape("model.layers.0.self_attn.k_proj.weight")[0] // head_dim)
+                       num_key_value_heads=shape("model.layers.0.self_attn.k_proj.weight")[0] // head_dim, **extra)
 
 
 class Linear(nn.Linear):
@@ -62,18 +75,23 @@ class Linear(nn.Linear):
 
 
 class RMSNorm(nn.Module):
-    """Gemma 3 stores its norm weights as the difference from one."""
+    """Gemma 3 stores its norm weights as the difference from one, Gemma 4 as they are."""
 
-    def __init__(self, dim, **kw):
+    def __init__(self, dim, offset=1.0, **kw):
         super().__init__()
         self.weight = nn.Parameter(torch.empty(dim, **kw))
+        self.offset = offset
 
     def forward(self, x):
-        return F.rms_norm(x, (x.shape[-1],), self.weight.to(x) + 1.0, 1e-6)
+        return F.rms_norm(x, (x.shape[-1],), self.weight.to(x) + self.offset, 1e-6)
 
 
-def _rope(positions, head_dim, theta, scale):
-    inverse = 1.0 / (theta ** (torch.arange(0, head_dim, 2, device=positions.device).float() / head_dim)) / scale
+def _rope(positions, head_dim, theta, scale=1.0, turning=None):
+    """`turning`: how many of the head_dim / 2 pairs rotate at all (all of them when not said)."""
+    steps = torch.arange(0, head_dim, 2, device=positions.device).float()
+    inverse = 1.0 / (theta ** (steps / head_dim)) / scale
+    if turning is not None:
+        inverse[turning:] = 0.0
     angles = positions[:, None].float() * inverse[None]
     return angles.cos(), angles.sin()
 
@@ -86,24 +104,33 @@ def _rotate(x, tables):
 
 
 class Attention(nn.Module):
-    def __init__(self, c, **kw):
+    def __init__(self, c, sees_all, **kw):
         super().__init__()
-        self.heads, self.kv_heads, self.head_dim = c.num_attention_heads, c.num_key_value_heads, c.head_dim
-        self.q_proj = Linear(c.hidden_size, self.heads * c.head_dim, bias=False, **kw)
-        self.k_proj = Linear(c.hidden_size, self.kv_heads * c.head_dim, bias=False, **kw)
-        self.v_proj = Linear(c.hidden_size, self.kv_heads * c.head_dim, bias=False, **kw)
-        self.o_proj = Linear(self.heads * c.head_dim, c.hidden_size, bias=False, **kw)
-        self.q_norm = RMSNorm(c.head_dim, **kw)
-        self.k_norm = RMSNorm(c.head_dim, **kw)
+        wide = c.version == 4 and sees_all                  # these layers also reuse their keys as values
+        self.heads = c.num_attention_heads
+        self.kv_heads = c.global_key_value_heads if wide else c.num_key_value_heads
+        self.head_dim = c.global_head_dim if wide else c.head_dim
+        self.norm_values = c.version == 4
+        offset = 1.0 if c.version == 3 else 0.0
+        self.q_proj = Linear(c.hidden_size, self.heads * self.head_dim, bias=False, **kw)
+        self.k_proj = Linear(c.hidden_size, self.kv_heads * self.head_dim, bias=False, **kw)
+        self.v_proj = None if wide else Linear(c.hidden_size, self.kv_heads * self.head_dim, bias=False, **kw)
+        self.o_proj = Linear(self.heads * self.head_dim, c.hidden_size, bias=False, **kw)
+        self.q_norm = RMSNorm(self.head_dim, offset, **kw)
+        self.k_norm = RMSNorm(self.head_dim, offset, **kw)
 
     def forward(self, x, tables, mask):
         b, s, _ = x.shape
         q = self.q_norm(self.q_proj(x).view(b, s, self.heads, self.head_dim).transpose(1, 2))
-        k = self.k_norm(self.k_proj(x).view(b, s, self.kv_heads, self.head_dim).transpose(1, 2))
-        v = self.v_proj(x).view(b, s, self.kv_heads, self.head_dim).transpose(1, 2)
+        keys = self.k_proj(x).view(b, s, self.kv_heads, self.head_dim).transpose(1, 2)
+        k = self.k_norm(keys)
+        v = keys if self.v_proj is None else self.v_proj(x).view(b, s, self.kv_heads, self.head_dim).transpose(1, 2)
+        if self.norm_values:
+            v = F.rms_norm(v, (self.head_dim,), eps=1e-6)
         q, k = _rotate(q, tables), _rotate(k, tables)
         k, v = (t.repeat_interleave(self.heads // self.kv_heads, dim=1) for t in (k, v))
-        out = F.scaled_dot_product_attention(q, k, v, attn_mask=mask)
+        out = F.scaled_dot_product_attention(q, k, v, attn_mask=mask,
+                                             scale=1.0 if self.norm_values else None)   # Gemma 4 scales nothing
         return self.o_proj(out.transpose(1, 2).reshape(b, s, -1))
 
 
@@ -119,26 +146,32 @@ class MLP(nn.Module):
 
 
 class Layer(nn.Module):
-    def __init__(self, c, **kw):
+    def __init__(self, c, sees_all, **kw):
         super().__init__()
-        self.self_attn = Attention(c, **kw)
+        offset = 1.0 if c.version == 3 else 0.0
+        self.self_attn = Attention(c, sees_all, **kw)
         self.mlp = MLP(c, **kw)
-        self.input_layernorm = RMSNorm(c.hidden_size, **kw)
-        self.post_attention_layernorm = RMSNorm(c.hidden_size, **kw)
-        self.pre_feedforward_layernorm = RMSNorm(c.hidden_size, **kw)
-        self.post_feedforward_layernorm = RMSNorm(c.hidden_size, **kw)
+        self.input_layernorm = RMSNorm(c.hidden_size, offset, **kw)
+        self.post_attention_layernorm = RMSNorm(c.hidden_size, offset, **kw)
+        self.pre_feedforward_layernorm = RMSNorm(c.hidden_size, offset, **kw)
+        self.post_feedforward_layernorm = RMSNorm(c.hidden_size, offset, **kw)
+        if c.version == 4:
+            self.register_buffer("layer_scalar", torch.empty(1, **kw))
+        else:
+            self.layer_scalar = None
 
     def forward(self, x, tables, mask):
         x = x + self.post_attention_layernorm(self.self_attn(self.input_layernorm(x), tables, mask))
-        return x + self.post_feedforward_layernorm(self.mlp(self.pre_feedforward_layernorm(x)))
+        x = x + self.post_feedforward_layernorm(self.mlp(self.pre_feedforward_layernorm(x)))
+        return x if self.layer_scalar is None else x * self.layer_scalar.to(x)
 
 
 class _Body(nn.Module):
     def __init__(self, c, **kw):
         super().__init__()
         self.embed_tokens = nn.Embedding(c.vocab_size, c.hidden_size, **kw)
-        self.layers = nn.ModuleList([Layer(c, **kw) for _ in range(c.num_hidden_layers)])
-        self.norm = RMSNorm(c.hidden_size, **kw)
+        self.layers = nn.ModuleList([Layer(c, i % 6 == 5, **kw) for i in range(c.num_hidden_layers)])
+        self.norm = RMSNorm(c.hidden_size, 1.0 if c.version == 3 else 0.0, **kw)
 
 
 class Gemma(nn.Module):
@@ -156,8 +189,11 @@ class Gemma(nn.Module):
         x = F.embedding(ids[None], weight).to(compute) * c.hidden_size ** 0.5
         s = ids.shape[0]
         positions = torch.arange(s, device=ids.device)
-        every = _rope(positions, c.head_dim, 1000000.0, 8.0)
-        near = _rope(positions, c.head_dim, 10000.0, 1.0)
+        if c.version == 3:
+            every = _rope(positions, c.head_dim, 1000000.0, 8.0)
+        else:
+            every = _rope(positions, c.global_head_dim, 1000000.0, turning=c.global_head_dim // 8)
+        near = _rope(positions, c.head_dim, 10000.0)
         causal = torch.ones(s, s, dtype=torch.bool, device=ids.device).tril()
         windowed = causal & ~torch.ones_like(causal).tril(-c.window)
         for i, layer in enumerate(body.layers):
@@ -186,7 +222,7 @@ class TextProjection(nn.Module):
 
 
 class Tokenizer:
-    """The sentencepiece model that travels inside the text encoder file."""
+    """Gemma 3's: the sentencepiece model that travels inside the text encoder file."""
 
     def __init__(self, model_bytes):
         import sentencepiece
@@ -206,6 +242,18 @@ class Tokenizer:
             ids.append(special[found[1]])
             rest = rest[found[0] + len(found[1]):]
         return ids
+
+
+class JsonTokenizer:
+    """Gemma 4's: the tokenizer.json that travels inside the text encoder file."""
+
+    def __init__(self, json_bytes):
+        import tokenizers
+
+        self.inner = tokenizers.Tokenizer.from_str(bytes(json_bytes).decode("utf-8"))
+
+    def __call__(self, text):
+        return [BOS] + self.inner.encode(text, add_special_tokens=False).ids
 
 
 @torch.no_grad()

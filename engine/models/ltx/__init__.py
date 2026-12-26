@@ -1,4 +1,4 @@
-"""LTX 2.3: text or a first picture to video with sound, natively (ported from ComfyUI's support for it).
+"""LTX 2.3 and 2.5: text or a first picture to video with sound, natively (ported from ComfyUI's support for it).
 
 The declaration below is all the client and the plan compiler read; the weights and the run itself live in `server.py`,
 imported only on the server.
@@ -6,7 +6,7 @@ imported only on the server.
 
 CONTRACT = 2
 FAMILY = "ltx"
-TITLE = "LTX 2.3"
+TITLE = "LTX 2"
 TRAITS = ("video_file", "start_picture", "negative_prompt", "cfg")
 COMPONENTS = ("denoiser", "text_encoder", "text_projection", "video_vae", "audio_vae")
 # The projection from the text encoder's states to the denoiser's text: some encoder files and whole checkpoints carry it

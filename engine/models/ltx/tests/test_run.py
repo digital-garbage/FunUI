@@ -264,3 +264,58 @@ def test_the_picked_fit_shapes_the_first_frame_that_is_sent(made, tmp_path, monk
     form = stations.describe(stations.START, caps, "ltx")
     assert [w["name"] for w in form["widgets"]] == ["media_id", "fit"]
     assert any(w["name"] == "cfg" for w in stations.describe(stations.SAMPLING, caps, "ltx")["widgets"])
+
+
+GEMMA4 = te.GemmaConfig(version=4, vocab_size=64, hidden_size=16, intermediate_size=24, num_hidden_layers=7, num_attention_heads=2,
+                        num_key_value_heads=1, head_dim=8, global_head_dim=16)
+
+
+def tokenizer_json():
+    tokenizers = pytest.importorskip("tokenizers")
+    inner = tokenizers.Tokenizer(tokenizers.models.WordLevel({"[UNK]": 3, "a": 4, "red": 5, "fox": 6}, unk_token="[UNK]"))
+    inner.pre_tokenizer = tokenizers.pre_tokenizers.Whitespace()
+    return torch.tensor(list(inner.to_str().encode("utf-8")), dtype=torch.uint8)
+
+
+@pytest.fixture(scope="module")
+def made25(made, tmp_path_factory):
+    """An LTX 2.5 download: its Gemma 4 file carries the tokenizer and the projection."""
+    root = tmp_path_factory.mktemp("ltx25")
+    for folder in ("diffusion_models", "text_encoders", "vae"):
+        (root / "models" / folder).mkdir(parents=True)
+    models = root / "models"
+    old = made[0].library.own
+    for name in ("ltx_video_vae.safetensors", "ltx_audio_vae.safetensors"):
+        shutil.copy(old / "vae" / name, models / "vae" / name)
+    save_file(random_state(dit.LTXAVModel(**TRANSFORMER, num_layers=2), 0, "model.diffusion_model."),
+              models / "diffusion_models" / "ltx25_dit.safetensors",
+              metadata={"config": json.dumps({"transformer": TRANSFORMER}), "model_version": "2.5.0"})
+    gemma = random_state(te.Gemma(GEMMA4), 5)
+    gemma["tokenizer_json"] = tokenizer_json()
+    width = GEMMA4.hidden_size * (GEMMA4.num_hidden_layers + 1)
+    gemma.update(random_state(te.TextProjection(width, 32, 16, hidden_size=16), 6, "text_embedding_projection."))
+    save_file(gemma, models / "text_encoders" / "gemma4.safetensors")
+    library = Library(models, root / "state", guess_comfy=False)
+    library.scan()
+    library.hash_all()
+    assets = Assets(root / "assets")
+    runner = Runner(library, assets, device="cpu")
+    caps = dict(made[2], models=library.listing())
+    return runner, assets, caps
+
+
+def test_ltx_25_runs_with_one_text_file(made25):
+    fits = {m["name"]: m.get("fits") for m in made25[2]["models"]}
+    assert sorted(fits["gemma4.safetensors"]) == ["ltx:text_encoder", "ltx:text_projection"]
+    manifest = request(made25[2])
+    assert manifest["model"]["files"]["text_encoder"]["name"] == "gemma4.safetensors"
+    frames, _, _, control = run(made25, manifest)
+    assert frames.shape == (17, 64, 96, 3) and control.steps[-1] == (3, 3)
+
+
+def test_the_two_generations_of_text_encoder_are_not_mixed(made, made25, tmp_path):
+    reader = made25[0].library.own / "diffusion_models" / "ltx25_dit.safetensors"
+    with pytest.raises(ValueError, match="reads Gemma 4"):
+        server.check_reader(reader, 3)
+    server.check_reader(reader, 4)
+    server.check_reader(made[0].library.own / "diffusion_models" / "ltx_dit.safetensors", 3)     # says nothing: let through
