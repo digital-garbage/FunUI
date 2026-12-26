@@ -417,3 +417,28 @@ def test_an_upscaler_that_is_not_ltx_is_left_out_and_said(made, monkeypatch):
     seen, job, _ = two_stages(made, monkeypatch, caps={**made[2], "models": runner.library.listing()}, resize="upscaler",
                               upscaler=listed["sha256"])
     assert any("not an LTX latent upscaler" in n for n in job.notes) and len(seen) == 3
+
+
+def test_the_decode_is_cut_only_as_much_as_the_room_asks():
+    sizes, one = (16, 22, 40), 340
+    whole = 121 * 704 * 1280 * one
+    assert server._fit_tile(sizes, whole, one) is None
+    a_bit_short = server._fit_tile(sizes, whole * 0.9, one)
+    assert a_bit_short[0] == 16 and sum(a < b for a, b in zip(a_bit_short, sizes)) == 1       # one cut, not three
+    assert server._fit_tile(sizes, 1, one) == (6, 8, 8)
+    assert server._fit_tile((2, 4, 4), 1, one) == (2, 4, 4)
+
+
+def test_a_decode_that_runs_out_of_room_is_done_in_pieces(made, monkeypatch):
+    real = VideoVAE.decode
+    failed = []
+
+    def once(self, latent):
+        if not failed:
+            failed.append(1)
+            raise torch.OutOfMemoryError("full")
+        return real(self, latent)
+
+    monkeypatch.setattr(VideoVAE, "decode", once)
+    frames, _seconds, job, _c = run(made, request(made[2]))
+    assert frames.shape == (17, 64, 96, 3) and any("decoding it in pieces" in n for n in job.notes)

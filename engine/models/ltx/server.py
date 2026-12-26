@@ -241,20 +241,40 @@ def _decode_tile(latent, device, bytes_per_pixel) -> tuple:
     """The latent tile (frames, rows, columns) that the card has room to decode, or None for all at once."""
     if device.type != "cuda":
         return None
+    torch.cuda.empty_cache()                  # what sampling left in PyTorch's cache is room too, though the card counts it as used
     free, _total = torch.cuda.mem_get_info(device)
-    _b, _c, t, h, w = latent.shape
-    tile = [t, h, w]
+    return _fit_tile(latent.shape[2:], free * 0.8, bytes_per_pixel * latent.element_size() / 2)
 
-    def room(x):
+
+def _fit_tile(sizes, room, bytes_per_pixel) -> tuple:
+    """The biggest tile of a latent of `sizes` that decodes within `room` bytes (None: all of it does). Every cut costs time, because
+    neighbouring tiles overlap, so one axis is shortened a step at a time and no further than needed."""
+    def need(x):
         return (8 * x[0] - 7) * x[1] * x[2] * 1024 * bytes_per_pixel
 
-    if room(tile) <= free * 0.8:
+    tile = list(sizes)
+    if need(tile) <= room:
         return None
-    for limit in ((16, 16, 16), (10, 16, 16), (8, 12, 12), (6, 8, 8)):
-        tile = [min(a, b) for a, b in zip((t, h, w), limit)]
-        if room(tile) <= free * 0.8:
-            break
+    floor = [min(s, f) for s, f in zip(sizes, (6, 8, 8))]
+    while need(tile) > room and tile != floor:
+        axis = max((a for a in range(3) if tile[a] > floor[a]), key=lambda a: tile[a] / floor[a])
+        tile[axis] -= 1
     return tuple(tile)
+
+
+def _decode_video(vae, latent, device, check, note) -> torch.Tensor:
+    """The pictures, decoded whole when the card has room and in overlapping pieces when not."""
+    tile = _decode_tile(latent, device, vae.decode_bytes_per_pixel)
+    if tile is None:
+        try:
+            return vae.decode(latent).float().cpu()
+        except torch.OutOfMemoryError:
+            note("the card ran out of room decoding the video in one piece: decoding it in pieces")
+        torch.cuda.empty_cache()              # outside the handler, so the failed try's tensors are gone
+        tile = tuple(min(s, t) for s, t in zip(latent.shape[2:], (10, 16, 16)))
+    else:
+        note(f"not enough room to decode the video in one piece: decoded in pieces of latent {'x'.join(map(str, tile))}")
+    return decode_tiled(vae, latent, tile=tile, check=check)
 
 
 def pack(video, audio):
@@ -499,10 +519,8 @@ def run(manifest, ctx) -> dict:
     ctx.join("decode", model=model)
     with ctx.memory.use(names["ltx.vae"]):
         latent = video.to(ctx.device, ctx.dtype)
-        tile = _decode_tile(latent, ctx.device, model.video_vae.decode_bytes_per_pixel)
         with torch.no_grad():
-            decoded = (model.video_vae.decode(latent).float().cpu() if tile is None
-                       else decode_tiled(model.video_vae, latent, tile=tile, check=ctx.check_cancel))
+            decoded = _decode_video(model.video_vae, latent, ctx.device, ctx.check_cancel, lambda text: ctx.note("LTX", text))
     frames_out = ((decoded[0].movedim(0, -1) + 1) / 2).clamp(0, 1)
     with ctx.memory.use(names["ltx.audio"]):
         with torch.no_grad():

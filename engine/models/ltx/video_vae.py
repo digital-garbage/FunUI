@@ -218,8 +218,9 @@ class VideoVAE(nn.Module):
         padding = encoder.get("spatial_padding_mode", "zeros")
         patch = encoder.get("patch_size", 4)
         self.encoder = Encoder(blocks, base, patch, padding, **kw)
-        # What one output pixel and frame needs in the decoder, roughly; the run cuts the clip into tiles by it.
-        self.decode_bytes_per_pixel = 500 if diffusion else 1500
+        # What one output pixel and frame needs on the card in bf16; the run cuts the clip into tiles only when the whole does not
+        # fit. The released layouts trace to about 280 (2.5) and 96 (2.3); the rest is room for the kernels' own scratch.
+        self.decode_bytes_per_pixel = 340 if diffusion else 150
         if diffusion:
             self.decoder = DiffusionDecoder(config["decoder"], LATENT_CHANNELS, **kw)
         else:
