@@ -181,13 +181,14 @@ class Gemma(nn.Module):
         self.model = _Body(config, dtype=dtype, device=device)
 
     def hidden_states(self, ids, dtype=None):
-        """ids [S] -> an iterator over the hidden states [1, S, hidden]: the embeddings, each layer's output but the
+        """ids [S] or [B, S] -> an iterator over the hidden states [B, S, hidden]: the embeddings, each layer's output but the
         last as it is, and the last one normalized. One at a time, so that all 49 need not be held at once."""
         c, body = self.config, self.model
         weight = body.embed_tokens.weight
         compute = dtype or (weight.dtype if weight.dtype in (torch.float32, torch.bfloat16) else torch.float32)
-        x = F.embedding(ids[None], weight).to(compute) * c.hidden_size ** 0.5
-        s = ids.shape[0]
+        ids = ids if ids.dim() == 2 else ids[None]
+        x = F.embedding(ids, weight).to(compute) * c.hidden_size ** 0.5
+        s = ids.shape[1]
         positions = torch.arange(s, device=ids.device)
         if c.version == 3:
             every = _rope(positions, c.head_dim, 1000000.0, 8.0)

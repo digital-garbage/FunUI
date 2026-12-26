@@ -42,7 +42,7 @@ def sample(run):
 
     def attention(call, q, k, v, info):
         nonlocal failed
-        if info.get("block_index") == BLOCK and not (seen or failed or state.probing) and state.steps > 0 and state.step == state.steps // 2:
+        if info.get("layout") is not None and info.get("block_index") == BLOCK and not (seen or failed or state.probing) and state.steps > 0 and state.step == state.steps // 2:
             try:
                 look(q, k, v, info.get("layout"))
             except Exception as exc:                     # noqa: BLE001 -- the clip is worth more than the measurement

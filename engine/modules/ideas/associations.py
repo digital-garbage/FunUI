@@ -66,12 +66,23 @@ def _batches(ids):
 
 def _read(encoder, ids, taps):
     """Token lists -> the reader's states [n, taps, longest, C] on its device. The reader looks back only, so filling up at the end changes nothing."""
+    if hasattr(encoder, "read"):                                             # a reader that does its own reading
+        return encoder.read(ids, taps)[0]
     embed = encoder.model.embed_tokens
     device, longest = embed.weight.device, max(map(len, ids))
     dtype = torch.bfloat16 if device.type == "cuda" and encoder.compute_dtype == torch.float32 else encoder.compute_dtype      # ideas are kept in bf16 anyway
     filled = torch.tensor([row + [0] * (longest - len(row)) for row in ids], dtype=torch.long, device=device)
     x = embed(filled, out_dtype=dtype)
     return encoder.model(x, torch.arange(longest, device=device).unsqueeze(0), None, None, taps)[1]
+
+
+def _read_rows(encoder, ids, taps):
+    """-> (the states as _read gives them, [n, longest, W]: the rows of each as the video model takes them). Some readers hand over their
+    last layer as it is; others make the rows from all their layers."""
+    if hasattr(encoder, "read"):
+        return encoder.read(ids, taps, rows=True)
+    got = _read(encoder, ids, taps)
+    return got, got[:, -1]
 
 
 def _taps(encoder):
@@ -116,11 +127,11 @@ class Memory:
         """Phrases read behind the words of their kind. -> their own states for the video model, and [taps, phrases, C] to compare with."""
         rows, middle = [None] * len(ids), [None] * len(ids)
         for part in _batches(ids):
-            got = _read(encoder, [ids[i] for i in part], self.taps)
+            got, made = _read_rows(encoder, [ids[i] for i in part], self.taps)
             for j, i in enumerate(part):
                 a = len(self.lead[kinds[i]])
                 own = got[j, :, a:a + len(words[i])]
-                rows[i] = own[-1].to(torch.bfloat16).cpu()
+                rows[i] = made[j, a:a + len(words[i])].to(torch.bfloat16).cpu()
                 middle[i] = own.float().mean(1).cpu()
         return rows, torch.stack(middle, 1)
 
@@ -133,7 +144,7 @@ class Memory:
                 ids += tokenizer.encode_text(" Then" if self.names[actions[n - 1]].endswith(".") else ", then")
             ids += tokenizer.encode_text(" " + self.names[i])
             ends.append((begin, len(ids)))
-        got = _read(encoder, [ids], self.taps)[0, -1]
+        got = _read_rows(encoder, [ids], self.taps)[1][0]
         return [got[a:b].to(torch.bfloat16).cpu() for a, b in ends]
 
     def _plain(self, encoder, tokenizer, names):
@@ -691,6 +702,8 @@ def as_prompt(ideas):
 def spans_in(tokenizer, text, at, rows):
     """Where the pieces of a text stand among the rows it was encoded to, [] when that cannot be told."""
     from engine.models.h3.placing import place
+    if getattr(tokenizer, "no_offsets", False):
+        return []
     try:
         placed = place(tokenizer, text, rows, verify=True)
     except (AttributeError, TypeError):

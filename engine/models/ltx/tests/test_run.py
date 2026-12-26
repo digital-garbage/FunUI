@@ -118,8 +118,9 @@ def request(caps, **inputs):
     slots = stations.slots_for("ltx", caps)
     values = {"prompt": {"text": "a red fox"}, "size": {"width": 96, "height": 64, "length": 17}, "sampling": {"seed": 3, "steps": 3}}
     for slot, given in inputs.items():
-        if slot == "two_stage":                                 # a menu module: its settings ride in the settings tree
-            values["settings"] = {"settings": json.dumps({slot: given})}
+        if slot in ("two_stage", "ideas"):                   # a menu module: its settings ride in the settings tree
+            tree = json.loads(values.get("settings", {}).get("settings", "{}"))
+            values["settings"] = {"settings": json.dumps({**tree, slot: given})}
         else:
             values.setdefault(slot, {}).update(given)
     slots, refused = stations.apply_inputs(slots, values)
@@ -266,8 +267,14 @@ def test_the_picked_fit_shapes_the_first_frame_that_is_sent(made, tmp_path, monk
         assert sent.size == (64, 64)
         assert sent.getpixel((1, 1)) == corner and sent.getpixel((32, 32)) == middle
     form = stations.describe(stations.START, caps, "ltx")
-    assert [w["name"] for w in form["widgets"]] == ["media_id", "fit"]
+    assert [w["name"] for w in form["widgets"]] == ["media_id", "fit", "align"]
     assert any(w["name"] == "cfg" for w in stations.describe(stations.SAMPLING, caps, "ltx")["widgets"])
+
+    if fit == "crop":                                          # which part the crop keeps arrives in the picture that is sent
+        kept, _ = stations.apply_inputs(slots, {"source_image": {"align": "left"}})
+        item = stations.plan(kept, caps)["prompt"]["inputs"]["media"]["source_image"][0]
+        with Image.open(stations.MEDIA_FILES[item["sha256"]]) as sent:
+            assert sent.getpixel((32, 32)) == (0, 0, 255)
 
 
 GEMMA4 = te.GemmaConfig(version=4, vocab_size=64, hidden_size=16, intermediate_size=24, num_hidden_layers=7, num_attention_heads=2,
@@ -550,3 +557,59 @@ def test_a_lora_reaches_int8_layers_merged_or_beside_them(made, wide, monkeypatc
     with_it, job = first_call(file_1=sha, strength_1=1.0, merge=merge)
     assert not torch.allclose(with_it, plain, rtol=1e-3), job.notes
     assert torch.equal(first_call()[0], plain)                  # the next run without it is the model as it was
+
+
+OWN = [["scene", "a wooden boat"], ["scene", "a lighthouse"], ["action", "jumps over a log"], ["sound", "waves on rocks"],
+       ["style", "soft morning light"], ["camera", "slow zoom in"]]
+
+
+def with_ideas(made, monkeypatch, use="add", **inputs):
+    """A run with Ideas on: -> (the words each text reading gave the denoiser's text blocks, the job)."""
+    manifest = request(made[2], ideas={"enabled": True, "use": use}, **inputs)
+    manifest["learned"] = {"ideas": {"ideas": {"own": OWN}}}
+    seen = []
+    real = dit.LTXAVModel.preprocess_text_embeds
+    monkeypatch.setattr(dit.LTXAVModel, "preprocess_text_embeds", lambda self, c: seen.append(c.detach().float().cpu()) or real(self, c))
+    frames, _seconds, job, _c = run(made, manifest)
+    assert frames.shape[0] == 17
+    return seen, job
+
+
+@pytest.mark.parametrize("use", ["add", "only", "exaggerate", "switch"])
+def test_ideas_reach_the_model_through_gemma(made, monkeypatch, use):
+    from engine.modules.ideas import associations
+    manifest = request(made[2])
+    words = []
+    real = dit.LTXAVModel.preprocess_text_embeds
+    monkeypatch.setattr(dit.LTXAVModel, "preprocess_text_embeds", lambda self, c: words.append(c.detach().float().cpu()) or real(self, c))
+    run(made, manifest)
+    monkeypatch.setattr(dit.LTXAVModel, "preprocess_text_embeds", real)
+    prompt = words[0]
+    seen, job = with_ideas(made, monkeypatch, use)
+    said = " | ".join(job.notes)
+    assert "Ideas added" in said and "error" not in said.lower(), job.notes
+    if use == "add":                                                     # the prompt as it was, the ideas' rows after it
+        assert seen[0].shape[1] > prompt.shape[1] and torch.allclose(seen[0][:, :prompt.shape[1]], prompt, rtol=1e-2, atol=1e-2)
+    else:
+        assert seen[0].shape != prompt.shape or not torch.allclose(seen[0], prompt)
+    if use == "switch":
+        assert any(x.shape == prompt.shape and torch.allclose(x, prompt) for x in seen[1:]), job.notes      # the prompt had its turn
+
+
+def test_an_ideas_rows_are_what_the_pipeline_makes_of_its_words(made):
+    """The rows handed to the model for a phrase are the ones a text holding those words is read into."""
+    from engine.models.ltx.reader import Reader, Words
+    runner = made[0]
+    run(made, request(made[2]))
+    model = next(m for m, _names in runner.cache.items.values() if hasattr(m, "projection"))
+    words = Words(model.tokenizer)
+    reader = Reader(model.text_encoder, model.projection, te.BOS)
+    lead, phrase = words.encode_text("A scene with"), words.encode_text(" a wooden boat")
+    _states, rows = reader.read([lead + phrase, lead], (1, 2), rows=True)
+    whole = te.encode(model.text_encoder, model.projection, [te.BOS, *lead, *phrase])
+    torch.testing.assert_close(rows[0, len(lead):].float(), whole[0, 1 + len(lead):].float(), rtol=1e-3, atol=1e-3)
+
+
+def test_ideas_run_on_ltx_25_too(made25, monkeypatch):
+    seen, job = with_ideas(made25, monkeypatch)
+    assert "Ideas added" in " ".join(job.notes) and "error" not in " ".join(job.notes).lower(), job.notes

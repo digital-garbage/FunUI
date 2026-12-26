@@ -393,3 +393,29 @@ test("typing in Prefix of this scene keeps its box, so the caret and the suggest
   assert.equal(box().disabled, true, "switched off: drawn again");
   host.remove();
 });
+
+test("the Scene tab holds the choice of how a first or last frame takes the clip's shape", async () => {
+  const { sceneRows } = await import("./scene.js");
+  const sc = { id: "a", text: "" }, project = { id: "P", frame_rate: 24, num_frames_per_scene: 49, scenes: [sc], scene_renders: {}, editor_settings: { "fold_scene-pictures": true } };
+  const p = { project, scenes: project.scenes, selected: sc, pref: (_k, d) => d, setPref() {}, setScene() {}, setText() {}, edit() {} };
+  const saved = [];
+  let last;
+  const slots = [{ id: "src", roles: [{ at: "assets.source_image", input: "media_id" }], inputs: { media_id: "", fit: "pad" } },
+    { id: "ff", roles: [{ at: "assets.first_frame", input: "media_id" }], inputs: { media_id: "" } }];
+  const shown = (list) => {
+    const host = last = document.createElement("div");
+    host.append(...sceneRows(p, { pipeline: { slots: () => list, save: (v) => saved.push(v) }, project: p, api: {}, say: () => {} }).map((x) => x.node || x).filter((n) => n && n.nodeType));
+    return host.querySelector('select[aria-label="Frame shape"]');
+  };
+  const box = shown(slots);
+  assert.equal(box.value, "pad");
+  box.value = "stretch"; box.dispatchEvent(new Event("change", { bubbles: true }));
+  assert.deepEqual(saved, [{ inputs: { src: { fit: "stretch" } } }]);
+  slots[0].inputs.fit = "crop";
+  shown(slots);
+  const keep = [...last.querySelectorAll("select")].find((n) => n.getAttribute("aria-label") === "Crop keeps");
+  assert.equal(keep.value, "center");
+  keep.value = "top"; keep.dispatchEvent(new Event("change", { bubbles: true }));
+  assert.deepEqual(saved.at(-1), { inputs: { src: { align: "top" } } });
+  assert.equal(shown([slots[0]]), null);          // a model that takes no first or last frame has nothing to shape
+});

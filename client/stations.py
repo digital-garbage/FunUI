@@ -356,7 +356,7 @@ def slots_for(family: str, caps: dict, keep: Optional[Dict[str, dict]] = None) -
 
     # The aspect ratio source only shapes Width and Height, on this computer: every model can have it.
     extra.insert(0, {"id": "source_image", "group": "Preparation", "node": START, "station": True,
-                     "inputs": kept("source_image", {"media_id": "", "fit": "crop"}), "roles": [{"at": "assets.source_image", "input": "media_id", "label": "Aspect ratio source"}]})
+                     "inputs": kept("source_image", {"media_id": "", "fit": "crop", "align": "center"}), "roles": [{"at": "assets.source_image", "input": "media_id", "label": "Aspect ratio source"}]})
 
     if "start_picture" in model.traits:
         for place, (sid, node, role, label) in enumerate((("first_frame", FIRST, "assets.first_frame", "First frame"), ("last_frame", LAST, "assets.last_frame", "Last frame")), 1):
@@ -453,6 +453,10 @@ def describe(node: str, caps: dict, family: Optional[str] = None) -> Optional[di
                                  labels={"crop": "Fill (crop)", "pad": "Fit (black bars)", "stretch": "Stretch"},
                                  tooltip="What happens to a first or last frame whose shape is not the clip's. Fill cuts the edges off, "
                                          "Fit keeps the whole picture between black bars, Stretch distorts it to the shape."))
+            from .videoprep import ALIGNS
+            widgets.append(combo("align", list(ALIGNS), required=False, default="center", label="Crop keeps",
+                                 labels={k: k.capitalize() for k in ALIGNS},
+                                 tooltip="Which part of a first or last frame stays when Fill cuts its edges off."))
         title = "Aspect ratio source"
     elif node in (FIRST, LAST):
         first = node == FIRST
@@ -771,6 +775,7 @@ def _media_of(slots: List[dict], gone: Optional[list] = None, problems: Optional
     by = _by_id(slots)
     canvas = _shaped(by.get("size") or {}, slots)                    # the first and last frame are brought to this shape here
     fit = (by.get("source_image") or {}).get("fit") or "crop"
+    align = (by.get("source_image") or {}).get("align") or "center"
     for slot in slots:
         for role in slot.get("roles") or []:
             at = role.get("at") or ""
@@ -789,7 +794,7 @@ def _media_of(slots: List[dict], gone: Optional[list] = None, problems: Optional
                 name = Path(name).stem + path.suffix
             if at in ("assets.source_image", "assets.last_image") and all(isinstance(v, int) and v > 0 for v in canvas.values()):
                 try:
-                    path = videoprep.fitted(path, canvas["width"], canvas["height"], fit)
+                    path = videoprep.fitted(path, canvas["width"], canvas["height"], fit, align)
                     name = Path(name).stem + path.suffix
                 except (OSError, ValueError):
                     pass                                     # not a picture this computer can read: sent as it is, the backend says so

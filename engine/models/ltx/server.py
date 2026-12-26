@@ -18,6 +18,7 @@ from engine.models.h3.server import _place_lora_weights, convert_weights, slow_w
 from shared.samplers import LTX_SAMPLERS, LTX_SCHEDULERS
 
 from . import WEIGHTS, dit, sampling, upsampler
+from .reader import Reader, Words, conditioning
 from . import text_encoder as te
 from .audio_vae import SoundDecoder
 from .video_vae import VideoVAE, decode_tiled
@@ -404,8 +405,6 @@ def run(manifest, ctx) -> dict:
     with ctx.memory.use(names["ltx.text"], working_bytes=TEXT_WORKING), ctx.memory.use(names["ltx.projection"]):
         cond = model.encode(prepared["prompt"], precision)
         uncond = model.encode(negative, precision) if cfg != 1.0 else None
-    if cfg == 1.0 and negative.strip():
-        ctx.note("LTX", "The negative prompt was not used: it needs a CFG other than 1.")
     ctx.check_cancel()
 
     picture_path = _start_picture(manifest, ctx, width, height)
@@ -430,9 +429,32 @@ def run(manifest, ctx) -> dict:
     ms = sampling.LTXSampling(tokens=video_shape[2:].numel())
     sigmas = hooks.schedule(schedules.SCHEDULES[settings["schedule"]](ms, settings["steps"]))
     hooks.state.steps = steps = len(sigmas) - 1
-    values = {"stages": None, "finishes": ("sampling",),
+    def reader(work):
+        """work(text reader, tokenizer) with Gemma and its projection on the card."""
+        if not hasattr(model, "idea_reader"):
+            model.idea_reader = Reader(model.text_encoder, model.projection, te.BOS)
+        with ctx.memory.use(names["ltx.text"], working_bytes=TEXT_WORKING), ctx.memory.use(names["ltx.projection"]), torch.no_grad():
+            return work(model.idea_reader, Words(model.tokenizer))
+
+    def encode(text):
+        with ctx.memory.use(names["ltx.text"], working_bytes=TEXT_WORKING), ctx.memory.use(names["ltx.projection"]):
+            return conditioning(model.encode(text, precision))
+
+    def negative_words():
+        """(embeds, token tags) of the negative prompt, or None without one; read when a module asks."""
+        if not negative.strip():
+            return None
+        got = encode(negative) if uncond is None else conditioning(uncond)
+        return got.embeds, got.token_tags
+
+    words = conditioning(cond)
+    values = {"stages": None, "finishes": ("sampling",), "reader": reader, "encode": encode, "spoken": prepared["prompt"],
+              "prompt": words.embeds, "text_tags": words.token_tags, "negative": negative_words, "sampling_manifest": manifest,
               "load_upscaler": ("ltx", lambda path: upsampler.load(path, model.video_vae.per_channel_statistics, ctx.dtype))}
     ctx.join("sample", model=model, values=values)
+    cond = values.get("steered_prompt", cond)                  # a module may have added to the words, or put others in their place
+    if cfg == 1.0 and negative.strip() and not hooks.text_edits:
+        ctx.note("LTX", "The negative prompt was not used: it needs a CFG other than 1.")
     plan = _plan(values["stages"], sigmas, video_shape, settings, ms, ctx)
     if plan:
         hooks.state.steps = steps = len(plan["first"]) - 1 + len(plan["second"]) - 1
@@ -456,7 +478,12 @@ def run(manifest, ctx) -> dict:
     with ctx.memory.use(names["ltx.dit"], working_bytes=working):
         device, dtype = ctx.device, ctx.dtype
         read = lambda states: model.denoiser.preprocess_text_embeds(states.to(device, dtype))
-        context = read(cond)
+        def edited(states):                                    # what modules do to the words, before the denoiser's text blocks
+            for edit in hooks.text_edits:
+                states = edit(states)
+            return read(states)
+
+        context = edited(cond)
         other = None if uncond is None else read(uncond)
 
         def before(i, sigma, x):
@@ -470,8 +497,8 @@ def run(manifest, ctx) -> dict:
         step_hooks = hooks.stepper(before, after, sampling=ms, seed=manifest["seed"])
 
         def run_stage(shape, x, sig, sampler, stage_hooks, first_frame):
-            small = tuple(shape) != tuple(video_shape)
             """One pass of the sampler over the packed latent x, the picture at `shape`, the first frame held at `first_frame`."""
+            small = tuple(shape) != tuple(video_shape)
             cut = shape[1:].numel()
 
             def unpack(x):
@@ -486,6 +513,10 @@ def run(manifest, ctx) -> dict:
                 held = (mask.to(device), clean.to(device))
 
             def model_call(x, sigma, words):
+                if words is context and hooks.text_switch is not None:                  # another whole text for this step
+                    another = hooks.text_switch(hooks.state.step, hooks.state.steps, cond)
+                    if another is not None:
+                        words = edited(another[0])
                 video, audio = unpack(x)
                 if held is not None:                              # the start picture stays what it is, at noise level zero
                     video = video * held[0] + held[1] * (1 - held[0])

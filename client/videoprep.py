@@ -135,8 +135,11 @@ def forget() -> None:
 FITS = ("crop", "pad", "stretch")       # how a picture of another shape is brought to the clip's
 
 
-def fitted(path, width: int, height: int, fit: str) -> Path:
-    """The picture at `path` brought to width x height: cropped from the middle to fill it, shown whole between black bars,
+ALIGNS = {"center": (0.5, 0.5), "top": (0.5, 0.0), "bottom": (0.5, 1.0), "left": (0.0, 0.5), "right": (1.0, 0.5)}       # the part a crop keeps
+
+
+def fitted(path, width: int, height: int, fit: str, align: str = "center") -> Path:
+    """The picture at `path` brought to width x height: cropped to fill it (`align` says which part stays), shown whole between black bars,
     or stretched. A picture that already has that shape is returned as it is."""
     from PIL import Image, ImageOps
     from shared.pictures import shown_size, upright
@@ -146,8 +149,9 @@ def fitted(path, width: int, height: int, fit: str) -> Path:
     if abs(w * height - h * width) <= 0.005 * h * width:
         return path
     fit = fit if fit in FITS else "crop"
+    keeps = ALIGNS.get(align if fit == "crop" else "center", ALIGNS["center"])
     stat = path.stat()
-    key = hashlib.sha256(json.dumps([str(path), stat.st_mtime_ns, stat.st_size, width, height, fit]).encode()).hexdigest()[:32]
+    key = hashlib.sha256(json.dumps([str(path), stat.st_mtime_ns, stat.st_size, width, height, fit, keeps]).encode()).hexdigest()[:32]
     where = folder()
     out = where / f"{key}.png"
     with _LOCK:
@@ -158,7 +162,7 @@ def fitted(path, width: int, height: int, fit: str) -> Path:
         with Image.open(path) as im:
             im = upright(im).convert("RGB")
             if fit == "crop":
-                made = ImageOps.fit(im, (width, height), Image.LANCZOS)
+                made = ImageOps.fit(im, (width, height), Image.LANCZOS, centering=keeps)
             elif fit == "pad":
                 made = ImageOps.pad(im, (width, height), Image.LANCZOS, color=(0, 0, 0))
             else:

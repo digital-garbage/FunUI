@@ -12,6 +12,16 @@ const hasRole = (slots, at) => (slots || []).some((s) => (s.roles || []).some((r
 
 const MODES = [{ value: "project", label: "Project default" }, { value: "timeline", label: "Timeline trim" }, { value: "custom", label: "Custom" }];
 
+const FITS = [{ value: "crop", label: "Fill (crop)" }, { value: "pad", label: "Fit (black bars)" }, { value: "stretch", label: "Stretch" }];
+/** The pipeline step that says how a first or last frame is brought to the clip's shape, or undefined when the model takes neither. */
+export const fitSlot = (slots) => (["assets.first_frame", "assets.last_frame"].some((at) => hasRole(slots, at))
+  ? (slots || []).find((s) => (s.roles || []).some((r) => r.at === "assets.source_image") && (s.inputs || {}).fit !== undefined) : undefined);
+const KEEPS = [{ value: "center", label: "Center" }, { value: "top", label: "Top" }, { value: "bottom", label: "Bottom" }, { value: "left", label: "Left" }, { value: "right", label: "Right" }];
+const alignField = (app, slot) => c.field.default({ under: true, label: "Crop keeps", hint: "Which part of the frame stays when its edges are cut off.",
+  control: c.select.md({ label: "Crop keeps", options: KEEPS, value: slot.inputs.align || "center", onChange: (v) => app.pipeline.save({ inputs: { [slot.id]: { align: v } } }) }) });
+const fitField = (app, slot) => c.field.default({ label: "Frame shape", hint: "What happens to a first or last frame whose shape is not the clip's. Fill cuts the edges off, Fit keeps the whole picture between black bars, Stretch distorts it. One choice for all scenes.",
+  control: c.select.md({ label: "Frame shape", options: FITS, value: slot.inputs.fit, onChange: (v) => app.pipeline.save({ inputs: { [slot.id]: { fit: v } } }) }) });
+
 /** A field that holds media from the bin: what is chosen, Select to change it, and an optional clear control. */
 const mediaField = (app, p, sc, { label, hint, key, multiple, kinds, empty, clear = false, pinned = [] }) => {
   const ids = (multiple ? sc[key] || [] : sc[key] ? [sc[key]] : []).filter((id) => !pinned.includes(id));
@@ -80,6 +90,7 @@ export function sceneRows(p, app) {
       key: "first_frame", multiple: false, kinds: ["image"], empty: "none", clear: true })] : []),
     ...(hasRole(slots, "assets.last_frame") ? [mediaField(app, p, own, { label: "Last frame", hint: "The clip ends on this picture. Empty: the end is free.",
       key: "last_frame", multiple: false, kinds: ["image"], empty: "none", clear: true })] : []),
+    ...(fitSlot(slots) ? [fitField(app, fitSlot(slots)), fitSlot(slots).inputs.fit === "crop" ? alignField(app, fitSlot(slots)) : null].filter(Boolean) : []),
     ...(takesReferences(slots) || refs.length ? [mediaField(app, p, own, { label: "References", hint: "Pictures, videos and sounds the model takes looks, people or a voice from. In the prompt, <Picture 1> is the first picture, <Picture 2> the second. How many are used depends on the model.", key: "references", multiple: true, kinds: ["image", "video", "audio"], empty: "none", clear: true, pinned })] : []), bothSet(slots, own, open)],
       set ? `${set} set` : "none", true),
     fold("scene-length", "Length", [lengthField(p, sc, "Frames", `${makesPictures(slots) ? "How long the picture stays on the timeline" : "How long this scene is"}, in frames. Project default: the length in Project settings. Custom: a length of its own.`, "frames_mode", "frames", effFrames(sc, open), gridOf(slots)),
