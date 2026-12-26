@@ -20,6 +20,26 @@ def _meta_state(tensors: Dict[str, dict]):
     return {k: torch.empty([int(n) for n in v["shape"]], dtype=kinds.get(str(v["dtype"]), torch.uint8), device="meta") for k, v in tensors.items()}
 
 
+def _ltx(names: set, kind: str) -> List[str]:
+    """The LTX parts a file carries: released files hold one part each, a whole checkpoint all but the text encoder."""
+    def has(name, *prefixes):
+        return any(p + name in names for p in ("",) + prefixes)
+
+    out = []
+    if kind in ("denoiser", "checkpoint") and has("audio_adaln_single.linear.weight", "model.diffusion_model."):
+        out.append("denoiser")
+    if kind in ("text_encoder", "denoiser", "checkpoint") and "text_embedding_projection.video_aggregate_embed.weight" in names:
+        out.append("text_projection")
+    # Gemma 3: the H3 text encoder has no norm before its feed-forward layers
+    if kind == "text_encoder" and "model.layers.0.pre_feedforward_layernorm.weight" in names and "spiece_model" in names:
+        out.append("text_encoder")
+    if kind in ("vae", "checkpoint") and has("per_channel_statistics.mean-of-means", "vae.") and has("decoder.conv_in.conv.weight", "vae."):
+        out.append("video_vae")
+    if kind in ("vae", "checkpoint") and "audio_vae.per_channel_statistics.mean-of-means" in names and any(n.startswith("vocoder.") for n in names):
+        out.append("audio_vae")
+    return [f"ltx:{part}" for part in out]
+
+
 def fits(path: Path, kind: str) -> Optional[List[str]]:
     """["family:part", ...] this file can fill, [] when it is none of the known models' parts, None when it cannot be told."""
     from . import weights
@@ -29,14 +49,20 @@ def fits(path: Path, kind: str) -> Optional[List[str]]:
         if kind == "checkpoint":
             sd15 = ("model.diffusion_model.input_blocks.0.0.weight" in names and "first_stage_model.decoder.conv_in.weight" in names
                     and any(n.startswith("cond_stage_model.") for n in names))
-            return ["sd15:denoiser"] if sd15 else []
+            return ["sd15:denoiser"] if sd15 else _ltx(names, "checkpoint")
         if kind == "corrector":
             return ["h3:corrector"] if "h3_corrector" in (meta or {}) else []
         if kind == "text_encoder":
+            ltx = _ltx(names, kind)
+            if ltx:
+                return ltx
             return [f"{f}:text_encoder" for f in H3_FAMILIES] if "model.embed_tokens.weight" in names else []
         if kind == "vae":
             from engine.models.h3.audio_vae import AUDIO_VAE_SIGNATURE_KEY
             from engine.models.h3.vae import is_h3_vae_state_dict
+            ltx = _ltx(names, kind)
+            if ltx:
+                return ltx
             if AUDIO_VAE_SIGNATURE_KEY in names:
                 return ["h3:audio_vae"]
             if not is_h3_vae_state_dict(names):
@@ -44,6 +70,9 @@ def fits(path: Path, kind: str) -> Optional[List[str]]:
             last = tensors.get("decoder.proj_out.weight")                  # a decoder of single pictures paints one frame, the video ones a group
             return ["h3_image:video_vae"] if last and int(last["shape"][0]) == 768 else ["h3:video_vae"]
         if kind == "denoiser":
+            ltx = _ltx(names, kind)
+            if ltx:
+                return ltx
             from engine.models.h3 import dit
             cfg = dit.config_from_state_dict(_meta_state(tensors), meta)
             image = cfg.get("image_model") if cfg else None

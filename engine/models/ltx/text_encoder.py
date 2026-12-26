@@ -147,12 +147,12 @@ class Gemma(nn.Module):
         self.config = config
         self.model = _Body(config, dtype=dtype, device=device)
 
-    def hidden_states(self, ids):
+    def hidden_states(self, ids, dtype=None):
         """ids [S] -> an iterator over the hidden states [1, S, hidden]: the embeddings, each layer's output but the
         last as it is, and the last one normalized. One at a time, so that all 49 need not be held at once."""
         c, body = self.config, self.model
         weight = body.embed_tokens.weight
-        compute = weight.dtype if weight.dtype in (torch.float32, torch.bfloat16) else torch.float32
+        compute = dtype or (weight.dtype if weight.dtype in (torch.float32, torch.bfloat16) else torch.float32)
         x = F.embedding(ids[None], weight).to(compute) * c.hidden_size ** 0.5
         s = ids.shape[0]
         positions = torch.arange(s, device=ids.device)
@@ -209,7 +209,7 @@ class Tokenizer:
 
 
 @torch.no_grad()
-def encode(gemma, projection, ids):
-    """Token ids -> the states preprocess_text_embeds() of the denoiser takes."""
+def encode(gemma, projection, ids, dtype=None):
+    """Token ids -> the states preprocess_text_embeds() of the denoiser takes. `dtype`: what Gemma computes in."""
     device = gemma.model.embed_tokens.weight.device
-    return projection(gemma.hidden_states(torch.tensor(ids, device=device)))
+    return projection(gemma.hidden_states(torch.tensor(ids, device=device), dtype))

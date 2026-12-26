@@ -144,7 +144,7 @@ NONE = "None"
 from shared import samplers as _names
 SAMPLERS = {"h3": _names.H3_SAMPLERS}          # the steppers a family offers; the others get the common list
 DEFAULT_SAMPLERS = _names.SAMPLERS
-SCHEDULES = {"h3": _names.H3_SCHEDULERS}
+SCHEDULES = {"h3": _names.H3_SCHEDULERS, "ltx": _names.LTX_SCHEDULERS}
 # The four groups the pipeline is shown in (tabs), as in v5. A feature sits in the group of the station it joins.
 GROUPS = {"load": "Loaders", "prepare": "Preparation", "sample": "Sampling", "decode": "Render", "post": "Render", "save": "Render"}
 TEXT_PRECISIONS = ("fp32", "bf16", "fp16")
@@ -170,7 +170,7 @@ def declared_weights(family: str, caps: dict) -> set:
 
 # Which files may fill a part. A model whose one part is the denoiser ships as one checkpoint file.
 PART_KINDS = {"denoiser": ("denoiser",), "text_encoder": ("text_encoder",),
-              "video_vae": ("vae",), "audio_vae": ("vae",), "vae": ("vae",)}
+              "text_projection": ("text_encoder",), "video_vae": ("vae",), "audio_vae": ("vae",), "vae": ("vae",)}
 
 
 def families(caps: dict) -> Dict[str, ModelDecl]:
@@ -217,7 +217,9 @@ def _form_value(spec: dict):
 
 def _files_for(part: str, caps: dict, model: Optional[ModelDecl] = None) -> List[dict]:
     kinds = ("checkpoint",) if model is not None and tuple(model.components) == ("denoiser",) else PART_KINDS.get(part, (part,))
-    found = [f for f in caps.get("models") or [] if f.get("kind") in kinds]
+    found = [f for f in caps.get("models") or [] if f.get("kind") in kinds
+             # a whole checkpoint fills the parts its header says it carries
+             or (model is not None and f.get("kind") == "checkpoint" and f"{model.family}:{part}" in (f.get("fits") or ()))]
     if model is not None:        # the backend read each file's header: a file it knows belongs to another model is not this model's
         found = [f for f in found if "fits" not in f or f"{model.family}:{part}" in f["fits"]]
     # Two parts can take the same kind of file (the video and the audio VAE): the file whose name says its part comes first.
@@ -243,7 +245,7 @@ def _listed_names(inputs: dict, decl, caps: dict) -> dict:
 
 
 def _ready(model: ModelDecl, caps: dict) -> bool:
-    return all(_files_for(part, caps, model) for part in model.components)
+    return all(_files_for(part, caps, model) for part in model.components if part not in model.optional)
 
 
 def default_family(caps: dict) -> Optional[str]:
@@ -266,6 +268,10 @@ def slots_for(family: str, caps: dict, keep: Optional[Dict[str, dict]] = None) -
     files = {}
     for part in model.components:
         choices = _files_for(part, caps, model)
+        if part in model.optional:                      # not needed when a file already picked carries it too
+            carried = any(f.get("name") in files.values() and f"{family}:{part}" in (f.get("fits") or ()) for f in caps.get("models") or [])
+            files[part] = NONE if carried or not choices else choices[0]["name"]
+            continue
         files[part] = choices[0]["name"] if choices else ""
     model_inputs = {"family": family, **files}
     if len(weight_choices(family, caps)) > 1:
@@ -281,6 +287,9 @@ def slots_for(family: str, caps: dict, keep: Optional[Dict[str, dict]] = None) -
             old = old_model.get(part, first)
             mine = _called(_files_for(part, caps, model), old) if old else []
             old = mine[0]["name"] if len(mine) == 1 else old
+            if part in model.optional and old == NONE:
+                model_inputs[part] = NONE
+                continue
             model_inputs[part] = first if old in there and all(f["name"] != old for f in _files_for(part, caps, model)) else old
         model_inputs.update({k: old_model[k] for k in ("attention", "precision") if k in model_inputs and old_model.get(k) in provider_choices(k, caps)})
         if not caps.get("providers"):                                # the backend has not said what it offers (it is restarting): the choices wait
@@ -336,7 +345,7 @@ def slots_for(family: str, caps: dict, keep: Optional[Dict[str, dict]] = None) -
 
     # The aspect ratio source only shapes Width and Height, on this computer: every model can have it.
     extra.insert(0, {"id": "source_image", "group": "Preparation", "node": START, "station": True,
-                     "inputs": kept("source_image", {"media_id": ""}), "roles": [{"at": "assets.source_image", "input": "media_id", "label": "Aspect ratio source"}]})
+                     "inputs": kept("source_image", {"media_id": "", "fit": "crop"}), "roles": [{"at": "assets.source_image", "input": "media_id", "label": "Aspect ratio source"}]})
 
     if "start_picture" in model.traits:
         for place, (sid, node, role, label) in enumerate((("first_frame", FIRST, "assets.first_frame", "First frame"), ("last_frame", LAST, "assets.last_frame", "Last frame")), 1):
@@ -380,8 +389,12 @@ def describe(node: str, caps: dict, family: Optional[str] = None) -> Optional[di
         widgets = [combo("family", list(fams), tooltip="Which model makes the video or picture.")]
         parts = model.components if model else sorted({p for m in fams.values() for p in m.components})
         for part in parts:
-            widgets.append(combo(part, [f["name"] for f in _files_for(part, caps, model)],
-                                 tooltip=f"The {part.replace('_', ' ')} file, from the backend's model folders."))
+            names_of = [f["name"] for f in _files_for(part, caps, model)]
+            if model is not None and part in model.optional:
+                widgets.append(combo(part, [NONE] + names_of, required=False,
+                                     tooltip=f"A {part.replace('_', ' ')} file. None: the one inside the text encoder or denoiser file is used."))
+                continue
+            widgets.append(combo(part, names_of, tooltip=f"The {part.replace('_', ' ')} file, from the backend's model folders."))
         if model is not None and len(weight_choices(family, caps)) > 1:
             widgets.append(combo("weights", weight_choices(family, caps), required=False,
                                  tooltip="How the model's big layers are stored while it runs. stored keeps the file exactly. int8 and fp8 use about half the memory. The mx and fp4 choices are faster still on a Blackwell card and a little less exact."))
@@ -423,6 +436,11 @@ def describe(node: str, caps: dict, family: Optional[str] = None) -> Optional[di
     elif node == START:
         widgets = [{"name": "media_id", "type": "STRING", "multiline": False, "default": "", "required": False,
                     "tooltip": "Sets the shape (width and height) of the video from this picture. It is not the first frame: use First frame for that."}]
+        if model is None or "start_picture" in model.traits:
+            widgets.append(combo("fit", ["crop", "pad", "stretch"], required=False, default="crop", label="First and last frame fit",
+                                 labels={"crop": "Fill (crop)", "pad": "Fit (black bars)", "stretch": "Stretch"},
+                                 tooltip="What happens to a first or last frame whose shape is not the clip's. Fill cuts the edges off, "
+                                         "Fit keeps the whole picture between black bars, Stretch distorts it to the shape."))
         title = "Aspect ratio source"
     elif node in (FIRST, LAST):
         first = node == FIRST
@@ -676,6 +694,8 @@ def project_of(slots: List[dict], caps: dict) -> dict:
     if model is not None:
         for part in model.components:
             name = m.get(part) or ""
+            if part in model.optional and name == NONE:
+                name = ""
             hits = _called(_files_for(part, caps, model), name) if name else []
             hit = hits[0] if hits else None
             if name and not hits and caps.get("models"):
@@ -734,7 +754,11 @@ def _media_of(slots: List[dict], gone: Optional[list] = None, problems: Optional
     no longer on this computer are added to `gone`, videos that cannot be prepared are told in `problems`."""
     import hashlib
     from core import media
+    from . import videoprep
     out: Dict[str, list] = {}
+    by = _by_id(slots)
+    canvas = _shaped(by.get("size") or {}, slots)                    # the first and last frame are brought to this shape here
+    fit = (by.get("source_image") or {}).get("fit") or "crop"
     for slot in slots:
         for role in slot.get("roles") or []:
             at = role.get("at") or ""
@@ -751,6 +775,12 @@ def _media_of(slots: List[dict], gone: Optional[list] = None, problems: Optional
             if (slot.get("inputs") or {}).get("prepare"):
                 path = _prepared(path, str((media.get(str(mid)) or {}).get("name") or name), slot["inputs"]["prepare"], problems)
                 name = Path(name).stem + path.suffix
+            if at in ("assets.source_image", "assets.last_image") and all(isinstance(v, int) and v > 0 for v in canvas.values()):
+                try:
+                    path = videoprep.fitted(path, canvas["width"], canvas["height"], fit)
+                    name = Path(name).stem + path.suffix
+                except (OSError, ValueError):
+                    pass                                     # not a picture this computer can read: sent as it is, the backend says so
             key = (str(path), path.stat().st_mtime_ns, path.stat().st_size)
             sha = _SHA_CACHE.get(key)
             if sha is None:

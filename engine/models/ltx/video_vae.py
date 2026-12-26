@@ -218,3 +218,57 @@ class VideoVAE(nn.Module):
 
     def decode(self, latent):
         return self.decoder(self.per_channel_statistics.un_normalize(latent))
+
+
+# --- decoding a clip in overlapping pieces ----------------------------------------------------------
+
+def _starts(size, tile, overlap):
+    """Where the tiles of one axis begin: they cover `size`, each sharing at least `overlap` with the one before."""
+    if size <= tile:
+        return [0]
+    count = -(-(size - overlap) // (tile - overlap))
+    return [round(i * (size - tile) / (count - 1)) for i in range(count)]
+
+
+def _ramp(length, lead, tail):
+    """Weights along one axis of a tile: rising over the first `lead` samples and falling over the last `tail`."""
+    w = torch.ones(length)
+    if lead:
+        w[:lead] = torch.arange(1, lead + 1) / (lead + 1)
+    if tail:
+        w[-tail:] = torch.minimum(w[-tail:], torch.arange(tail, 0, -1) / (tail + 1))
+    return w
+
+
+def decode_tiled(vae, latent, tile=(16, 16, 16), overlap=(2, 4, 4), check=lambda: None):
+    """vae.decode() in overlapping tiles of the latent (frames, rows, columns), blended; the result is on the CPU.
+
+    A later piece of time reads its first latent frame as a single picture, which belongs to the last of the eight frames
+    that latent frame covers; the overlap before it takes its place in the blend."""
+    b, _, frames, height, width = latent.shape
+    sizes = (frames, height, width)
+    tile = tuple(min(t, s) for t, s in zip(tile, sizes))
+    starts = [_starts(s, t, o) for s, t, o in zip(sizes, tile, overlap)]
+    total = weight = None
+    for ti, t0 in enumerate(starts[0]):
+        for hi, h0 in enumerate(starts[1]):
+            for wi, w0 in enumerate(starts[2]):
+                check()
+                piece = vae.decode(latent[:, :, t0:t0 + tile[0], h0:h0 + tile[1], w0:w0 + tile[2]]).float().cpu()
+                if total is None:
+                    total = torch.zeros(b, piece.shape[1], 8 * frames - 7, height * 32, width * 32)
+                    weight = torch.zeros(1, 1, *total.shape[2:])
+                ramps = []
+                for axis, (index, start, scale) in enumerate(((ti, t0, 8), (hi, h0, 32), (wi, w0, 32))):
+                    here = starts[axis]
+                    lead = 0 if index == 0 else max(0, here[index - 1] + tile[axis] - start) * scale
+                    tail = 0 if index == len(here) - 1 else max(0, start + tile[axis] - here[index + 1]) * scale
+                    if axis == 0:                               # the piece starts 7 frames into its first latent frame
+                        lead, tail = max(0, lead - 7), tail
+                    ramps.append(_ramp(piece.shape[2 + axis], lead, tail))
+                mask = ramps[0][:, None, None] * ramps[1][None, :, None] * ramps[2][None, None, :]
+                where = (slice(None), slice(None), slice(8 * t0, 8 * t0 + piece.shape[2]),
+                         slice(32 * h0, 32 * h0 + piece.shape[3]), slice(32 * w0, 32 * w0 + piece.shape[4]))
+                total[where] += piece * mask
+                weight[where] += mask
+    return total / weight

@@ -15,7 +15,7 @@ STATION = "post"
 MOUNT = "settings.general"
 CATEGORY = "post"
 STATUS = "proven"
-REQUIRES = ["video_stream"]
+REQUIRES = ["video_file"]
 HOOKS = []
 SWITCH = "enabled"
 

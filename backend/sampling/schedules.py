@@ -157,3 +157,32 @@ def kl_optimal(ms, steps: int) -> torch.Tensor:
 
 SCHEDULES.update({"sgm_uniform": sgm_uniform, "exponential": exponential, "ddim_uniform": ddim_uniform, "beta": beta, "beta57": beta57, "h3_balanced": h3_balanced, "h3_refine": h3_refine,
                   "linear_quadratic": linear_quadratic, "kl_optimal": kl_optimal})
+
+
+LTX_DISTILLED = (1.0, 0.99375, 0.9875, 0.98125, 0.975, 0.909375, 0.725, 0.421875, 0.0)
+
+
+def ltx_distilled(ms, steps: int) -> torch.Tensor:
+    """The noise levels the distilled LTX models were made for (8 steps); another count is spread along the same curve."""
+    anchors = len(LTX_DISTILLED) - 1
+    out = []
+    for i in range(steps + 1):
+        at = i * anchors / steps
+        low = min(int(at), anchors - 1)
+        out.append(LTX_DISTILLED[low] + (LTX_DISTILLED[low + 1] - LTX_DISTILLED[low]) * (at - low))
+    return torch.FloatTensor(out)
+
+
+def ltx(ms, steps: int, max_shift: float = 2.05, base_shift: float = 0.95, terminal: float = 0.1) -> torch.Tensor:
+    """LTX's own schedule, shifted more for longer and larger clips, ending at `terminal` before zero (ComfyUI's LTXVScheduler)."""
+    tokens = getattr(ms, "tokens", 4096)
+    slope = (max_shift - base_shift) / (4096 - 1024)
+    shift = math.exp(tokens * slope + base_shift - slope * 1024)
+    levels = [shift / (shift + (1.0 / s - 1.0)) for s in (1.0 - i / steps for i in range(steps))]
+    if steps > 1:
+        factor = (1.0 - levels[-1]) / (1.0 - terminal)
+        levels = [1.0 - (1.0 - s) / factor for s in levels]
+    return torch.FloatTensor(levels + [0.0])
+
+
+SCHEDULES.update({"ltx_distilled": ltx_distilled, "ltx": ltx})

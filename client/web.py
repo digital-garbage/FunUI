@@ -983,7 +983,7 @@ def build_app(backend: Backend, cache: Optional[Path] = None, key: str = "") -> 
         else:
             rows.append(row("ok", f"{len(files)} model files found."))
         for family, decl in sorted(stations.families(caps).items()):
-            gone = [part for part in decl.components if not stations._files_for(part, caps, decl)]
+            gone = [part for part in decl.components if part not in decl.optional and not stations._files_for(part, caps, decl)]
             rows.append(row("ok" if not gone else "warn", f"{decl.title}: " + ("all its files are there." if not gone else
                             "missing " + ", ".join(p.replace("_", " ") for p in gone) + " (files are recognised by their contents, not their folder).")))
         for module_id, why in sorted((caps.get("modules_unavailable") or {}).items()):

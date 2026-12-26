@@ -19,7 +19,7 @@ CAPS = {
                  "baseline": {"needs": ["prompt", "size"], "defaults": {"width": 512, "height": 512, "length": 1, "fps": 1,
                                                                         "steps": 20, "cfg": 7.0, "sampler": "euler", "schedule": "normal"}},
                  "modes": {}},
-        "h3": {"family": "h3", "title": "MiniMax H3", "traits": ["video_stream", "audio_stream"],
+        "h3": {"family": "h3", "title": "MiniMax H3", "traits": ["video_stream", "video_file", "audio_stream"],
                "components": ["denoiser", "text_encoder", "video_vae", "audio_vae"], "outputs": ["video", "audio"],
                "baseline": {"needs": ["prompt", "size", "length"], "defaults": {"width": 1280, "height": 768, "length": 124, "length_grid": [17, 5], "fps": 24,
                                                                                 "steps": 50, "sampler": "euler", "schedule": "simple"}},

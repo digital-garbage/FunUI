@@ -1,0 +1,401 @@
+"""Server side of LTX 2.3: read the model files, encode the prompt, denoise video and sound together, decode.
+
+Weights are memory-mapped and every layer casts them to what it computes in, so bf16, the scaled and int8 layouts of
+released files, and plain fp32 all run without a converted copy.
+"""
+
+import io
+import logging
+from pathlib import Path
+from typing import Dict
+
+import torch
+
+from backend import attention, pictures, weights
+from backend.quant import install_quantized
+
+from . import dit, sampling
+from . import text_encoder as te
+from .audio_vae import SoundDecoder
+from .video_vae import VideoVAE, decode_tiled
+
+log = logging.getLogger(__name__)
+FPS = 24
+MAX_SIDE = 4096
+AUDIO_LATENTS_PER_SECOND = 25                    # 16000 Hz, a mel column per 160 samples, 4 columns per latent frame
+START_COMPRESSION = 29                           # x264 quality of the start picture: the model learned from video frames
+SAMPLING_KEYS = {"steps": int, "cfg": (int, float), "sampler": str, "schedule": str}
+TEXT_PRECISIONS = {"fp32": torch.float32, "bf16": torch.bfloat16, "fp16": torch.float16}
+DIT, PROJECTION, VAE = "model.diffusion_model.", "text_embedding_projection.", "vae."
+# Estimates of the room a part needs beyond its weights; the memory manager keeps as many blocks on the card as still fit.
+TEXT_WORKING = 2 << 30
+WORKING_BASE, WORKING_PER_TOKEN = 1 << 30, 160 << 10
+DECODE_BYTES_PER_PIXEL = 1500                    # per output pixel and frame, in the video decoder
+
+
+def frame_count(length: int) -> int:
+    """Up to the model's 8k+1 frame grid."""
+    return (max(1, int(length)) + 6) // 8 * 8 + 1
+
+
+def _has(path, key: str) -> bool:
+    tensors, _ = weights.header(path)
+    return key in tensors
+
+
+def projection_file(files: Dict[str, Path]) -> Path:
+    """The picked projection file; else the encoder or the denoiser file, when it carries the projection."""
+    key = PROJECTION + "video_aggregate_embed.weight"
+    if files.get("text_projection"):
+        if not _has(files["text_projection"], key):
+            raise ValueError(f"{Path(files['text_projection']).name} is not an LTX text projection file.")
+        return files["text_projection"]
+    for part in ("text_encoder", "denoiser"):
+        if _has(files[part], key):
+            return files[part]
+    raise ValueError("Neither the text encoder file nor the denoiser file carries the LTX text projection. "
+                     "Pick the text projection file in Settings > Models & Pipeline.")
+
+
+def _assign(model, state, what: str, path):
+    try:
+        model.load_state_dict(state, strict=True, assign=True)
+    except RuntimeError as exc:
+        raise ValueError(f"{Path(path).name} does not fit as the {what}: {str(exc)[:300]}") from None
+    return model.eval().requires_grad_(False)
+
+
+def _config(path, *keys):
+    import json
+    _, meta = weights.header(path)
+    found = json.loads((meta or {}).get("config") or "{}")
+    if any(k not in found for k in keys):
+        raise ValueError(f"{Path(path).name} does not describe itself (no {' or '.join(keys)} settings in its header).")
+    return found
+
+
+def load_denoiser(path):
+    tensors, meta = weights.header(path)
+    prefix = DIT if any(k.startswith(DIT) for k in tensors) else ""
+    sd = weights.mapped(path, prefix, packed=True)
+    sd = {k: v for k, v in sd.items() if not k.startswith((PROJECTION, VAE, "audio_vae.", "vocoder.")) and not k.endswith(".comfy_attention.config")}
+    from backend import gguf_weights
+    config = dit.config_from_state_dict(gguf_weights.logical_view(sd), meta)
+    if config is None:
+        raise ValueError(f"{Path(path).name} is not an LTX video and sound denoiser.")
+    with torch.device("meta"):
+        model = dit.LTXAVModel(**config)
+    return _assign(model, install_quantized(model, sd, device="meta"), "LTX denoiser", path)
+
+
+def load_text_encoder(path):
+    """(Gemma, tokenizer)."""
+    sd = weights.mapped(path)
+    piece = sd.pop("spiece_model", None)
+    if piece is None or "model.embed_tokens.weight" not in sd:
+        raise ValueError(f"{Path(path).name} is not a Gemma 3 text encoder file with its tokenizer inside.")
+    sd = {k: v for k, v in sd.items() if k.startswith("model.")}
+    config = te.config_from_state_dict(sd)
+    with torch.device("meta"):
+        model = te.Gemma(config)
+    model = _assign(model, install_quantized(model, sd, device="meta", full_precision=True), "text encoder", path)
+    return model, te.Tokenizer(piece.numpy().tobytes())
+
+
+def load_projection(path, width_in: int, hidden: int):
+    sd = weights.mapped(path, PROJECTION)
+    video, audio = (sd[f"{n}_aggregate_embed.weight"].shape[0] for n in ("video", "audio"))
+    with torch.device("meta"):
+        model = te.TextProjection(width_in, video, audio, hidden_size=hidden)
+    return _assign(model, install_quantized(model, sd, device="meta", full_precision=True), "text projection", path)
+
+
+def load_video_vae(path, dtype):
+    tensors, _ = weights.header(path)
+    prefix = VAE if any(k.startswith(VAE) for k in tensors) else ""
+    sd = weights.mapped(path, prefix)
+    with torch.device("meta"):
+        model = VideoVAE(_config(path, "vae")["vae"])
+    wanted = set(model.state_dict())
+    sd = {k: v.to(dtype) if v.is_floating_point() and v.dtype != dtype else v for k, v in sd.items() if k in wanted}
+    return _assign(model, sd, "video VAE", path)
+
+
+def load_audio_vae(path):
+    config = _config(path, "audio_vae", "vocoder")
+    with torch.device("meta"):
+        model = SoundDecoder(config["audio_vae"], config["vocoder"])
+    wanted = set(model.state_dict())
+    sd = {}
+    for prefix in ("audio_vae.", "vocoder."):
+        for k, v in weights.mapped(path, prefix).items():
+            if prefix + k in wanted:
+                sd[prefix + k] = v.float() if v.is_floating_point() else v          # the vocoder wants full precision
+    return _assign(model, sd, "audio VAE", path)
+
+
+class LTX:
+    family = "ltx"
+
+    def __init__(self, files: Dict[str, Path], dtype=torch.float32, check=lambda: None):
+        """`check` runs between the parts and raises when the run was stopped."""
+        projection = projection_file(files)                      # said before anything big is read
+        self.text_encoder, self.tokenizer = load_text_encoder(files["text_encoder"])
+        check()
+        c = self.text_encoder.config
+        self.projection = load_projection(projection, c.hidden_size * (c.num_hidden_layers + 1), c.hidden_size)
+        self.denoiser = load_denoiser(files["denoiser"])
+        check()
+        self.video_vae = load_video_vae(files["video_vae"], dtype)
+        self.audio_vae = load_audio_vae(files["audio_vae"])
+        self.dtype = dtype
+
+    def parts(self) -> Dict[str, torch.nn.Module]:
+        return {"ltx.text": self.text_encoder, "ltx.projection": self.projection, "ltx.dit": self.denoiser,
+                "ltx.vae": self.video_vae, "ltx.audio": self.audio_vae}
+
+    def components(self) -> Dict[str, torch.nn.Module]:
+        """The parts a feature module may aim at, by their role, named as their files name their weights."""
+        return {"denoiser": self.denoiser, "text_encoder": self.text_encoder}
+
+    @torch.no_grad()
+    def encode(self, text: str, precision: str = "fp32") -> torch.Tensor:
+        """The prompt as the states the denoiser's own text reader takes, [1, L, video + audio width], on the CPU."""
+        return te.encode(self.text_encoder, self.projection, self.tokenizer(text), TEXT_PRECISIONS[precision]).float().cpu()
+
+
+def sampling_settings(manifest) -> dict:
+    from shared import samplers as names
+    from backend.sampling import schedules, steppers
+    from . import BASELINE
+    values = {k: BASELINE["defaults"][k] for k in SAMPLING_KEYS}
+    given = dict(manifest.get("sampling") or {})
+    unknown = sorted(set(given) - set(SAMPLING_KEYS))
+    if unknown:
+        raise ValueError(f"LTX has no sampling setting {unknown[0]!r}.")
+    values.update(given)
+    for key, kind in SAMPLING_KEYS.items():
+        if isinstance(values[key], bool) or not isinstance(values[key], kind):
+            raise ValueError(f"The sampling setting {key} has the wrong type.")
+    if not 1 <= values["steps"] <= 200:
+        raise ValueError("Steps must be between 1 and 200.")
+    if not 0.0 <= float(values["cfg"]) <= 30.0:
+        raise ValueError("CFG must be between 0 and 30.")
+    if values["sampler"] not in names.SAMPLERS or values["sampler"] not in steppers.STEPPERS:
+        raise ValueError(f"LTX has no sampler {values['sampler']!r}.")
+    if values["schedule"] not in names.LTX_SCHEDULERS or values["schedule"] not in schedules.SCHEDULES:
+        raise ValueError(f"LTX has no schedule {values['schedule']!r}.")
+    return values
+
+
+def compressed(image: torch.Tensor, crf: int = START_COMPRESSION) -> torch.Tensor:
+    """A picture [1, H, W, 3] in 0..1 after one round through x264, as LTX's own picture input does it."""
+    import av
+    frame = (image[0] * 255.0).round().to(torch.uint8).numpy()
+    buffer = io.BytesIO()
+    with av.open(buffer, "w", format="mp4") as out:
+        stream = out.add_stream("libx264", rate=1, options={"crf": str(crf), "preset": "veryfast"})
+        stream.height, stream.width = frame.shape[:2]
+        stream.pix_fmt = "yuv420p"
+        out.mux(stream.encode(av.VideoFrame.from_ndarray(frame, format="rgb24").reformat(format="yuv420p")))
+        out.mux(stream.encode())
+    buffer.seek(0)
+    with av.open(buffer) as back:
+        decoded = next(back.decode(video=0)).to_ndarray(format="rgb24")
+    return torch.from_numpy(decoded.copy()).float().unsqueeze(0) / 255.0
+
+
+def _start_picture(manifest, ctx, width: int, height: int):
+    media = (manifest.get("inputs") or {}).get("media") or {}
+    if media.get("last_image"):
+        ctx.note("LTX", "The last frame was not used: LTX does not pin an end frame in FunUI yet.")
+    for item in (media.get("source_image") or [])[:1]:
+        path = ctx.assets.path(item["sha256"])
+        w, h = pictures.size(path)
+        if abs(w * height / (h * width) - 1) > 0.05:
+            ctx.note("Pictures", f"the first frame is {w}x{h} and the clip {width}x{height}: it was stretched to fit")
+        return pictures.load(path, width, height)
+    return None
+
+
+def _decode_tile(latent, device) -> tuple:
+    """The latent tile (frames, rows, columns) that the card has room to decode, or None for all at once."""
+    if device.type != "cuda":
+        return None
+    free, _total = torch.cuda.mem_get_info(device)
+    _b, _c, t, h, w = latent.shape
+    tile = [t, h, w]
+
+    def room(x):
+        return (8 * x[0] - 7) * x[1] * x[2] * 1024 * DECODE_BYTES_PER_PIXEL
+
+    if room(tile) <= free * 0.8:
+        return None
+    for limit in ((16, 16, 16), (10, 16, 16), (8, 12, 12), (6, 8, 8)):
+        tile = [min(a, b) for a, b in zip((t, h, w), limit)]
+        if room(tile) <= free * 0.8:
+            break
+    return tuple(tile)
+
+
+def run(manifest, ctx) -> dict:
+    """Prompt (and a first picture) to a video with sound. Returns {"video": [sha256]}.
+
+    `ctx` is the server's job context: `memory`, `model_file(sha256)`, `assets`, `device`, `dtype`, `job_id`,
+    `progress(done, total)`, `check_cancel()`, `save(bytes, kind)`, `cache`, `hooks`, `join()` and `note()`.
+    """
+    from backend.sampling import guidance, schedules, steppers
+    from engine.models.h3.server import mp4_bytes, wav_bytes
+
+    size = manifest["size"]
+    width, height, length = size["width"], size["height"], size.get("length", 121)
+    if width % 32 or height % 32 or not (64 <= width <= MAX_SIDE and 64 <= height <= MAX_SIDE):
+        raise ValueError(f"LTX sizes are multiples of 32 from 64 to {MAX_SIDE}; {width}x{height} is not.")
+    if not isinstance(length, int) or isinstance(length, bool) or not 1 <= length <= 3600:
+        raise ValueError("LTX makes 1 to 3600 frames.")
+    settings = sampling_settings(manifest)
+    precision = manifest["model"].get("text_precision") or "fp32"
+    if precision not in TEXT_PRECISIONS:
+        raise ValueError("The text precision is fp32, bf16 or fp16.")
+    if manifest["model"].get("weights") not in (None, "", "stored"):
+        raise ValueError("LTX runs its files as they are stored; it has no other weight format yet.")
+    chosen = {part: entry["sha256"] for part, entry in manifest["model"]["files"].items()}
+    files = {part: ctx.model_file(sha) for part, sha in chosen.items()}
+    key = ("ltx", tuple(sorted(chosen.items())), str(ctx.dtype))
+    hit = ctx.cache.get(key)
+    if hit is None:
+        model = LTX(files, dtype=ctx.dtype, check=ctx.check_cancel)
+        names = ctx.cache.add(key, model, model.parts(), stream={"ltx.dit": "transformer_blocks", "ltx.text": "model.layers"})
+    else:
+        model, names = hit
+    hooks = ctx.hooks
+    ctx.join("load", model=model)
+    ctx.check_cancel()
+
+    frames = frame_count(length)
+    if frames != length:
+        ctx.note("Length", f"LTX makes {frames} frames where {length} were asked: its clips are 9, 17, 25 ... frames long (steps of 8)")
+    inputs = manifest["inputs"]
+    prepared = {"prompt": inputs["prompt"], "width": width, "height": height, "frames": frames,
+                "media": inputs.get("media") or {}}                               # the prompt enhancer may rewrite the prompt here
+    ctx.join("prepare", model=model, values=prepared)
+    cfg = float(settings["cfg"])
+    negative = str(inputs.get("negative") or "")
+    with ctx.memory.use(names["ltx.text"], working_bytes=TEXT_WORKING), ctx.memory.use(names["ltx.projection"]):
+        cond = model.encode(prepared["prompt"], precision)
+        uncond = model.encode(negative, precision) if cfg != 1.0 else None
+    if cfg == 1.0 and negative.strip():
+        ctx.note("LTX", "The negative prompt was not used: it needs a CFG other than 1.")
+    ctx.check_cancel()
+
+    picture = _start_picture(manifest, ctx, width, height)
+    video_shape = torch.Size([1, 128, (frames - 1) // 8 + 1, height // 32, width // 32])
+    audio_shape = torch.Size([1, 8, max(1, round(frames / FPS * AUDIO_LATENTS_PER_SECOND)), 16])
+    shapes = [video_shape, audio_shape]
+    start = None
+    if picture is not None:
+        pixels = compressed(picture).movedim(-1, 1).unsqueeze(2) * 2 - 1
+        with ctx.memory.use(names["ltx.vae"]):
+            start = model.video_vae.encode(pixels.to(ctx.device, ctx.dtype)).float().cpu()
+    generator = torch.Generator(device="cpu").manual_seed(manifest["seed"])
+    noise = [torch.randn(shape, generator=generator, dtype=torch.float32) for shape in shapes]
+    clean = [torch.zeros(shape) for shape in shapes]
+    mask = None
+    if start is not None:
+        clean[0][:, :, :1] = start
+        mask = torch.ones(1, 1, *video_shape[2:])
+        mask[:, :, :1] = 0.0
+
+    def pack(video, audio):
+        return torch.cat((video.reshape(video.shape[0], 1, -1), audio.reshape(audio.shape[0], 1, -1)), dim=-1)
+
+    def unpack(x):
+        cut = video_shape[1:].numel()
+        return (x[:, :, :cut].reshape(x.shape[0], *video_shape[1:]), x[:, :, cut:].reshape(x.shape[0], *audio_shape[1:]))
+
+    ms = sampling.LTXSampling(tokens=video_shape[2:].numel())
+    sigmas = hooks.schedule(schedules.SCHEDULES[settings["schedule"]](ms, settings["steps"]))
+    hooks.state.steps = steps = len(sigmas) - 1
+    ctx.join("sample", model=model)
+
+    extra = {}
+    provider = getattr(hooks.state, "attention", attention.SDPA)
+    if hooks.has("attention") or provider != attention.SDPA:
+        extra["attend"] = hooks.wrap("attention", attention.function(provider))
+
+    working = WORKING_BASE + video_shape[2:].numel() * WORKING_PER_TOKEN
+    with ctx.memory.use(names["ltx.dit"], working_bytes=working):
+        device, dtype = ctx.device, ctx.dtype
+        read = lambda states: model.denoiser.preprocess_text_embeds(states.to(device, dtype))
+        context = read(cond)
+        other = None if uncond is None else read(uncond)
+        held = None if mask is None else (mask.to(device), clean[0].to(device))
+
+        def model_call(x, sigma, words):
+            video, audio = unpack(x)
+            if held is not None:                                 # the start picture stays what it is, at noise level zero
+                video = video * held[0] + held[1] * (1 - held[0])
+            velocity = model.denoiser(video.to(dtype), audio.to(dtype), sigma, words, frame_rate=FPS,
+                                      denoise_mask=None if held is None else held[0].expand(x.shape[0], -1, -1, -1, -1), **extra)
+            out = ms.calculate_denoised(sigma, pack(*(v.float() for v in velocity)), pack(video, audio).float())
+            if held is not None:
+                video, audio = unpack(out)
+                out = pack(video * held[0] + held[1] * (1 - held[0]), audio)
+            return out
+
+        x = ms.noise_scaling(sigmas[:1], pack(*noise), pack(*clean)).to(device)
+        denoise = guidance.cfg(hooks.wrap("model_call", model_call), context, other, cfg, hooks=hooks.guidance(),
+                               together=False)                     # one side at a time: two video latents at once cost more room than time
+
+        def before(i, sigma, x):
+            ctx.check_cancel()
+
+        def after(i, x, denoised):
+            if not torch.isfinite(denoised).all():
+                raise FloatingPointError(f"The denoiser returned NaN or infinity at step {i + 1}.")
+            ctx.progress(i + 1, steps)
+
+        step_hooks = hooks.stepper(before, after, sampling=ms, seed=manifest["seed"])
+        step_hooks["video_of"] = lambda packed: (unpack(packed)[0], lambda v: pack(v, unpack(packed)[1]))
+        hooks.state.video_of = step_hooks["video_of"]
+        with torch.no_grad():
+            loop = hooks.wrap("loop", steppers.STEPPERS[settings["sampler"]])
+            samples = loop(denoise, x, sigmas.to(device), step_hooks)
+        video, audio = unpack(samples.cpu())
+    if start is not None:
+        video[:, :, :1] = start
+    ctx.check_cancel()
+    ctx.memory.release(names["ltx.dit"])
+
+    ctx.join("decode", model=model)
+    with ctx.memory.use(names["ltx.vae"]):
+        latent = video.to(ctx.device, ctx.dtype)
+        tile = _decode_tile(latent, ctx.device)
+        with torch.no_grad():
+            decoded = (model.video_vae.decode(latent).float().cpu() if tile is None
+                       else decode_tiled(model.video_vae, latent, tile=tile, check=ctx.check_cancel))
+    frames_out = ((decoded[0].movedim(0, -1) + 1) / 2).clamp(0, 1)
+    with ctx.memory.use(names["ltx.audio"]):
+        with torch.no_grad():
+            sound = model.audio_vae(audio.to(ctx.device))[0].float().clamp(-1, 1).cpu()
+    if not (torch.isfinite(frames_out).all() and torch.isfinite(sound).all()):
+        raise FloatingPointError("The decoders returned NaN or infinity.")
+    rate = model.audio_vae.sample_rate
+    wanted = round(frames_out.shape[0] / FPS * rate)                       # the sound ends with the picture
+    sound = torch.nn.functional.pad(sound[..., :wanted], (0, max(0, wanted - sound.shape[-1])))
+
+    station = {"pictures": frames_out, "fps": FPS, "sound": sound, "sample_rate": rate, "encode": None}
+    if manifest.get("keep_clean"):
+        def keep(frames_now):
+            data = mp4_bytes(frames_now, wav_bytes(station["sound"], station["sample_rate"]), station["fps"], ctx.job_id,
+                             encode={"encoder": "auto"})
+            station["clean"] = ctx.save(data, "video/mp4")
+        station["keep_clean"] = keep
+    ctx.join("post", model=model, values=station)
+    ctx.join("save", model=model)
+    wav = wav_bytes(station["sound"], rate)
+    ctx.save(wav, "audio/wav")                                              # kept even if the video cannot be written
+    options = {"encode": station["encode"], "note": lambda t: ctx.note("Save", t)} if station.get("encode") else {}
+    data = getattr(ctx, "when_room", lambda make: make())(
+        lambda: mp4_bytes(station["pictures"], wav, station["fps"], ctx.job_id, **options))
+    return {"video": [ctx.save(data, "video/mp4")], **({"clean": [station["clean"]]} if station.get("clean") else {})}

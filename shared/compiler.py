@@ -85,7 +85,7 @@ def _floor(project: dict, models: Dict[str, ModelDecl], server: dict, plan: Plan
     files = picked.get("files") or {}
     for part in model.components:
         entry = files.get(part)
-        if not isinstance(entry, dict) or not entry.get("sha256"):
+        if (not isinstance(entry, dict) or not entry.get("sha256")) and part not in model.optional:
             plan.refusals.append(f"{model.title} needs {'an' if part[:1] in 'aeiou' else 'a'} {part.replace('_', ' ').replace('vae', 'VAE')} file, and none is picked.")
 
     needs = model.baseline["needs"]
@@ -335,7 +335,8 @@ def compile_plan(project: dict, modules: Iterable[ModuleDecl], models: Dict[str,
         "backend_version": server.get("backend_version") or "",
         "model": {"family": model.family, "mode": picked.get("mode") or "baseline",
                   "files": {part: {"name": picked["files"][part].get("name", ""), "sha256": picked["files"][part]["sha256"]}
-                            for part in model.components},
+                            for part in model.components
+                            if part not in model.optional or (picked["files"].get(part) or {}).get("sha256")},
                   **({"text_precision": picked["text_precision"]} if picked.get("text_precision") else {}),
                   **({"weights": picked["weights"]} if picked.get("weights") not in (None, "", "stored") else {})},
         "inputs": {"prompt": project.get("prompt") or "", "negative": project.get("negative") or "",

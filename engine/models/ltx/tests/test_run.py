@@ -1,0 +1,266 @@
+"""LTX from the stations to the saved video: tiny random models in real files, everything else as the app runs it."""
+
+import io
+import json
+import shutil
+import threading
+
+import av
+import numpy as np
+import pytest
+import torch
+from PIL import Image
+from safetensors.torch import save_file
+
+from backend.assets import Assets
+from backend.jobs import Job
+from backend.sampling import schedules
+from backend.model_files import Library
+from backend.runner import Runner
+from client import stations
+from engine.models.ltx import dit, server, text_encoder as te
+from engine.models.ltx.audio_vae import SoundDecoder
+from engine.models.ltx.video_vae import VideoVAE, decode_tiled
+
+sentencepiece = pytest.importorskip("sentencepiece")
+pytestmark = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg is not installed")
+
+TRANSFORMER = dict(in_channels=128, audio_in_channels=128, num_attention_heads=2, attention_head_dim=16, audio_num_attention_heads=2,
+                   audio_attention_head_dim=8, cross_attention_dim=32, audio_cross_attention_dim=16, caption_channels=40,
+                   connector_num_attention_heads=2, connector_attention_head_dim=16, audio_connector_num_attention_heads=2,
+                   audio_connector_attention_head_dim=8, connector_num_layers=1, caption_proj_before_connector=True,
+                   caption_projection_first_linear=False, cross_attention_adaln=True, apply_gated_attention=True,
+                   causal_temporal_positioning=True, use_middle_indices_grid=True, rope_type="split")
+GEMMA = te.GemmaConfig(vocab_size=262208, hidden_size=16, intermediate_size=24, num_hidden_layers=2, num_attention_heads=2,
+                       num_key_value_heads=1, head_dim=8)
+VIDEO = {"dims": 3, "latent_channels": 128, "norm_layer": "pixel_norm", "patch_size": 4, "latent_log_var": "uniform",
+         "spatial_padding_mode": "zeros", "encoder_base_channels": 8, "decoder_base_channels": 8,
+         "encoder_blocks": [["res_x", {"num_layers": 1}], ["compress_space_res", {"multiplier": 2}], ["compress_time_res", {"multiplier": 2}],
+                            ["compress_all_res", {"multiplier": 2}], ["compress_all_res", {"multiplier": 1}]],
+         "decoder_blocks": [["res_x", {"num_layers": 1}], ["compress_space", {"multiplier": 2}], ["compress_time", {"multiplier": 2}],
+                            ["compress_all", {"multiplier": 1}], ["compress_all", {"multiplier": 2}]]}
+AUDIO = {"model": {"params": {"ddconfig": {"mel_bins": 64, "z_channels": 8, "out_ch": 2, "ch": 8, "ch_mult": [1, 2, 4],
+                                           "num_res_blocks": 1, "attn_resolutions": [], "mid_block_add_attention": False,
+                                           "norm_type": "pixel", "causality_axis": "height"}}}}
+STAGE = {"resblock": "AMP1", "stereo": True, "use_tanh_at_final": False, "activation": "snakebeta", "use_bias_at_final": False,
+         "resblock_kernel_sizes": [3], "resblock_dilation_sizes": [[1, 3, 5]]}
+VOCODER = {"vocoder": dict(STAGE, upsample_initial_channel=64, upsample_rates=[5, 2, 2, 2, 2, 2], upsample_kernel_sizes=[11, 4, 4, 4, 4, 4]),
+           "bwe": dict(STAGE, upsample_initial_channel=32, upsample_rates=[6, 5, 2, 2, 2], upsample_kernel_sizes=[12, 11, 4, 4, 4],
+                       apply_final_activation=False, input_sampling_rate=16000, output_sampling_rate=48000, hop_length=80,
+                       n_fft=512, win_size=512, num_mels=64)}
+
+
+def random_state(module, seed, prefix="", scale=0.1):
+    g = torch.Generator().manual_seed(seed)
+    out = {}
+    for name, value in module.state_dict().items():
+        if name.endswith("std-of-means"):
+            value = torch.ones_like(value)
+        elif name.endswith("mean-of-means"):
+            value = torch.zeros_like(value)
+        else:
+            value = scale * torch.randn(value.shape, generator=g)
+        out[prefix + name] = value.contiguous()
+    return out
+
+
+def piece():
+    made = io.BytesIO()
+    sentencepiece.SentencePieceTrainer.train(
+        sentence_iterator=iter(["a red fox runs over the snow", "the quiet sea at night", "rain on a tin roof"] * 20),
+        model_writer=made, vocab_size=40, hard_vocab_limit=False, minloglevel=2, bos_id=2, eos_id=1, unk_id=3, pad_id=0)
+    return torch.tensor(list(made.getvalue()), dtype=torch.uint8)
+
+
+@pytest.fixture(scope="module")
+def made(tmp_path_factory):
+    """The five files of a split LTX download, in the folders such files are kept in."""
+    root = tmp_path_factory.mktemp("ltx")
+    for folder in ("diffusion_models", "text_encoders", "vae"):
+        (root / "models" / folder).mkdir(parents=True)
+    models = root / "models"
+    save_file(random_state(dit.LTXAVModel(**TRANSFORMER, num_layers=2), 0, "model.diffusion_model."),
+              models / "diffusion_models" / "ltx_dit.safetensors", metadata={"config": json.dumps({"transformer": TRANSFORMER})})
+    gemma = random_state(te.Gemma(GEMMA), 1)
+    gemma["spiece_model"] = piece()
+    save_file(gemma, models / "text_encoders" / "gemma.safetensors")
+    width = GEMMA.hidden_size * (GEMMA.num_hidden_layers + 1)
+    save_file(random_state(te.TextProjection(width, 32, 16, hidden_size=16), 2, "text_embedding_projection."),
+              models / "text_encoders" / "projection.safetensors")
+    save_file(random_state(VideoVAE(VIDEO), 3), models / "vae" / "ltx_video_vae.safetensors", metadata={"config": json.dumps({"vae": VIDEO})})
+    save_file(random_state(SoundDecoder(AUDIO, VOCODER), 4), models / "vae" / "ltx_audio_vae.safetensors",
+              metadata={"config": json.dumps({"audio_vae": AUDIO, "vocoder": VOCODER})})
+    library = Library(models, root / "state", guess_comfy=False)
+    library.scan()
+    library.hash_all()
+    assets = Assets(root / "assets")
+    runner = Runner(library, assets, device="cpu")
+    decl = runner.families["ltx"][0]
+    from client import catalog
+    caps = {"backend_version": "6.0.0", "families": {"ltx": decl.to_public()}, "models": library.listing(),
+            "modules": sorted(catalog.module_decls())}
+    return runner, assets, caps
+
+
+class Control:
+    def __init__(self):
+        self.cancel, self.soft, self.steps = threading.Event(), threading.Event(), []
+
+    def check_cancel(self):
+        return None
+
+    def progress(self, done, total, stage="sample"):
+        if stage == "sample":
+            self.steps.append((done, total))
+
+
+def request(caps, **inputs):
+    slots = stations.slots_for("ltx", caps)
+    values = {"prompt": {"text": "a red fox"}, "size": {"width": 96, "height": 64, "length": 17}, "sampling": {"seed": 3, "steps": 3}}
+    for slot, given in inputs.items():
+        values.setdefault(slot, {}).update(given)
+    slots, refused = stations.apply_inputs(slots, values)
+    assert not refused, refused
+    answer = stations.plan(slots, caps)
+    assert answer["queueable"], answer["incomplete"]
+    return answer["prompt"]
+
+
+def run(made, manifest):
+    runner, assets, _ = made
+    control = Control()
+    job = Job(id="job12345", manifest=manifest)
+    results = runner(job, control)
+    data = assets.path(results["video"][0]).read_bytes()
+    with av.open(io.BytesIO(data)) as video:
+        frames = [f.to_ndarray(format="rgb24") for f in video.decode(video=0)]
+    with av.open(io.BytesIO(data)) as video:
+        sound = sum(f.samples for f in video.decode(audio=0))
+        rate = 48000 if video.streams.audio[0].codec_context.sample_rate == 48000 else 0
+    return np.stack(frames), sound / rate, job, control
+
+
+def test_the_files_are_told_apart(made):
+    fits = {m["name"]: m.get("fits") for m in made[2]["models"]}
+    assert fits == {"ltx_dit.safetensors": ["ltx:denoiser"], "gemma.safetensors": ["ltx:text_encoder"],
+                    "projection.safetensors": ["ltx:text_projection"], "ltx_video_vae.safetensors": ["ltx:video_vae"],
+                    "ltx_audio_vae.safetensors": ["ltx:audio_vae"]}
+
+
+def test_a_prompt_becomes_a_video_with_sound(made):
+    manifest = request(made[2])
+    assert manifest["model"]["files"]["text_projection"]["name"] == "projection.safetensors"
+    assert manifest["sampling"] == {"steps": 3, "sampler": "euler", "schedule": "ltx_distilled", "cfg": 1.0}
+    frames, seconds, job, control = run(made, manifest)
+    assert frames.shape == (17, 64, 96, 3) and abs(seconds - 17 / 24) < 0.1
+    assert control.steps[-1] == (3, 3)
+
+
+def test_the_prompt_the_seed_and_the_guidance_reach_the_model(made, monkeypatch):
+    seen = []
+    real = dit.LTXAVModel.forward
+
+    def spy(self, video, audio, sigma, context, **kw):
+        seen.append((context.clone(), video.clone(), float(sigma.reshape(-1)[0]), kw.get("denoise_mask")))
+        return real(self, video, audio, sigma, context, **kw)
+
+    monkeypatch.setattr(dit.LTXAVModel, "forward", spy)
+
+    def calls(**inputs):
+        seen.clear()
+        _f, _s, job, _c = run(made, request(made[2], **inputs))
+        return list(seen), job
+
+    plain, _ = calls()
+    assert [round(c[2], 4) for c in plain] == [1.0, 0.9833, 0.8479] and plain[0][3] is None
+    assert schedules.ltx_distilled(None, 8).tolist() == pytest.approx(schedules.LTX_DISTILLED)
+    assert not torch.equal(calls(prompt={"text": "rain at night"})[0][0][0], plain[0][0])
+    assert not torch.equal(calls(sampling={"seed": 4})[0][0][1], plain[0][1])
+    guided, _ = calls(sampling={"cfg": 3.0, "schedule": "ltx"}, prompt={"negative": "snow"})
+    assert len(guided) == 6 and not torch.equal(guided[0][0], guided[1][0])      # the prompt and the negative take turns
+    _, job = calls(prompt={"negative": "snow"})
+    assert any("negative prompt was not used" in n for n in job.notes)
+
+
+def test_a_first_frame_is_kept_at_noise_level_zero(made, monkeypatch):
+    runner, assets, caps = made
+    picture = io.BytesIO()
+    Image.fromarray((np.linspace(0, 255, 64 * 96 * 3).reshape(64, 96, 3)).astype(np.uint8)).save(picture, format="PNG")
+    manifest = request(caps)
+    manifest["inputs"]["media"] = {"source_image": [{"sha256": assets.put(picture.getvalue(), "image/png"), "name": "start.png"}]}
+    seen = []
+    real = dit.LTXAVModel.forward
+
+    def spy(self, video, audio, sigma, context, **kw):
+        seen.append((video[:, :, 0].clone(), kw["denoise_mask"][:, :, :, 0, 0].clone()))
+        return real(self, video, audio, sigma, context, **kw)
+
+    monkeypatch.setattr(dit.LTXAVModel, "forward", spy)
+    run(made, manifest)
+    assert len(seen) == 3 and all(torch.equal(first, seen[0][0]) for first, _ in seen)
+    assert seen[0][1].tolist() == [[[0.0, 1.0, 1.0]]]
+
+
+def test_an_odd_length_is_rounded_up_and_said(made):
+    frames, _seconds, job, _c = run(made, request(made[2], size={"length": 12}))
+    assert frames.shape[0] == 17 and any("17 frames where 12 were asked" in n for n in job.notes)
+
+
+def test_without_a_projection_anywhere_the_run_says_so(made):
+    manifest = request(made[2])
+    del manifest["model"]["files"]["text_projection"]
+    made[0].cache.discard(next(iter(made[0].cache.items), None))
+    with pytest.raises(Exception, match="text projection"):
+        run(made, manifest)
+
+
+@pytest.mark.parametrize("sampling", [{"steps": 0}, {"cfg": True}, {"schedule": "h3_refine"}, {"sampler": "dflow_ord1"}, {"other": 1}])
+def test_bad_sampling_values_are_refused(sampling):
+    with pytest.raises(ValueError):
+        server.sampling_settings({"sampling": sampling})
+
+
+@pytest.mark.parametrize("tile,overlap", [((2, 3, 3), (1, 1, 1)), ((3, 2, 4), (2, 1, 2))])
+def test_a_tiled_decode_covers_the_clip_and_matches_where_tiles_cannot_matter(tile, overlap):
+    vae = VideoVAE(VIDEO)
+    vae.load_state_dict(random_state(vae, 9), strict=True)
+    latent = torch.randn(1, 128, 4, 5, 6, generator=torch.Generator().manual_seed(0))
+    with torch.no_grad():
+        whole, tiled = vae.decode(latent), decode_tiled(vae, latent, tile=tile, overlap=overlap)
+        one = decode_tiled(vae, latent, tile=(4, 5, 6))
+    assert tiled.shape == whole.shape and torch.isfinite(tiled).all()
+    assert torch.allclose(one, whole, atol=1e-6)
+
+    class Flat:                                          # every piece paints the same value: the blend has no seams or gaps
+        def decode(self, piece):
+            _b, _c, t, h, w = piece.shape
+            return torch.full((1, 3, 8 * t - 7, 32 * h, 32 * w), 0.5)
+
+    assert torch.allclose(decode_tiled(Flat(), latent, tile=tile, overlap=overlap), torch.full_like(whole, 0.5), atol=1e-6)
+
+
+@pytest.mark.parametrize("fit,corner,middle", [("crop", (255, 0, 0), (0, 255, 0)), ("pad", (0, 0, 0), (0, 255, 0)),
+                                               ("stretch", (0, 0, 255), (0, 255, 0))])
+def test_the_picked_fit_shapes_the_first_frame_that_is_sent(made, tmp_path, monkeypatch, fit, corner, middle):
+    """A wide picture (blue ends, red and green between) for a square clip."""
+    from core import config, media
+    monkeypatch.setattr(config, "MEDIA_DIR", str(tmp_path / "media"))
+    wide = Image.new("RGB", (192, 64), (0, 0, 255))
+    wide.paste((255, 0, 0), (48, 0, 144, 64))
+    wide.paste((0, 255, 0), (80, 0, 112, 64))
+    source = tmp_path / "wide.png"
+    wide.save(source)
+    monkeypatch.setattr(media, "path_for", lambda _mid: source)
+    monkeypatch.setattr(media, "get", lambda _mid: {"width": 192, "height": 64})
+    caps = made[2]
+    slots = stations.slots_for("ltx", caps)
+    slots, refused = stations.apply_inputs(slots, {"size": {"width": 64, "height": 64}, "first_frame": {"media_id": "m1"},
+                                                   "source_image": {"fit": fit}, "prompt": {"text": "x"}})
+    assert not refused, refused
+    item = stations.plan(slots, caps)["prompt"]["inputs"]["media"]["source_image"][0]
+    with Image.open(stations.MEDIA_FILES[item["sha256"]]) as sent:
+        assert sent.size == (64, 64)
+        assert sent.getpixel((1, 1)) == corner and sent.getpixel((32, 32)) == middle
+    form = stations.describe(stations.START, caps, "ltx")
+    assert [w["name"] for w in form["widgets"]] == ["media_id", "fit"]
+    assert any(w["name"] == "cfg" for w in stations.describe(stations.SAMPLING, caps, "ltx")["widgets"])

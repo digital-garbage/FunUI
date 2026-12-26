@@ -10,7 +10,7 @@ The declaration below is all the client and the plan compiler read; the weights 
 CONTRACT = 2
 FAMILY = "h3_image"
 TITLE = "MiniMax H3-Image"
-TRAITS = ("picture_stream", "start_picture", "references")
+TRAITS = ("picture_stream", "h3_blocks", "start_picture", "references")
 COMPONENTS = ("denoiser", "text_encoder", "video_vae")
 OUTPUTS = ("picture",)
 BASELINE = {

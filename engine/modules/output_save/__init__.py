@@ -15,7 +15,7 @@ MOUNT = "settings.general"
 CATEGORY = "post"
 AFTER = ["cut_opening"]
 STATUS = "proven"
-REQUIRES = ["video_stream"]
+REQUIRES = ["video_file"]
 HOOKS = []
 
 SETTINGS = {

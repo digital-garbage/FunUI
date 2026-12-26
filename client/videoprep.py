@@ -130,3 +130,42 @@ def forget() -> None:
     """Every prepared copy goes; the next run that needs one makes it again."""
     with _LOCK:
         shutil.rmtree(folder(), ignore_errors=True)
+
+
+FITS = ("crop", "pad", "stretch")       # how a picture of another shape is brought to the clip's
+
+
+def fitted(path, width: int, height: int, fit: str) -> Path:
+    """The picture at `path` brought to width x height: cropped from the middle to fill it, shown whole between black bars,
+    or stretched. A picture that already has that shape is returned as it is."""
+    from PIL import Image, ImageOps
+    from shared.pictures import shown_size, upright
+    path = Path(path)
+    with Image.open(path) as im:
+        w, h = shown_size(im)
+    if abs(w * height - h * width) <= 0.005 * h * width:
+        return path
+    fit = fit if fit in FITS else "crop"
+    stat = path.stat()
+    key = hashlib.sha256(json.dumps([str(path), stat.st_mtime_ns, stat.st_size, width, height, fit]).encode()).hexdigest()[:32]
+    where = folder()
+    out = where / f"{key}.png"
+    with _LOCK:
+        if out.is_file():
+            os.utime(out, ns=(time.time_ns(), out.stat().st_mtime_ns))
+            return out
+        where.mkdir(parents=True, exist_ok=True)
+        with Image.open(path) as im:
+            im = upright(im).convert("RGB")
+            if fit == "crop":
+                made = ImageOps.fit(im, (width, height), Image.LANCZOS)
+            elif fit == "pad":
+                made = ImageOps.pad(im, (width, height), Image.LANCZOS, color=(0, 0, 0))
+            else:
+                made = im.resize((width, height), Image.LANCZOS)
+        part = out.with_suffix(".part")
+        made.save(part, format="PNG")
+        part.replace(out)
+        for old in sorted(where.glob("*.png"), key=lambda f: max(f.stat().st_atime_ns, f.stat().st_mtime_ns), reverse=True)[KEEP:]:
+            old.unlink(missing_ok=True)
+        return out
