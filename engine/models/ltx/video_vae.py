@@ -1,10 +1,11 @@
-"""LTX's video autoencoder (LTX 2.3), in plain torch.
+"""LTX's video autoencoder (LTX 2.3 and 2.5), in plain torch.
 
 Ported from ComfyUI (GPL-3.0), comfy/ldm/lightricks/vae/causal_video_autoencoder.py, with the same weight names. The layout
 is read from the file's header ("config" -> "vae"): a list of blocks for the encoder and one for the decoder. A latent frame
 stands for eight video frames (the first for one), a latent pixel for 32 x 32 pixels.
 
-The encoder looks only backwards in time (causal); the decoder looks both ways.
+The encoder looks only backwards in time (causal); the convolution decoder looks both ways. LTX 2.5 also ships a file
+whose decoder is a small diffusion model instead (diffusion_decoder.py), with the same encoder.
 """
 
 import math
@@ -12,6 +13,8 @@ import math
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+
+from .diffusion_decoder import DiffusionDecoder
 
 __all__ = ["VideoVAE"]
 
@@ -201,14 +204,27 @@ class Statistics(nn.Module):
 class VideoVAE(nn.Module):
     def __init__(self, config, dtype=None, device=None):
         super().__init__()
-        if config.get("timestep_conditioning") or config.get("norm_layer") != "pixel_norm" or config.get("latent_log_var") != "uniform":
-            raise ValueError("FunUI does not read this video VAE: it is not the LTX 2.3 layout.")
+        diffusion = config.get("_class_name") == "CausalDiffusionVAE"
+        if diffusion:                                            # LTX 2.5: the encoder's settings are in their own group
+            encoder = config["encoder"]
+            blocks, base, log_var = encoder["blocks"], encoder.get("base_channels", 128), ("constant",)
+        else:
+            encoder = config
+            blocks, base = config.get("encoder_blocks"), config.get("encoder_base_channels", 128)
+            log_var = ("uniform",)
+        if config.get("timestep_conditioning") or encoder.get("norm_layer") != "pixel_norm" or encoder.get("latent_log_var") not in log_var:
+            raise ValueError("FunUI does not read this video VAE: it is neither the LTX 2.3 nor the LTX 2.5 layout.")
         kw = {"dtype": dtype, "device": device}
-        padding = config.get("spatial_padding_mode", "zeros")
-        patch = config.get("patch_size", 4)
-        self.encoder = Encoder(config["encoder_blocks"], config.get("encoder_base_channels", 128), patch, padding, **kw)
-        self.decoder = Decoder(config["decoder_blocks"], config.get("decoder_base_channels", 128), patch, padding,
-                               config.get("causal_decoder", False), **kw)
+        padding = encoder.get("spatial_padding_mode", "zeros")
+        patch = encoder.get("patch_size", 4)
+        self.encoder = Encoder(blocks, base, patch, padding, **kw)
+        # What one output pixel and frame needs in the decoder, roughly; the run cuts the clip into tiles by it.
+        self.decode_bytes_per_pixel = 500 if diffusion else 1500
+        if diffusion:
+            self.decoder = DiffusionDecoder(config["decoder"], LATENT_CHANNELS, **kw)
+        else:
+            self.decoder = Decoder(config["decoder_blocks"], config.get("decoder_base_channels", 128), patch, padding,
+                                   config.get("causal_decoder", False), **kw)
         self.per_channel_statistics = Statistics(**kw)
 
     def encode(self, pictures):

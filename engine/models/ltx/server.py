@@ -30,7 +30,6 @@ DIT, PROJECTION, VAE = "model.diffusion_model.", "text_embedding_projection.", "
 # Estimates of the room a part needs beyond its weights; the memory manager keeps as many blocks on the card as still fit.
 TEXT_WORKING = 2 << 30
 WORKING_BASE, WORKING_PER_TOKEN = 1 << 30, 160 << 10
-DECODE_BYTES_PER_PIXEL = 1500                    # per output pixel and frame, in the video decoder
 
 
 def frame_count(length: int) -> int:
@@ -236,7 +235,7 @@ def _start_picture(manifest, ctx, width: int, height: int):
     return None
 
 
-def _decode_tile(latent, device) -> tuple:
+def _decode_tile(latent, device, bytes_per_pixel) -> tuple:
     """The latent tile (frames, rows, columns) that the card has room to decode, or None for all at once."""
     if device.type != "cuda":
         return None
@@ -245,7 +244,7 @@ def _decode_tile(latent, device) -> tuple:
     tile = [t, h, w]
 
     def room(x):
-        return (8 * x[0] - 7) * x[1] * x[2] * 1024 * DECODE_BYTES_PER_PIXEL
+        return (8 * x[0] - 7) * x[1] * x[2] * 1024 * bytes_per_pixel
 
     if room(tile) <= free * 0.8:
         return None
@@ -388,7 +387,7 @@ def run(manifest, ctx) -> dict:
     ctx.join("decode", model=model)
     with ctx.memory.use(names["ltx.vae"]):
         latent = video.to(ctx.device, ctx.dtype)
-        tile = _decode_tile(latent, ctx.device)
+        tile = _decode_tile(latent, ctx.device, model.video_vae.decode_bytes_per_pixel)
         with torch.no_grad():
             decoded = (model.video_vae.decode(latent).float().cpu() if tile is None
                        else decode_tiled(model.video_vae, latent, tile=tile, check=ctx.check_cancel))

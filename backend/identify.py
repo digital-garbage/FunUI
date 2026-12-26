@@ -35,7 +35,8 @@ def _ltx(names: set, kind: str) -> List[str]:
         and "model.layers.0.per_layer_input_gate.weight" not in names
     if kind == "text_encoder" and "model.layers.0.pre_feedforward_layernorm.weight" in names and ("spiece_model" in names or gemma4):
         out.append("text_encoder")
-    if kind in ("vae", "checkpoint") and has("per_channel_statistics.mean-of-means", "vae.") and has("decoder.conv_in.conv.weight", "vae."):
+    if kind in ("vae", "checkpoint") and has("per_channel_statistics.mean-of-means", "vae.") \
+            and (has("decoder.conv_in.conv.weight", "vae.") or has("decoder.conv_in_x_t.weight", "vae.")):   # 2.3 or 2.5
         out.append("video_vae")
     if kind in ("vae", "checkpoint") and "audio_vae.per_channel_statistics.mean-of-means" in names and any(n.startswith("vocoder.") for n in names):
         out.append("audio_vae")
