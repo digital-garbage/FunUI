@@ -56,12 +56,41 @@ def test_text_to_video(pair, sigma):
     compare(ref, mine, video, audio, sigma, raw)
 
 
-def test_start_picture_and_kept_sound(pair, monkeypatch):
-    ref, mine, cfg = pair
+def one_level_between_the_streams(ref, monkeypatch):
     # ComfyUI gives each token its own level here. LTX's own pipelines give all tokens the other stream's level, and so does FunUI.
     for name in ("av_ca_audio_scale_shift_adaln_single", "av_ca_video_scale_shift_adaln_single"):
         layer = getattr(ref, name)
         monkeypatch.setattr(layer, "forward", lambda t, *a, inner=layer.forward, **kw: inner(t.max().expand_as(t), *a, **kw))
+
+
+@pytest.mark.parametrize("strength", [1.0, 0.6])
+def test_pictures_pinned_along_the_way(pair, monkeypatch, strength):
+    from comfy_extras.nodes_lt import LTXVAddGuide
+    ref, mine, cfg = pair
+    one_level_between_the_streams(ref, monkeypatch)
+    video, audio, raw = inputs(cfg)
+    context = mine.preprocess_text_embeds(raw)
+    pictures, at, sigma = [rnd(1, cfg["in_channels"], 1, H, W, seed=s) for s in (11, 12)], [5, 8 * (FRAMES - 1)], 0.8
+    cond = [[torch.zeros(1), {}]]
+    for z, frame in zip(pictures, at):
+        cond = LTXVAddGuide.add_keyframe_index(cond, frame, z, (8, 32, 32))
+    mask = torch.ones(1, 1, FRAMES + 2, H, W)
+    mask[:, :, 0] = 0.0                                             # a start picture too
+    mask[:, :, FRAMES:] = 1 - strength
+    levels = ref.patchifier.patchify(mask * sigma)[0]
+    want = ref.forward([torch.cat((video, *pictures), dim=2), audio.clone()], (levels, torch.tensor([sigma])), context.clone(), attention_mask=None,
+                       frame_rate=24.0, transformer_options={}, denoise_mask=mask, keyframe_idxs=cond[0][1]["keyframe_idxs"])
+    got = mine(video, audio, sigma, context, denoise_mask=mask[:, :, :FRAMES], guides=[(z, f, 1 - strength) for z, f in zip(pictures, at)])
+    assert got[0].shape == video.shape
+    assert (got[0] - want[0][:, :, :FRAMES]).abs().max() <= TOL * float(want[0].abs().max())
+    assert (got[1] - want[1]).abs().max() <= TOL * float(want[1].abs().max())
+    plain = mine(video, audio, sigma, context, denoise_mask=mask[:, :, :FRAMES])
+    assert not torch.allclose(got[0], plain[0]) and not torch.allclose(got[1], plain[1])
+
+
+def test_start_picture_and_kept_sound(pair, monkeypatch):
+    ref, mine, cfg = pair
+    one_level_between_the_streams(ref, monkeypatch)
     video, audio, raw = inputs(cfg)
     mask = torch.ones(1, 1, FRAMES, H, W)
     mask[:, :, 0] = 0.0

@@ -48,6 +48,7 @@ def _clean_name(raw, fallback="Untitled") -> str:
 
 
 MAX_SETTING = 16384
+MAX_GUIDES = 8
 
 
 _TOKEN = re.compile(r"\A[A-Za-z0-9_-]{1,64}\Z")
@@ -140,6 +141,11 @@ VIDEO_INPUT_LIMITS = {"fps": (1, 1000), "skip_first": (0, 10 ** 6), "cut_last": 
 VIDEO_INPUT_START = {"fps": 24, "multiple_of": 32}          # where a value starts that is not at its lower limit (the page's own start values)
 
 
+def _clean_guides(raw) -> list:
+    return [{"media": g["media"], "at": _num(g.get("at"), 0.0, 0.0, 600.0), "strength": _num(g.get("strength"), 1.0, 0.05, 1.0)}
+            for g in (raw if isinstance(raw, list) else []) if isinstance(g, dict) and media.is_id(g.get("media"))][:MAX_GUIDES]
+
+
 def _clean_video_input(raw) -> dict:
     d = raw if isinstance(raw, dict) else {}
     out = {"on": _bool(d.get("on")), "fit": d.get("fit") if d.get("fit") in VIDEO_INPUT_FITS else "crop",
@@ -183,6 +189,8 @@ class Scene:
     #: A picture the clip STARTS with (and one it ends on), for a model that takes them (image to video): not the aspect source, which only sizes the shot.
     first_frame: str | None = None
     last_frame: str | None = None
+    #: Pictures the clip passes through: [{"media", "at" (seconds from its start), "strength" (up to 1)}].
+    guide_frames: list[dict] = field(default_factory=list)
     #: Media library ids, in the order they were added -- reference images for
     #: whatever the pipeline's own reference input wants them for. Per scene
     #: for the same reason source_image is: a reference is about THIS shot.
@@ -251,6 +259,7 @@ class Scene:
             source_image=source_image if media.is_id(source_image) else None,
             first_frame=first_frame if media.is_id(first_frame) else None,
             last_frame=last_frame if media.is_id(last_frame) else None,
+            guide_frames=_clean_guides(d.get("guide_frames")),
             references=[r for r in raw_refs if media.is_id(r)] if isinstance(raw_refs, list) else [],
             transition_frames=_int(d.get("transition_frames"), None, 0, MAX_SETTING),
             video_transition=_str(d.get("video_transition"), "", 40),

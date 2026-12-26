@@ -286,6 +286,24 @@ for (const [key, label] of [["first_frame", "First frame"], ["last_frame", "Last
   });
 }
 
+test("Guide frame: added in the middle of the clip from a picture's menu, and taken off again", async () => {
+  const doc = { num_frames_per_scene: 121, frame_rate: 24, scenes: [{ id: "s1" }] };
+  let slots = [];
+  const project = { selected: doc.scenes[0], project: doc, setScene: (_id, key, v) => { doc.scenes[0][key] = v; }, edit: (fn) => fn(doc) };
+  const host = document.createElement("div");
+  hub.setup({ host, app: { project, api: { media: async () => ({ media: cat }) }, pipeline: { slots: () => slots }, mediaPeek: {}, say: () => {}, on: () => () => {} } });
+  await new Promise((r) => setTimeout(r, 10));
+  const menu = () => { document.querySelectorAll(".cx-popover, .cx-toast").forEach((n) => n.remove()); [...host.querySelectorAll(".cx-cell:not(.cx-cell-add)")].find((x) => x.textContent.includes("cat.png")).dispatchEvent(new window.MouseEvent("contextmenu", { bubbles: true, cancelable: true })); };
+  menu();
+  assert.match(useAs("Guide frame (selected scene)").title, /current model takes no/);
+  slots = [{ roles: [{ at: "assets.guide_1" }] }];
+  menu(); useAs("Guide frame (selected scene)").click();
+  assert.deepEqual(doc.scenes[0].guide_frames, [{ media: "m1", at: 2.5, strength: 1 }]);
+  slots = [];
+  menu(); useAs("Guide frame (selected scene)").click();
+  assert.deepEqual(doc.scenes[0].guide_frames, []);
+});
+
 test("Delete after picking files ends Select mode, and the bin's controls are pinned at the top", async () => {
   const project = { selected: null, project: { fixed_references: {} }, setScene: () => {}, edit: () => {} };
   let list = [{ id: "m1", name: "cat.png", kind: "image" }, { id: "m2", name: "dog.png", kind: "image" }];

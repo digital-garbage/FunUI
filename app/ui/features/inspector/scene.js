@@ -2,9 +2,9 @@
 import { fold } from "./fold.js";
 import { composer as c } from "../../composer/composer.js";
 import { namesOf, pick } from "./mediapick.js";
-import { effFrames, effFps, genUnitId, isSubclip, isVideoClip, ownerOf, seconds, snapFrames } from "../../shell/scenes.js";
+import { effFrames, effFps, genUnitId, MAX_GUIDES, isSubclip, isVideoClip, ownerOf, seconds, snapFrames } from "../../shell/scenes.js";
 import { gridOf, makesPictures, modelRate, takesReferences } from "../../shell/frame_grid.js";
-import { restoreToPlan } from "../../shell/edits.js";
+import { restoreToPlan, withGuides } from "../../shell/edits.js";
 import { kinds } from "../../shell/bin.js";
 import { sceneReferences } from "../../shell/reference_wiring.js";
 
@@ -19,7 +19,7 @@ export const fitSlot = (slots) => (["assets.first_frame", "assets.last_frame"].s
 const KEEPS = [{ value: "center", label: "Center" }, { value: "top", label: "Top" }, { value: "bottom", label: "Bottom" }, { value: "left", label: "Left" }, { value: "right", label: "Right" }];
 const alignField = (app, slot) => c.field.default({ under: true, label: "Crop keeps", hint: "Which part of the frame stays when its edges are cut off.",
   control: c.select.md({ label: "Crop keeps", options: KEEPS, value: slot.inputs.align || "center", onChange: (v) => app.pipeline.save({ inputs: { [slot.id]: { align: v } } }) }) });
-const fitField = (app, slot) => c.field.default({ label: "Frame shape", hint: "What happens to a first or last frame whose shape is not the clip's. Fill cuts the edges off, Fit keeps the whole picture between black bars, Stretch distorts it. One choice for all scenes.",
+const fitField = (app, slot) => c.field.default({ label: "Frame shape", hint: "What happens to a first, last or guide frame whose shape is not the clip's. Fill cuts the edges off, Fit keeps the whole picture between black bars, Stretch distorts it. One choice for all scenes.",
   control: c.select.md({ label: "Frame shape", options: FITS, value: slot.inputs.fit, onChange: (v) => app.pipeline.save({ inputs: { [slot.id]: { fit: v } } }) }) });
 
 /** A field that holds media from the bin: what is chosen, Select to change it, and an optional clear control. */
@@ -35,6 +35,36 @@ const mediaField = (app, p, sc, { label, hint, key, multiple, kinds, empty, clea
       c.button.sm({ label: "Select", tone: "ghost", onClick: async () => { const got = await pick(app.api, { title: label, kinds, multiple, current: ids }); if (got) set(got); } }),
       clear ? c.iconButton.sm({ icon: "close", label: `Clear ${label.toLowerCase()}`, title: ids.length ? undefined : pinned.length ? "Pinned for every scene: unpin it by a right-click in the media bin." : "Nothing is chosen here.", disabled: !ids.length, onClick: () => set([]) }) : null,
     ].filter(Boolean) }) });
+};
+
+/** The pictures a clip passes through, each with its moment and strength. `length`: the seconds the model will make. */
+const guideFields = (app, p, sc, length) => {
+  const guides = sc.guide_frames || [], set = (next) => p.setScene(sc.id, "guide_frames", next);
+  const change = (i, key, v) => set(guides.map((g, j) => (j === i ? { ...g, [key]: v } : g)));
+  const labels = namesOf(guides.map((g) => g.media), app.api, () => app.say("bin"));
+  const last = Math.floor(length * 10) / 10, full = guides.length >= MAX_GUIDES;
+  const add = async () => {
+    const got = await pick(app.api, { title: "Add guide frames", kinds: ["image"], multiple: true, hint: `They are spread evenly over the clip. Set each one's time afterwards. A clip takes up to ${MAX_GUIDES}.` });
+    if (got && got.length) set(withGuides(guides, got, length));
+  };
+  return [
+    c.field.default({ label: "Guide frames", hint: "Pictures the clip passes through on its way, each at its own time. The model makes the movement between them.",
+      control: c.toolbar.default({ items: [c.text.sm({ text: guides.length ? `${guides.length} set` : "none" })],
+        trailing: [c.button.sm({ label: "Add", tone: "ghost", disabled: full, title: full ? `A clip takes up to ${MAX_GUIDES} guide frames.` : undefined, onClick: add })] }) }),
+    ...guides.flatMap((g, i) => {
+      const n = i + 1, name = c.text.sm({ text: labels[i] });
+      name.node.title = labels[i];
+      return [
+        c.field.default({ under: true, label: `Guide frame ${n}`, control: c.toolbar.default({ items: [name], trailing: [
+          c.button.sm({ label: "Select", tone: "ghost", onClick: async () => { const got = await pick(app.api, { title: `Guide frame ${n}`, kinds: ["image"], current: [g.media] }); if (got && got[0]) change(i, "media", got[0]); } }),
+          c.iconButton.sm({ icon: "close", label: `Remove guide frame ${n}`, onClick: () => set(guides.filter((_, j) => j !== i)) })] }) }),
+        c.field.default({ under: true, label: "Time", hint: g.at > length ? `Past the end of this ${length.toFixed(1)} s clip: this picture is not used.` : "When the clip shows this picture, in seconds from its start.",
+          control: c.number.md({ label: `Time of guide frame ${n}`, min: 0, max: Math.max(last, g.at), step: 0.1, precision: 1, value: g.at, onChange: (v) => change(i, "at", v) }) }),
+        c.field.default({ under: true, label: "Strength", hint: "1 shows the picture as it is. Lower lets the clip stray from it; very low can add noise to the sound.",
+          control: c.number.md({ label: `Strength of guide frame ${n}`, min: 0.05, max: 1, step: 0.05, precision: 2, value: g.strength, onChange: (v) => change(i, "strength", v) }) }),
+      ];
+    }),
+  ];
 };
 
 /** A number-or-mode pair: "Project default / Custom", and the number only when Custom. "Timeline trim" stands there once an edge was pulled on the timeline. */
@@ -76,7 +106,7 @@ export function sceneRows(p, app) {
   if (!sc) return [c.emptyState.default({ icon: "film", title: "No scene", hint: "Add one on the timeline." })];
   if (isVideoClip(sc)) return videoRows(p, app, sc);
   const cuts = p.scenes.filter((s) => genUnitId(s) === genUnitId(sc)).length > 1;
-  const pinned = Object.keys(open.fixed_references || {}), refs = sceneReferences(own, open.fixed_references).ids, set = [own.source_image, own.first_frame, own.last_frame].filter(Boolean).length + refs.length;
+  const pinned = Object.keys(open.fixed_references || {}), refs = sceneReferences(own, open.fixed_references).ids, set = [own.source_image, own.first_frame, own.last_frame].filter(Boolean).length + (hasRole(slots, "assets.guide_1") ? (own.guide_frames || []).length : 0) + refs.length;
   return [
     ...(sc.removed_from_plan ? [c.banner.info({ text: "Removed from plan - its generated clip stays on the timeline.", action: { label: "Restore to plan", onClick: () => p.edit((pr) => restoreToPlan(pr, sc.id)) } })] : []),
     ...(cuts ? [c.hint.default({ text: "This scene is split into parts. Generate makes the whole scene again, and every part shows its piece of the new video." })] : []),
@@ -90,6 +120,7 @@ export function sceneRows(p, app) {
       key: "first_frame", multiple: false, kinds: ["image"], empty: "none", clear: true })] : []),
     ...(hasRole(slots, "assets.last_frame") ? [mediaField(app, p, own, { label: "Last frame", hint: "The clip ends on this picture. Empty: the end is free.",
       key: "last_frame", multiple: false, kinds: ["image"], empty: "none", clear: true })] : []),
+    ...(hasRole(slots, "assets.guide_1") ? guideFields(app, p, own, effFrames(own, open) / (modelRate(slots) || effFps(own, open))) : []),
     ...(fitSlot(slots) ? [fitField(app, fitSlot(slots)), fitSlot(slots).inputs.fit === "crop" ? alignField(app, fitSlot(slots)) : null].filter(Boolean) : []),
     ...(takesReferences(slots) || refs.length ? [mediaField(app, p, own, { label: "References", hint: "Pictures, videos and sounds the model takes looks, people or a voice from. In the prompt, <Picture 1> is the first picture, <Picture 2> the second. How many are used depends on the model.", key: "references", multiple: true, kinds: ["image", "video", "audio"], empty: "none", clear: true, pinned })] : []), bothSet(slots, own, open)],
       set ? `${set} set` : "none", true),

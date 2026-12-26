@@ -206,6 +206,66 @@ def test_a_first_frame_is_kept_at_noise_level_zero(made, monkeypatch):
     assert seen[0][1].tolist() == [[[0.0, 1.0, 1.0]]]
 
 
+def pinned(made, shade, name, **more):
+    picture = io.BytesIO()
+    Image.new("RGB", (128, 128), (shade, 30, 30)).save(picture, format="PNG")
+    return [{"sha256": made[1].put(picture.getvalue(), "image/png"), "name": name, **more}]
+
+
+def guided(made, monkeypatch, media, **inputs):
+    """-> (per model call [(latent, frame, looseness)], noise levels, frames, job)."""
+    manifest = request(made[2], **inputs)
+    manifest["inputs"]["media"] = media
+    seen, real = [], dit.LTXAVModel.forward
+
+    def spy(self, video, audio, sigma, context, **kw):
+        seen.append(([(z.clone(), f, loose) for z, f, loose in kw.get("guides") or ()], float(sigma.reshape(-1)[0]), tuple(video.shape[-3:])))
+        return real(self, video, audio, sigma, context, **kw)
+
+    with monkeypatch.context() as m:
+        m.setattr(dit.LTXAVModel, "forward", spy)
+        frames, _seconds, job, _c = run(made, manifest)
+    return seen, frames, job
+
+
+def test_guide_frames_and_the_last_frame_are_pinned_at_their_moments(made, monkeypatch):
+    media = {"guide_1": pinned(made, 200, "late.png", at=0.5, strength=0.5), "guide_2": pinned(made, 90, "early.png", at=0.25, strength=1.0),
+             "last_image": pinned(made, 20, "end.png"), "source_image": pinned(made, 250, "start.png")}
+    seen, frames, job = guided(made, monkeypatch, media, size={"length": 17})
+    assert frames.shape[0] == 17 and len(seen) == 3
+    for riding, _sigma, _shape in seen:
+        assert [(f, loose) for _z, f, loose in riding] == [(6, 0.0), (12, 0.5), (16, 0.0)]
+        assert torch.equal(riding[0][0], seen[0][0][0][0]) and riding[0][0].shape[1:3] == (128, 1)
+    assert not torch.equal(seen[0][0][1][0], seen[-1][0][1][0]), "a loosely held picture is as noisy as its moment asks"
+    assert any("pinned at 0.25 s (1), 0.50 s (0.5), 0.67 s (1)" in n for n in job.notes), job.notes
+    plain, bare, _ = guided(made, monkeypatch, {}, size={"length": 17})
+    assert not plain[0][0] and not np.array_equal(np.asarray(bare), np.asarray(frames))
+
+
+def test_a_guide_frame_past_the_end_is_left_out_and_a_broken_one_is_refused(made, monkeypatch):
+    seen, _f, job = guided(made, monkeypatch, {"guide_1": pinned(made, 90, "a.png", at=9.0, strength=1.0)}, size={"length": 17})
+    assert not seen[0][0] and any("at 9 s lies past the end" in n for n in job.notes)
+    for bad in ({"at": -1}, {"at": "1"}, {"at": float("nan")}, {"strength": 0}, {"strength": 2}, {"strength": True}):
+        with pytest.raises(Exception, match="guide frame needs"):
+            guided(made, monkeypatch, {"guide_1": pinned(made, 90, "a.png", **{"at": 0.1, "strength": 1.0, **bad})}, size={"length": 17})
+
+
+@pytest.mark.parametrize("resize", ["spectral", "bicubic"])
+def test_guide_frames_are_held_in_both_stages(made, monkeypatch, resize):
+    media = {"guide_1": pinned(made, 200, "g.png", at=0.3, strength=0.8), "last_image": pinned(made, 20, "end.png")}
+    seen, _f, job = guided(made, monkeypatch, media, size={"width": 128, "height": 128, "length": 17},
+                           two_stage={"enabled": True, "size": 0.5, "steps": 2, "refine_steps": 1, "resize": resize})
+    assert [shape for _g, _s, shape in seen] == [(3, 2, 2), (3, 2, 2), (3, 4, 4)], job.notes
+    for riding, _sigma, shape in seen:
+        assert [tuple(z.shape[-2:]) for z, _f, _l in riding] == [shape[-2:]] * 2 and [f for _z, f, _l in riding] == [7, 16]
+
+
+def test_guidance_and_the_consistency_sampler_keep_the_guide_frames(made, monkeypatch):
+    media = {"last_image": pinned(made, 20, "end.png")}
+    seen, _f, _j = guided(made, monkeypatch, media, size={"length": 17}, sampling={"cfg": 3.0, "schedule": "ltx", "sampler": "consistency"}, prompt={"negative": "snow"})
+    assert len(seen) == 6 and all([f for _z, f, _l in riding] == [16] for riding, _s, _v in seen)
+
+
 def test_an_odd_length_is_rounded_up_and_said(made):
     frames, _seconds, job, _c = run(made, request(made[2], size={"length": 12}))
     assert frames.shape[0] == 17 and any("17 frames where 12 were asked" in n for n in job.notes)
@@ -630,7 +690,9 @@ def test_ideas_run_on_ltx_25_too(made25, monkeypatch):
 
 
 @pytest.mark.parametrize("beside", [{}, {"two_stage": {"enabled": True, "method": "plain"}}, {"ideas": {"enabled": True, "use": "add"}},
-                                    {"ideas": {"enabled": True, "use": "only"}}, {"sampling": {"cfg": 3.0}}, {"picture": True}], ids=str)
+                                    {"ideas": {"enabled": True, "use": "only"}}, {"sampling": {"cfg": 3.0}}, {"picture": True},
+                                    {"picture": True, "guides": True}, {"guides": True, "two_stage": {"enabled": True, "method": "plain"}},
+                                    {"guides": True, "ideas": {"enabled": True, "use": "add"}}], ids=str)
 @pytest.mark.parametrize("settings", [{"enabled": True}, {"enabled": True, "force": True, "force_prompt": 0.5, "force_previous": 1.0, "force_sound": -0.5, "force_structure": 0.5}], ids=["learned", "forced"])
 def test_attention_steering_reaches_the_layers_and_comes_back_to_be_rated(made, monkeypatch, settings, beside):
     from client import learning, taste
@@ -646,6 +708,8 @@ def test_attention_steering_reaches_the_layers_and_comes_back_to_be_rated(made, 
         picture = io.BytesIO()
         Image.new("RGB", (96, 64), (200, 40, 10)).save(picture, format="PNG")
         media = {"source_image": [{"sha256": made[1].put(picture.getvalue(), "image/png"), "name": "start.png"}]}
+    if beside.pop("guides", False):
+        media = {**media, "guide_1": pinned(made, 200, "g.png", at=0.3, strength=0.8), "last_image": pinned(made, 20, "end.png")}
     asked, bare = request(made[2], attention_steering=settings, **beside), request(made[2], **beside)
     asked["inputs"]["media"] = bare["inputs"]["media"] = media
     manifest, pending, notes = learning.prepare(asked)
@@ -653,7 +717,7 @@ def test_attention_steering_reaches_the_layers_and_comes_back_to_be_rated(made, 
         manifest["learned"]["ideas"] = {"ideas": {"own": OWN}}
     seen = set()
     real = ltx.toward_previous
-    monkeypatch.setattr(ltx, "toward_previous", lambda q, k, frames, amount: seen.add((frames, round(amount, 4))) or real(q, k, frames, amount))
+    monkeypatch.setattr(ltx, "toward_previous", lambda q, k, frames, amount, tokens: seen.add((frames, round(amount, 4))) or real(q, k, frames, amount, tokens))
     plain = run(made, bare)[0]
     frames, _seconds, job, _c = run(made, manifest)
     assert frames.shape == plain.shape and not np.array_equal(frames, plain)

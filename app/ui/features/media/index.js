@@ -163,7 +163,7 @@ export default {
     function draw(force) {
       if (adopt()) force = true;
       const sc = picked(), plan = sc ? sceneReferences(sc, (p.project || {}).fixed_references) : { ids: [], pins: {} }, refs = plan.ids, nums = referenceNumbers(refs, plan.pins);
-      const key = `${allReferences(p.project || {}).size}|${["source_image", "first_frame", "last_frame"].map((k) => (sc || {})[k])}|${refs}|${nums}|${JSON.stringify(plan.pins)}|${items.map((m) => m.id)}|${selecting}|${[...chosen]}|${show.filter}|${show.tab}|${find.text}|${[...find.tags]}`;
+      const key = `${allReferences(p.project || {}).size}|${["source_image", "first_frame", "last_frame"].map((k) => (sc || {})[k])}|${((sc || {}).guide_frames || []).map((g) => g.media)}|${refs}|${nums}|${JSON.stringify(plan.pins)}|${items.map((m) => m.id)}|${selecting}|${[...chosen]}|${show.filter}|${show.tab}|${find.text}|${[...find.tags]}`;
       if (!force && key === drawn) return;           // typing elsewhere must not rebuild the thumbnails
       drawn = key;
       const known = allTags(items);
@@ -186,6 +186,7 @@ export default {
       // what the selected scene uses is marked on its tile, so a reference can be told from the rest
       const flags = (m) => [sc && sc.first_frame === m.id ? { text: "◧", title: "First frame of the selected scene" } : null,
         sc && sc.last_frame === m.id ? { text: "◨", title: "Last frame of the selected scene" } : null,
+        sc && (sc.guide_frames || []).some((g) => g.media === m.id) ? { text: "▣", title: "Guide frame of the selected scene" } : null,
         sc && sc.source_image === m.id ? { text: "◐", title: "Aspect ratio source of the selected scene" } : null,
         refs.includes(m.id) ? { text: `R${ordinal(m.id)}${plan.pins[m.id] ? " •" : ""}`, title: `${m.kind === "image" ? "Reference" : m.kind[0].toUpperCase() + m.kind.slice(1) + " reference"} ${ordinal(m.id)} for the selected scene${plan.pins[m.id] ? ", pinned to every scene" : ""}` } : null].filter(Boolean);
       const narrowed = show.filter !== "all" || find.text || find.tags.size, elsewhere = found.length - shown.length;
@@ -193,7 +194,7 @@ export default {
       nothing.setText(narrowed ? `Nothing here matches.${elsewhere ? ` ${elsewhere} in ${show.tab === "exports" ? "Media" : "Exports"}.` : ""}` : "Finished renders, sounds and clips you save from the timeline are kept here until you delete them.");
       shelf.node.hidden = show.tab === "exports" && !shown.length;
       g.setItems([...(show.tab === "exports" ? [] : [{ id: "__add__", label: "Add files", icon: "plus", pinned: true }]), ...shown.map((m) => ({ id: m.id, label: m.name, thumb: m.kind === "audio" ? undefined : `${base(m.id)}/thumb`, icon: m.kind === "audio" ? "audio" : undefined, badge: m.kind, flags: flags(m), strip: strips[m.filename] }))]);
-      g.setValue(selecting ? [...chosen] : sc ? [sc.first_frame, sc.last_frame, sc.source_image, ...refs].filter(Boolean) : []);
+      g.setValue(selecting ? [...chosen] : sc ? [sc.first_frame, sc.last_frame, sc.source_image, ...(sc.guide_frames || []).map((g) => g.media), ...refs].filter(Boolean) : []);
       selectBtn.setPressed(selecting);
       selectBtn.node.title = selecting ? "Done selecting: leave Select mode" : SELECT;
       pickBar.node.hidden = !selecting;

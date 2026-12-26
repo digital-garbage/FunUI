@@ -92,6 +92,7 @@ def _reads_markup(run) -> bool:
 
 def _pictures(run) -> list:
     """The pictures the job carries, for a model that sees them; clips and sounds are left out. None when there is no picture.
+    The pictures a clip passes through stand between its first and its last frame, in order of time.
     Reference pictures go before a first and a last frame: a clip that has any is described from those alone, numbered as its prompt numbers them.
     A model that makes pictures counts the picture to edit as its first one, so there all of them are shown.
     The previous scene's last frame comes after the scene's own when the person wants it shown, as the video model counts it, and is left out when not."""
@@ -99,7 +100,8 @@ def _pictures(run) -> list:
 
     from backend import pictures
     media = run.values.get("media") or {}
-    frames, references = ["source_image", "last_image"], sorted((r for r in media if re.fullmatch(r"reference_\d+", r)), key=lambda r: int(r.rsplit("_", 1)[1]))
+    guides = sorted((r for r in media if re.fullmatch(r"guide_\d+", r) and media[r]), key=lambda r: media[r][0].get("at") or 0)
+    frames, references = ["source_image", *guides, "last_image"], sorted((r for r in media if re.fullmatch(r"reference_\d+", r)), key=lambda r: int(r.rsplit("_", 1)[1]))
     carried = [r for r in references if (media.get(r) or [{}])[0].get("carried") is True]
 
     def load(roles):

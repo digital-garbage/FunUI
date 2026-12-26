@@ -25,6 +25,8 @@ TASTE = "FunUI Taste"
 REFERENCE = "FunUI Reference"      # one numbered reference (picture, clip or sound) a shot reads (the roles assets.reference_1 ... 9)
 FIRST = "FunUI First Frame"          # the picture a clip starts with (role assets.first_frame; the model reads it as its start picture)
 LAST = "FunUI Last Frame"            # the picture a clip ends on (role assets.last_frame)
+GUIDE = "FunUI Guide Frame"          # a picture a clip passes through, with its time and strength (the roles assets.guide_1 ... 8)
+GUIDES = 8
 START = "FunUI Start Picture"       # where a shot's own start picture goes (the role assets.source_image)
 MODULE = "FunUI Module "          # + module id: the card of one feature module
 SETTINGS = "FunUI Settings"        # holds the settings of every feature that lives in the Engine and Sampler menus, as one JSON tree
@@ -363,10 +365,15 @@ def slots_for(family: str, caps: dict, keep: Optional[Dict[str, dict]] = None) -
 
     if "start_picture" in model.traits:
         for place, (sid, node, role, label) in enumerate((("first_frame", FIRST, "assets.first_frame", "First frame"), ("last_frame", LAST, "assets.last_frame", "Last frame")), 1):
-            if sid == "last_frame" and "video_stream" not in model.traits:
+            if sid == "last_frame" and not {"video_stream", "guide_frames"} & set(model.traits):
                 continue                                       # a picture has no end: its model reads the first one, as the picture to edit
             extra.insert(place, {"id": sid, "group": "Preparation", "node": node, "station": True,
                              "inputs": kept(sid, {"media_id": ""}), "roles": [{"at": role, "input": "media_id", "label": label}]})
+
+    if "guide_frames" in model.traits:
+        extra.extend([
+            {"id": f"guide_{n}", "group": "Preparation", "node": GUIDE, "station": True, "inputs": kept(f"guide_{n}", {"media_id": "", "at": 0.0, "strength": 1.0}),
+             "roles": [{"at": f"assets.guide_{n}", "input": "media_id", "label": f"Guide frame {n}"}]} for n in range(1, GUIDES + 1)])
 
     if "references" in model.traits:
         extra.extend([
@@ -467,6 +474,12 @@ def describe(node: str, caps: dict, family: Optional[str] = None) -> Optional[di
                     "tooltip": "The picture the clip starts with: the model begins from it (image to video). Empty: made from the prompt alone." if first else
                                "The picture the clip ends on. Empty: the end is free."}]
         title = "First frame" if first else "Last frame"
+    elif node == GUIDE:
+        widgets = [{"name": "media_id", "type": "STRING", "multiline": False, "default": "", "required": False,
+                    "tooltip": "A picture the clip passes through at its time. Empty: not used."},
+                   number("at", "FLOAT", 0.0, 0.0, 600.0, 0.1, label="Time", tooltip="When the clip shows this picture, in seconds from its start."),
+                   number("strength", "FLOAT", 1.0, 0.05, 1.0, 0.05, label="Strength", tooltip="How closely the clip keeps to this picture at that moment. 1 shows it as it is.")]
+        title = "Guide frame"
     elif node == REFERENCE:
         widgets = [{"name": "media_id", "type": "STRING", "multiline": False, "default": "", "required": False,
                     "tooltip": "A picture the shot refers to as <Picture 1>, <Picture 2> ... in the prompt, counted without the empty slots. "
@@ -776,7 +789,7 @@ def _media_of(slots: List[dict], gone: Optional[list] = None, problems: Optional
     from . import videoprep
     out: Dict[str, list] = {}
     by = _by_id(slots)
-    canvas = _shaped(by.get("size") or {}, slots)                    # the first and last frame are brought to this shape here
+    canvas = _shaped(by.get("size") or {}, slots)                    # the first, last and guide frames are brought to this shape here
     fit = (by.get("source_image") or {}).get("fit") or "crop"
     align = (by.get("source_image") or {}).get("align") or "center"
     for slot in slots:
@@ -795,7 +808,8 @@ def _media_of(slots: List[dict], gone: Optional[list] = None, problems: Optional
             if (slot.get("inputs") or {}).get("prepare"):
                 path = _prepared(path, str((media.get(str(mid)) or {}).get("name") or name), slot["inputs"]["prepare"], problems)
                 name = Path(name).stem + path.suffix
-            if at in ("assets.source_image", "assets.last_image") and all(isinstance(v, int) and v > 0 for v in canvas.values()):
+            guide = at.startswith("assets.guide_")
+            if (guide or at in ("assets.source_image", "assets.last_image")) and all(isinstance(v, int) and v > 0 for v in canvas.values()):
                 try:
                     path = videoprep.fitted(path, canvas["width"], canvas["height"], fit, align)
                     name = Path(name).stem + path.suffix
@@ -810,7 +824,8 @@ def _media_of(slots: List[dict], gone: Optional[list] = None, problems: Optional
                         h.update(chunk)
                 sha = _SHA_CACHE[key] = h.hexdigest()
             MEDIA_FILES[sha] = str(path)
-            out.setdefault(at[len("assets."):], []).append({"sha256": sha, "name": name, **({"carried": True} if (slot.get("inputs") or {}).get("carried") is True else {})})
+            out.setdefault(at[len("assets."):], []).append({"sha256": sha, "name": name, **({"carried": True} if (slot.get("inputs") or {}).get("carried") is True else {}),
+                                                         **({k: slot["inputs"][k] for k in ("at", "strength") if k in slot["inputs"]} if guide else {})})
     return out
 
 
@@ -900,7 +915,7 @@ def regroup(slots: List[dict], caps: dict) -> List[dict]:
         group = None
         if node == MODEL:
             group = "Loaders"
-        elif node in (PROMPT, SIZE, START, FIRST, LAST):
+        elif node in (PROMPT, SIZE, START, FIRST, LAST, GUIDE):
             group = "Preparation"
         elif node in (SAMPLING, SETTINGS):
             group = "Sampling"
@@ -968,7 +983,7 @@ def plan(slots: List[dict], caps: dict, scene_prompt: bool = False) -> dict:
     several = project.pop("several", {})
     gone, unfit = [], []
     project["media"] = _media_of(slots, gone, unfit)
-    names = {"source_image": "First frame", "last_image": "Last frame"}
+    names = {"source_image": "First frame", "last_image": "Last frame", **{f"guide_{n}": "Guide frame" for n in range(1, GUIDES + 1)}}
     gone = [f"The {names.get(role, role.replace('_', ' '))} this run uses is no longer on this computer. Pick it again, or remove it." for role in dict.fromkeys(gone)]
     fams = families(caps)
     off = switched_off(tree_of(slots), caps) | HIDDEN_MODIFIERS

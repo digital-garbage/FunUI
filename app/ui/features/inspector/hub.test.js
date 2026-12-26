@@ -221,6 +221,35 @@ test("first and last frame can be cleared independently from Pictures", () => {
   }
 });
 
+test("guide frames: added from the bin, timed, loosened and removed, only for a model that takes them", () => {
+  let fire;
+  const scene = { id: "shot", guide_frames: [{ media: "m1", at: 1, strength: 1 }, { media: "m2", at: 9, strength: 1 }] };
+  const doc = { id: "P", scenes: [scene], num_frames_per_scene: 121, frame_rate: 24 };
+  const project = { project: doc, scenes: doc.scenes, selected: scene, selectedId: scene.id, setScene: (_id, key, value) => { scene[key] = value; fire("change"); } };
+  let slots = [{ roles: [{ at: "assets.guide_1" }] }];
+  const host = document.createElement("div");
+  document.body.append(host);
+  const stop = hub.setup({ host, app: { dom: createDom(), project, api: { media: async () => ({ media: [] }) }, say: () => {}, pipeline: { slots: () => slots },
+    on: (fn) => { fire = fn; return () => {}; } } });
+  try {
+    assert.match(host.textContent, /2 set/);
+    assert.match(host.textContent, /Past the end of this 5\.0 s clip/);
+    const type = (label, v) => { const el = host.querySelector(`input[aria-label="${label}"]`); el.value = v; el.dispatchEvent(new window.Event("change", { bubbles: true })); };
+    type("Time of guide frame 1", "2.5");
+    type("Strength of guide frame 1", "0.4");
+    assert.deepEqual(scene.guide_frames[0], { media: "m1", at: 2.5, strength: 0.4 });
+    host.querySelector('button[aria-label="Remove guide frame 2"]').click();
+    assert.deepEqual(scene.guide_frames.map((g) => g.media), ["m1"]);
+    slots = [{ roles: [{ at: "assets.first_frame" }] }];
+    scene.excluded = true;
+    fire("change");
+    assert.doesNotMatch(host.textContent, /Guide frame/);
+  } finally {
+    stop();
+    host.remove();
+  }
+});
+
 test("a cut shows and changes the pictures of the whole uncut scene, which is what Generate uses", async () => {
   const { sceneRows } = await import("./scene.js");
   const { ownerOf } = await import("../../shell/scenes.js");

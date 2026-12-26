@@ -3,7 +3,7 @@
 import { MAX_REFERENCES, referenceNumbers, sceneReferences, wireReferences } from "../../shell/reference_wiring.js";
 import { kinds } from "../../shell/bin.js";
 import { NOT_RATED, RATING_PREFIX, nameOf } from "../rating/choices.js";
-import { anchorOf, DRIVEN, orderedScenes } from "../../shell/scenes.js";
+import { anchorOf, DRIVEN, MAX_GUIDES, orderedScenes } from "../../shell/scenes.js";
 import { activeVideoInput, videoInputJson } from "../../shell/video_input.js";
 
 const TIMED_LINE = /^\s*&\s*((?:\d+:\d{1,2}(?:\.\d+)?|\d+(?:\.\d+)?\s*s?)\s*:\s*\S.*)$/;      // "&" marks it: no prompt line is ever taken for a time
@@ -70,6 +70,13 @@ export async function buildInputs({ project, scene, slots, expand, frames, words
   for (const key of ["first_frame", "last_frame"]) {      // the pictures the clip starts with and ends on (image to video): their own slots, apart from the aspect source
     const frame = rolesAt(slots, `assets.${key}`)[0];
     if (frame) put(frame.slot, "media_id", scene[key] || "");
+  }
+  const guides = scene.guide_frames || [];                 // the pictures it passes through; a place without one is emptied
+  for (let n = 1; n <= MAX_GUIDES; n += 1) {
+    const place = rolesAt(slots, `assets.guide_${n}`)[0], g = guides[n - 1];
+    if (!place) break;
+    put(place.slot, "media_id", g ? g.media : "");
+    if (g) { put(place.slot, "at", g.at); put(place.slot, "strength", g.strength); }
   }
   let { overrides, unwired, left } = wireReferences(plan.ids, slots, source ? [source.slot.id] : [], plan.pins, (id) => kinds.get(id));
   for (const [id, fields] of Object.entries(overrides)) raw[id] = { ...raw[id], ...fields };

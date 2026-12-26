@@ -27,7 +27,9 @@ export function unitOf(p, sceneId) {
 }
 
 /** What the model is given for a unit is held by its root: a cut shows and changes the root's, since the whole uncut scene is made at once. */
-export const UNIT_FIELDS = ["text", "anchor", "source_image", "first_frame", "last_frame", "references"];
+export const UNIT_FIELDS = ["text", "anchor", "source_image", "first_frame", "last_frame", "guide_frames", "references"];
+/** How many pictures one clip can pass through (as client/stations.py has them). */
+export const MAX_GUIDES = 8;
 export const ownerOf = (p, sc) => (isSubclip(sc) && unitRoot(p, genUnitId(sc))) || sc;
 /** Frame counts a model can make: `base + k * step`. LTX is 8k+1; a family says its own (see the probe). */
 export const LTX_GRID = { step: 8, base: 1, fps: null };

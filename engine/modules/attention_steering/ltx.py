@@ -17,16 +17,18 @@ AT_ONCE = 1 << 24          # numbers widened to float32 together
 NUDGE = .015               # how far the prompt's rows move toward what liked prompts share, of their own length
 
 
-def toward_previous(q, k, frames, amount):
-    """`q` changed as little as it takes to add `amount` to each token's score of the same place one frame earlier over its own."""
-    per, scale = q.shape[2] // frames, q.shape[-1] ** .5
-    if frames < 2 or per * frames != q.shape[2]:
+def toward_previous(q, k, frames, amount, tokens=None):
+    """`q` changed as little as it takes to add `amount` to each token's score of the same place one frame earlier over its own.
+    `tokens`: how many of them are the video, when pictures pinned to it ride behind; those stay as they are."""
+    tokens = tokens or q.shape[2]
+    per, scale = tokens // frames, q.shape[-1] ** .5
+    if frames < 2 or per * frames != tokens:
         return q
     longest = torch.linalg.vector_norm(k, dim=-1, dtype=torch.float32).amax(2)[..., None, None] / scale
     out = q.clone()
     chunk = max(1, AT_ONCE // (q.shape[0] * q.shape[1] * q.shape[3]))
-    for start in range(per, q.shape[2], chunk):
-        end = min(q.shape[2], start + chunk)
+    for start in range(per, tokens, chunk):
+        end = min(tokens, start + chunk)
         d = (k[:, :, start-per:end-per].float() - k[:, :, start:end].float()) / scale
         length = torch.linalg.vector_norm(d, dim=-1, keepdim=True)
         # Two frames that look the same leave nothing to tell apart: no other score may move by more than twice the amount.
@@ -94,7 +96,7 @@ def sample(run):
         if not amount:
             return call(q, k, v, info)
         try:
-            pulled = toward_previous(q, k, info["frames"], amount)
+            pulled = toward_previous(q, k, info["frames"], amount, info.get("video_tokens"))
             used[lever] += pulled is not q
         except Exception as exc:                 # noqa: BLE001 -- the clip is worth more than the steering
             failed = f"{type(exc).__name__}: {str(exc)[:200]}"

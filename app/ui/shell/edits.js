@@ -4,7 +4,7 @@
 import { trackFor } from "./audio.js";
 import { segments } from "./scenes.js";
 import {
-  UNIT_FIELDS, genUnitId, isVideoClip, isSubclip, effFps, seconds, snapFrames, LTX_GRID,
+  MAX_GUIDES, UNIT_FIELDS, genUnitId, isVideoClip, isSubclip, effFps, seconds, snapFrames, LTX_GRID,
 } from "./scenes.js";
 
 const clone = (x) => JSON.parse(JSON.stringify(x));
@@ -60,6 +60,12 @@ export function referenceForAll(p, id, { has, room }) {
   return out;
 }
 
+/** `guides` with the pictures `ids` added, spread evenly over a clip of `length` seconds, in order of time. */
+export function withGuides(guides, ids, length) {
+  const fresh = ids.slice(0, Math.max(0, MAX_GUIDES - guides.length));
+  return [...guides, ...fresh.map((media, i) => ({ media, at: Math.round(length * (i + 1) / (fresh.length + 1) * 10) / 10, strength: 1 }))].sort((a, b) => a.at - b.at);
+}
+
 /** A fresh, empty scene on the end of the plan. */
 export function addScene(p, sourceType = "carry") {
   const sc = { id: newId(), text: "", source: { type: sourceType }, excluded: false, frames_mode: "project", fps_mode: "project", ...startsWith(p) };
@@ -96,6 +102,7 @@ export function dropMedia(p, gone) {
   for (const s of p.scenes || []) {
     if (lost(s.source_image)) { s.source_image = ""; hit = true; }
     for (const key of ["first_frame", "last_frame"]) if (lost(s[key])) { s[key] = null; hit = true; }
+    if ((s.guide_frames || []).some((g) => lost(g.media))) { s.guide_frames = s.guide_frames.filter((g) => !lost(g.media)); hit = true; }
     if ((s.references || []).some(lost)) { s.references = s.references.filter((id) => !lost(id)); hit = true; }
   }
   return hit;

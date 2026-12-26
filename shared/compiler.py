@@ -90,7 +90,7 @@ def _floor(project: dict, models: Dict[str, ModelDecl], server: dict, plan: Plan
 
     needs = model.baseline["needs"]
     prompt = project.get("prompt")
-    looks_at = any(items for role, items in (project.get("media") or {}).items() if role in SHOWS or str(role).startswith("reference_"))
+    looks_at = any(items for role, items in (project.get("media") or {}).items() if role in SHOWS or str(role).startswith(("reference_", "guide_")))
     if "prompt" in needs and (not isinstance(prompt, str) or not prompt.strip()) and not looks_at:       # a picture alone may be the point
         plan.refusals.append("The prompt is empty.")
     size = project.get("size") or {}
@@ -340,7 +340,8 @@ def compile_plan(project: dict, modules: Iterable[ModuleDecl], models: Dict[str,
                   **({"text_precision": picked["text_precision"]} if picked.get("text_precision") else {}),
                   **({"weights": picked["weights"]} if picked.get("weights") not in (None, "", "stored") else {})},
         "inputs": {"prompt": project.get("prompt") or "", "negative": project.get("negative") or "",
-                   "media": {role: [{"sha256": m["sha256"], "name": m.get("name", ""), **({"carried": True} if m.get("carried") is True else {})} for m in items]
+                   "media": {role: [{"sha256": m["sha256"], "name": m.get("name", ""), **({"carried": True} if m.get("carried") is True else {}),
+                                     **{k: m[k] for k in ("at", "strength") if k in m}} for m in items]
                              for role, items in sorted((project.get("media") or {}).items()) if items}},
         "size": {"width": size["width"], "height": size["height"], "length": size["length"],
                  "fps": size.get("fps", model.baseline["defaults"].get("fps", 24))},

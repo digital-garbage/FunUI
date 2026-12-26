@@ -19,6 +19,13 @@ def asked(rows, least=0., cond=None):
     return np.array(ltx_learn.prepare(SimpleNamespace(note=notes.append), rows, cond, least)["amounts"]), notes
 
 
+def test_pictures_pinned_to_the_clip_ride_behind_it_unpulled():
+    q, k = torch.randn(2, 1, 2, 3*12 + 24, 32, generator=torch.Generator().manual_seed(1))
+    out = ltx.toward_previous(q, k, 3, .5, 36)
+    assert torch.equal(out[:, :, 36:], q[:, :, 36:]) and not torch.equal(out[:, :, 12:36], q[:, :, 12:36])
+    assert torch.equal(ltx.toward_previous(q, k, 3, .5, 35), q)
+
+
 @pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16])
 def test_the_pull_reaches_the_same_place_one_frame_earlier(dtype):
     q, k = torch.randn(2, 2, 4, 5*12, 32, generator=torch.Generator().manual_seed(1)).to(dtype)

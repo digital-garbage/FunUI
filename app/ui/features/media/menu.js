@@ -1,11 +1,13 @@
 // What a right-click on a file in the bin offers.
 import { composer as c } from "../../composer/composer.js";
-import { FOR_ALL, referenceForAll, useForAll } from "../../shell/edits.js";
+import { FOR_ALL, referenceForAll, useForAll, withGuides } from "../../shell/edits.js";
+import { MAX_GUIDES, effFps, effFrames } from "../../shell/scenes.js";
 import { MAX_REFERENCES, sceneReferences } from "../../shell/reference_wiring.js";
-import { takesReferences } from "../../shell/frame_grid.js";
+import { modelRate, takesReferences } from "../../shell/frame_grid.js";
 import { allTags } from "./find.js";
 
 const PICTURES = [["first_frame", "First frame"], ["last_frame", "Last frame"], ["source_image", "Aspect ratio source"]];
+const guided = (sc, id) => Boolean(sc) && (sc.guide_frames || []).some((g) => g.media === id);
 const MAX_TAG = 40, MAX_TAGS = 32;       // as core/media.py keeps them
 const scenes = (n) => `${n} scene${n === 1 ? "" : "s"}`;
 
@@ -32,10 +34,19 @@ export function mediaMenu({ app, items, picked, slotOf, say, warn, redraw, refre
         // What is on can always be taken off, also when the model has changed since.
         return [row(key, `${label} (selected scene)`, one, noScene || (one ? "" : why)), row(`${key}:all`, `${label} (all scenes)`, all, all ? "" : why)];
       }),
+      row("guide", "Guide frame (selected scene)", guided(sc, item.id), noScene || (guided(sc, item.id) ? "" : item.kind !== "image" ? "Only a picture can be used as this." : !takes("assets.guide_1") ? "The current model takes no guide frames."
+        : ((sc || {}).guide_frames || []).length >= MAX_GUIDES ? `A clip takes up to ${MAX_GUIDES} guide frames.` : "")),
     ];
   }
 
   const run = {
+    guide: (item) => {
+      const sc = picked(), have = sc.guide_frames || [], on = !guided(sc, item.id), rate = modelRate(app.pipeline.slots()) || effFps(sc, project());
+      const next = on ? withGuides(have, [item.id], effFrames(sc, project()) / rate) : have.filter((g) => g.media !== item.id);
+      p.setScene(p.selected.id, "guide_frames", next);
+      if (on) say("Guide frame added in the middle of the clip. Set its time in the Scene tab, under Pictures.");
+      redraw();
+    },
     ref: (item) => {
       const have = picked().references || [];
       p.setScene(p.selected.id, "references", have.includes(item.id) ? have.filter((r) => r !== item.id) : [...have, item.id]);

@@ -14,6 +14,7 @@ Inputs of LTXAVModel.forward:
   frame_rate         frames per second of the clip
   denoise_mask       [B, 1, F, H, W], 1 = generate, 0 = keep (a start picture); None generates everything
   audio_denoise_mask [B, 1, T, 1] the same for the audio
+  guides             [(latent [1, 128, 1, H, W], pixel frame, looseness)]: pictures the video passes through, looseness 0 = exactly
   block              hooks hook(index, (vx, ax), inner); inner((vx, ax)) runs block `index`, the first hook is outermost
   attend             callable(q, k, v, info) replacing attention; q, k, v are [B, heads, S, head_dim]
 Returns [video_velocity, audio_velocity]; the clean latent is x - velocity * sigma.
@@ -129,6 +130,13 @@ def video_coords(frames, height, width, scale, causal, device):
     if causal:                                                  # the first latent frame covers one pixel frame
         coords[0] = (coords[0] + 1 - scale[0]).clamp(min=0)
     return coords[None]
+
+
+def guide_coords(height, width, frame, scale, device):
+    """[1, 3, tokens, 2]: where the tokens of one picture pinned at a pixel frame start and end. It lasts that one frame."""
+    coords = video_coords(1, height, width, scale, True, device)
+    coords[:, 0] += frame
+    return coords
 
 
 def audio_coords(frames, device):
@@ -437,7 +445,7 @@ class LTXAVModel(nn.Module):
         return Modulation(mod.reshape(batch, -1, mod.shape[-1]), index), Modulation(embedded.reshape(batch, -1, embedded.shape[-1]), index)
 
     def forward(self, video, audio, sigma, context, frame_rate=24.0, denoise_mask=None, audio_denoise_mask=None,
-                block=None, attend=None):
+                guides=(), block=None, attend=None):
         device, dtype = video.device, video.dtype
         batch, _, frames, height, width = video.shape
         a_batch, a_channels, a_frames, a_bins = audio.shape
@@ -457,13 +465,20 @@ class LTXAVModel(nn.Module):
             v_levels = mask.flatten(1) * sigma
         if audio_denoise_mask is not None:
             a_levels = audio_denoise_mask.to(device=device, dtype=torch.float32)[..., 0].expand(batch, 1, a_frames).flatten(1) * sigma
+        for latent, frame, loose in guides or ():                 # each picture rides behind the video's tokens, at its own moment and noise level
+            tokens = self.patchify_proj(latent.to(device=device, dtype=dtype).flatten(2).transpose(1, 2)).expand(batch, -1, -1)
+            v_levels = torch.cat((v_levels.expand(batch, vx.shape[1]), (sigma * loose).expand(batch, tokens.shape[1])), dim=1)
+            vx = torch.cat((vx, tokens), dim=1)
+            v_coords = torch.cat((v_coords, guide_coords(height, width, frame, self.scale, device).expand(batch, -1, -1, -1)), dim=2)
+        own = frames * height * width                             # the tokens that are the video itself
+        v_most = sigma * self.time_scale if denoise_mask is None else v_levels[:, :own].amax(dim=1, keepdim=True) * self.time_scale
         v_levels, a_levels = v_levels * self.time_scale, a_levels * self.time_scale
 
         v_mod, v_embedded = self._modulate(self.adaln_single, v_levels, batch, dtype)
         a_mod, a_embedded = self._modulate(self.audio_adaln_single, a_levels, batch, dtype)
         v_prompt = a_prompt = None
         if self.prompt_adaln_single is not None:
-            v_prompt = self.prompt_adaln_single(v_levels.amax(dim=1), dtype)[0].reshape(batch, 1, -1)
+            v_prompt = self.prompt_adaln_single(v_most.flatten(), dtype)[0].reshape(batch, 1, -1)
             a_prompt = self.audio_prompt_adaln_single(a_levels.amax(dim=1), dtype)[0].reshape(batch, 1, -1)
         factor = self.av_time_scale / self.time_scale
         v_context, a_context = self._contexts(context.to(device=device, dtype=dtype), batch)
@@ -482,21 +497,25 @@ class LTXAVModel(nn.Module):
             "a_cross_pe": rope_matrix((a_times[..., 0] + a_times[..., 1]) / 2.0, cross_max, **cross),
             # What the streams exchange follows the other stream's noise level, one for all tokens, as LTX 2.3 and 2.5 were trained: a
             # kept start picture does not change how the sound hears it.
-            "a_cross": self._modulate(self.av_ca_audio_scale_shift_adaln_single, v_levels.amax(dim=1, keepdim=True), batch, dtype)[0],
+            "a_cross": self._modulate(self.av_ca_audio_scale_shift_adaln_single, v_most, batch, dtype)[0],
             "v_cross": self._modulate(self.av_ca_video_scale_shift_adaln_single, a_levels.amax(dim=1, keepdim=True), batch, dtype)[0],
             "v_gate": self._modulate(self.av_ca_a2v_gate_adaln_single, a_levels.amax(dim=1, keepdim=True) * factor, batch, dtype)[0],
-            "a_gate": self._modulate(self.av_ca_v2a_gate_adaln_single, v_levels.amax(dim=1, keepdim=True) * factor, batch, dtype)[0],
+            "a_gate": self._modulate(self.av_ca_v2a_gate_adaln_single, v_most * factor, batch, dtype)[0],
         }
 
         hooks, attend = list(block or ()), attend or sdpa
         x = (vx, ax)
         for i, layer in enumerate(self.transformer_blocks):
             def run(state, layer=layer, i=i):
-                return layer(state, c, attend=attend, info={"block_index": i, "blocks": len(self.transformer_blocks), "frames": frames})
+                return layer(state, c, attend=attend, info={"block_index": i, "blocks": len(self.transformer_blocks), "frames": frames,
+                                                               "video_tokens": own})
             for hook in reversed(hooks):
                 run = (lambda state, hook=hook, inner=run, i=i: hook(i, state, inner))
             x = run(x)
         vx, ax = x
+        if guides:                                                # they have done their work
+            vx = vx[:, :own]
+            v_embedded = v_embedded if v_embedded.index is None else Modulation(v_embedded.data, v_embedded.index[:own])
 
         def finish(tokens, embedded, table, project):
             rows = _table(table, tokens)[None, None] + embedded.data[:, :, None]

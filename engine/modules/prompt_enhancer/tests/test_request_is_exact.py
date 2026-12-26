@@ -153,6 +153,9 @@ def test_every_picture_of_the_scene_is_shown_and_a_clip_among_them_is_left_out(t
     media["reference_1"] = [{"sha256": "3"}]                                     # nor is a clip a picture the model could be shown instead
     run.settings = {"last_frame": True}
     assert widths() == [9, 13, 12]
+    run.settings, run.values["media"] = {}, {"last_image": [{"sha256": "5"}], "source_image": [{"sha256": "1"}],       # those it passes through, by their time
+                                             "guide_1": [{"sha256": "4", "at": 3.0}], "guide_2": [{"sha256": "2", "at": 1.0}]}
+    assert widths() == [9, 10, 12, 13]
     assert not server._reads_markup(run)
     run.ctx.stations = SimpleNamespace(steps=[("prepare", "prompt_markup", None, {})])
     assert server._reads_markup(run)

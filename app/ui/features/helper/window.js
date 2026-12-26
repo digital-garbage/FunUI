@@ -83,7 +83,7 @@ const watchers = new Map();     // project id -> windows that wait for a running
 
 /** The pictures a scene works from, as ids the model can compare: ", references: ab12 cd34, aspect source: ef56". */
 const short = (id) => String(id);
-const refsOf = (s, fixed) => { const ids = sceneReferences(s, fixed).ids; return `${ids.length ? `, references: ${ids.map((id) => (id in (fixed || {}) ? `${short(id)} (pinned to every scene)` : short(id))).join(" ")}` : ", no references"}${s.first_frame ? `, first frame: ${short(s.first_frame)}` : ""}${s.last_frame ? `, last frame: ${short(s.last_frame)}` : ""}${s.source_image ? `, aspect source: ${short(s.source_image)}` : ""}`; };
+const refsOf = (s, fixed) => { const ids = sceneReferences(s, fixed).ids; return `${ids.length ? `, references: ${ids.map((id) => (id in (fixed || {}) ? `${short(id)} (pinned to every scene)` : short(id))).join(" ")}` : ", no references"}${s.first_frame ? `, first frame: ${short(s.first_frame)}` : ""}${s.last_frame ? `, last frame: ${short(s.last_frame)}` : ""}${(s.guide_frames || []).length ? `, guide frames: ${s.guide_frames.map((g) => `${short(g.media)} at ${g.at}s`).join(" ")}` : ""}${s.source_image ? `, aspect source: ${short(s.source_image)}` : ""}`; };
 
 /** The modules whose settings the helper can reach, one line (the settings themselves come from find_settings). */
 const modulesLine = (ps) => { const seen = new Set(catalogOf(ps).map((x) => x.title)); return seen.size ? `\nModules with settings: ${[...seen].join(", ")}.` : ""; };

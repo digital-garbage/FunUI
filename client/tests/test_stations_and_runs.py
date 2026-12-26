@@ -621,6 +621,33 @@ def test_a_first_and_a_last_frame_reach_the_model_as_its_start_and_end_pictures(
     assert [s["id"] for s in still if s["id"] in ("first_frame", "last_frame")] == ["first_frame"]
 
 
+def test_guide_frames_reach_the_job_with_their_time_and_strength_in_the_clips_shape(tmp_path, monkeypatch):
+    from PIL import Image
+
+    from core import media
+    paths = {}
+    for name in ("g", "l"):
+        Image.new("RGB", (200, 100), (200, 10, 10)).save(tmp_path / f"{name}.png")
+        paths[name] = tmp_path / f"{name}.png"
+    monkeypatch.setattr(media, "path_for", paths.get)
+    caps = {**CAPS, "families": {**CAPS["families"], "h3": {**CAPS["families"]["h3"], "traits": ["start_picture", "guide_frames"]}},
+            "models": CAPS["models"] + [{"name": n, "kind": k, "sha256": c * 64} for n, k, c in
+                                        (("dit", "denoiser", "b"), ("te", "text_encoder", "c"), ("vv", "vae", "d"), ("av", "vae", "e"))]}
+    slots = stations.slots_for("h3", caps)
+    assert {"last_frame", "guide_1", "guide_8"} <= {s["id"] for s in slots}
+    slots, refused = stations.apply_inputs(slots, {"size": {"width": 256, "height": 256}, "last_frame": {"media_id": "l"},
+                                                   "guide_2": {"media_id": "g", "at": 1.5, "strength": 0.4}})
+    assert not refused
+    answer = stations.plan(slots, caps)                              # no text: the pictures say what to make
+    sent = answer["prompt"]["inputs"]["media"]
+    assert {role: [{k: v for k, v in m.items() if k != "sha256"} for m in items] for role, items in sent.items()} \
+        == {"guide_2": [{"name": "g.png", "at": 1.5, "strength": 0.4}], "last_image": [{"name": "l.png"}]}
+    with Image.open(stations.MEDIA_FILES[sent["guide_2"][0]["sha256"]]) as shaped:
+        assert shaped.size == (256, 256)
+    paths["g"].unlink()
+    assert any("Guide frame" in r and "no longer on this computer" in r for r in stations.plan(slots, caps)["incomplete"])
+
+
 def test_a_picture_shapes_the_size_of_every_model(monkeypatch):
     from core import media
     monkeypatch.setattr(media, "get", lambda mid: {"width": 200, "height": 100} if mid == "w" else None)

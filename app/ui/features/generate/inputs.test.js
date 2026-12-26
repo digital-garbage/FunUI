@@ -250,6 +250,15 @@ test("a first and a last frame go to their own slots, apart from the aspect sour
   assert.equal(none.inputs.ff.media_id, "");
 });
 
+test("guide frames fill their places with time and strength, and a place left over is emptied", async () => {
+  const places = [1, 2, 3].map((n) => ({ id: `g${n}`, roles: [{ at: `assets.guide_${n}`, input: "media_id" }], inputs: { media_id: "old" } }));
+  const guide_frames = [{ media: "m1", at: 1.5, strength: 0.4 }, { media: "m2", at: 3, strength: 1 }];
+  const run = async (at) => (await buildInputs({ project: {}, scene: { text: "a cat", guide_frames }, slots: at, expand: async ({ text }) => ({ text }) })).inputs;
+  const inputs = await run([...slots, ...places]);
+  assert.deepEqual([inputs.g1, inputs.g2, inputs.g3], [{ media_id: "m1", at: 1.5, strength: 0.4 }, { media_id: "m2", at: 3, strength: 1 }, { media_id: "" }]);
+  assert.equal("g1" in (await run(slots)), false, "a model without them is sent none");
+});
+
 test("Streaming's timed prompts get what the scene's prompt gets, line by line, with their times kept", async () => {
   const withStream = [...slots, { id: "st", module: "streaming", inputs: { timed: "5: a dog runs\n1:30: it sleeps\n\nnot a timed line" }, roles: [] }];
   const { inputs } = await buildInputs({ project: { postfix: "film" }, scene: { text: "a cat" }, slots: withStream,

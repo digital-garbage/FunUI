@@ -6,6 +6,7 @@ released files, and plain fp32 all run without a converted copy.
 
 import io
 import logging
+import math
 from pathlib import Path
 from typing import Dict
 
@@ -27,7 +28,7 @@ log = logging.getLogger(__name__)
 FPS = 24
 MAX_SIDE = 4096
 AUDIO_LATENTS_PER_SECOND = 25                    # 16000 Hz, a mel column per 160 samples, 4 columns per latent frame
-START_COMPRESSION = 29                           # x264 quality of the start picture: the model learned from video frames
+START_COMPRESSION = {3: 33, 4: 18}              # x264 quality of the pictures by text encoder (Gemma 3: LTX 2.3, Gemma 4: 2.5): the model learned from video frames
 SAMPLING_KEYS = {"steps": int, "cfg": (int, float), "sampler": str, "schedule": str}
 TEXT_PRECISIONS = {"fp32": torch.float32, "bf16": torch.bfloat16, "fp16": torch.float16}
 DIT, PROJECTION, VAE = "model.diffusion_model.", "text_embedding_projection.", "vae."
@@ -211,7 +212,7 @@ def sampling_settings(manifest) -> dict:
     return values
 
 
-def compressed(image: torch.Tensor, crf: int = START_COMPRESSION) -> torch.Tensor:
+def compressed(image: torch.Tensor, crf: int) -> torch.Tensor:
     """A picture [1, H, W, 3] in 0..1 after one round through x264, as LTX's own picture input does it."""
     import av
     frame = (image[0] * 255.0).round().to(torch.uint8).numpy()
@@ -228,17 +229,44 @@ def compressed(image: torch.Tensor, crf: int = START_COMPRESSION) -> torch.Tenso
     return torch.from_numpy(decoded.copy()).float().unsqueeze(0) / 255.0
 
 
+def _picture(item, name, ctx, width: int, height: int):
+    path = ctx.assets.path(item["sha256"])
+    w, h = pictures.size(path)
+    if abs(w * height / (h * width) - 1) > 0.05:
+        ctx.note("Pictures", f"the {name} is {w}x{h} and the clip {width}x{height}: it was stretched to fit")
+    return path
+
+
 def _start_picture(manifest, ctx, width: int, height: int):
     media = (manifest.get("inputs") or {}).get("media") or {}
-    if media.get("last_image"):
-        ctx.note("LTX", "The last frame was not used: LTX does not pin an end frame in FunUI yet.")
-    for item in (media.get("source_image") or [])[:1]:
-        path = ctx.assets.path(item["sha256"])
-        w, h = pictures.size(path)
-        if abs(w * height / (h * width) - 1) > 0.05:
-            ctx.note("Pictures", f"the first frame is {w}x{h} and the clip {width}x{height}: it was stretched to fit")
-        return path
-    return None
+    return next((_picture(item, "first frame", ctx, width, height) for item in (media.get("source_image") or [])[:1]), None)
+
+
+def _guide_pictures(manifest, ctx, width: int, height: int, frames: int) -> list:
+    """The pictures the clip passes through and the one it ends on: [(path, pixel frame, strength)], in order of time."""
+    media = (manifest.get("inputs") or {}).get("media") or {}
+    out = []
+    for role in sorted(r for r in media if r.startswith("guide_")):
+        for item in media[role][:1]:
+            at, strength = item.get("at", 0.0), item.get("strength", 1.0)
+            if any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) for v in (at, strength)) \
+                    or at < 0 or not 0 < strength <= 1:
+                raise ValueError("A guide frame needs a time from 0 seconds up and a strength above 0 and up to 1.")
+            frame = round(at * FPS)
+            if frame > frames - 1:
+                ctx.note("Guide frames", f"the guide frame at {at:g} s lies past the end of this {frames / FPS:.2f} s clip and was not used")
+                continue
+            out.append((_picture(item, f"guide frame at {at:g} s", ctx, width, height), frame, float(strength)))
+    for item in (media.get("last_image") or [])[:1]:
+        path = _picture(item, "last frame", ctx, width, height)
+        if frames > 1:
+            out.append((path, frames - 1, 1.0))
+        else:
+            ctx.note("LTX", "The last frame was not used: the clip is one frame long.")
+    out.sort(key=lambda g: g[1])
+    if out:
+        ctx.note("Guide frames", "pinned at " + ", ".join(f"{frame / FPS:.2f} s ({strength:g})" for _p, frame, strength in out))
+    return out
 
 
 def _decode_tile(latent, device, bytes_per_pixel) -> tuple:
@@ -301,7 +329,7 @@ def pack(video, audio):
 
 
 def _plan(stages, sigmas, video_shape, settings, ms, ctx):
-    """What Two stages asks of this run: {first, second, grid, picture}, or None for one pass."""
+    """What Two stages asks of this run: {first, second, grid}, or None for one pass."""
     if stages is None:
         return None
     if stages.scheduler2 and stages.scheduler2 not in LTX_SCHEDULERS:      # picked for another model
@@ -429,15 +457,32 @@ def _run(manifest, ctx) -> dict:
     ctx.check_cancel()
 
     picture_path = _start_picture(manifest, ctx, width, height)
-    picture = None if picture_path is None else pictures.load(picture_path, width, height)
     video_shape = torch.Size([1, 128, (frames - 1) // 8 + 1, height // 32, width // 32])
     audio_shape = torch.Size([1, 8, max(1, round(frames / FPS * AUDIO_LATENTS_PER_SECOND)), 16])
     shapes = [video_shape, audio_shape]
-    start = None
-    if picture is not None:
-        pixels = compressed(picture).movedim(-1, 1).unsqueeze(2) * 2 - 1
+    guide_paths = _guide_pictures(manifest, ctx, width, height, frames)
+    crf = START_COMPRESSION[model.text_encoder.config.version]
+
+    def latents_of(paths, w, h):
+        """The pictures at a size, each as the video model stores one frame."""
+        out = []
         with ctx.memory.use(names["ltx.vae"]):
-            start = model.video_vae.encode(pixels.to(ctx.device, ctx.dtype)).float().cpu()
+            for path in paths:
+                ctx.check_cancel()
+                pixels = compressed(pictures.load(path, w, h), crf).movedim(-1, 1).unsqueeze(2) * 2 - 1
+                out.append(model.video_vae.encode(pixels.to(ctx.device, ctx.dtype)).float().cpu())
+        return out
+
+    def pinned(w, h):
+        """(the start picture, the guides) at a size. A guide held loosely carries noise of its own, the same at every step."""
+        if picture_path is None and not guide_paths:
+            return None, []
+        got = latents_of(([picture_path] if picture_path else []) + [g[0] for g in guide_paths], w, h)
+        first = got.pop(0) if picture_path else None
+        gen = torch.Generator(device="cpu").manual_seed(manifest["seed"] + 104729)
+        return first, [(z, torch.randn(z.shape, generator=gen), frame, 1.0 - strength) for z, (_p, frame, strength) in zip(got, guide_paths)]
+
+    start, guides = pinned(width, height)
     generator = torch.Generator(device="cpu").manual_seed(manifest["seed"])
     noise = [torch.randn(shape, generator=generator, dtype=torch.float32) for shape in shapes]
     clean = [torch.zeros(shape) for shape in shapes]
@@ -480,20 +525,17 @@ def _run(manifest, ctx) -> dict:
     plan = _plan(values["stages"], sigmas, video_shape, settings, ms, ctx)
     if plan:
         hooks.state.steps = steps = len(plan["first"]) - 1 + len(plan["second"]) - 1
-        plan["picture"] = picture_path
 
     extra = {}
     provider = getattr(hooks.state, "attention", attention.SDPA)
     if hooks.has("attention") or provider != attention.SDPA:
         extra["attend"] = hooks.wrap("attention", attention.function(provider))
 
-    working = WORKING_BASE + video_shape[2:].numel() * WORKING_PER_TOKEN
-    small_start = None
-    if plan and picture is not None:                              # the small first stage keeps a small copy of the first frame
+    working = WORKING_BASE + (video_shape[2] + len(guides)) * video_shape[3:].numel() * WORKING_PER_TOKEN
+    small_start, small_guides = None, []
+    if plan:                                                      # the small first stage keeps small copies of the pictures
         h1, w1 = plan["grid"]
-        pixels = compressed(pictures.load(plan["picture"], w1 * 32, h1 * 32)).movedim(-1, 1).unsqueeze(2) * 2 - 1
-        with ctx.memory.use(names["ltx.vae"]):
-            small_start = model.video_vae.encode(pixels.to(ctx.device, ctx.dtype)).float().cpu()
+        small_start, small_guides = pinned(w1 * 32, h1 * 32)
 
     _say(ctx, "bringing the model to the card")
     # LoRAs asked to be merged are folded into int8 weights here (and taken out again for a run with other ones)
@@ -528,7 +570,7 @@ def _run(manifest, ctx) -> dict:
             def unpack(x):
                 return (x[:, :, :cut].reshape(x.shape[0], *shape[1:]), x[:, :, cut:].reshape(x.shape[0], *audio_shape[1:]))
 
-            held = None
+            held, passes = None, [(z.to(device), n.to(device), frame, loose) for z, n, frame, loose in (small_guides if small else guides)]
             if first_frame is not None:
                 mask = torch.ones(1, 1, *shape[2:])
                 mask[:, :, :1] = 0.0
@@ -544,7 +586,8 @@ def _run(manifest, ctx) -> dict:
                 video, audio = unpack(x)
                 if held is not None:                              # the start picture stays what it is, at noise level zero
                     video = video * held[0] + held[1] * (1 - held[0])
-                velocity = model.denoiser(video.to(dtype), audio.to(dtype), sigma, words, frame_rate=FPS,
+                riding = [(z if not loose else torch.lerp(z, n, float(sigma.reshape(-1)[0]) * loose), frame, loose) for z, n, frame, loose in passes]
+                velocity = model.denoiser(video.to(dtype), audio.to(dtype), sigma, words, frame_rate=FPS, guides=riding,
                                           denoise_mask=None if held is None else held[0].expand(x.shape[0], -1, -1, -1, -1), **extra)
                 out = ms.calculate_denoised(sigma, pack(*(v.float() for v in velocity)), pack(video, audio).float())
                 if held is not None:

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { addScene, removeScene, restoreToPlan, reorder, resize, trimLeft, slip, split, nudge, dropMedia, missingMedia, useForAll, referenceForAll } from "../edits.js";
+import { addScene, removeScene, restoreToPlan, reorder, resize, trimLeft, slip, split, nudge, dropMedia, withGuides, missingMedia, useForAll, referenceForAll } from "../edits.js";
 import { seconds, segments } from "../scenes.js";
 
 const mk = (extra = {}) => ({
@@ -130,14 +130,21 @@ test("removing the root of a cut hands over the pictures and prefix it has now, 
   assert.deepEqual([left.references, left.first_frame, left.last_frame, left.source_image, "anchor" in left], [["new"], "f1", null, "s1", false]);
 });
 
+test("new guide frames are spread over the clip, stand in order of time and stop at the most a clip takes", () => {
+  const one = withGuides([{ media: "a", at: 2.5, strength: 0.5 }], ["b", "c"], 6);
+  assert.deepEqual(one, [{ media: "b", at: 2, strength: 1 }, { media: "a", at: 2.5, strength: 0.5 }, { media: "c", at: 4, strength: 1 }]);
+  assert.equal(withGuides(one, Array.from({ length: 20 }, (_, i) => `x${i}`), 6).length, 8);
+});
+
 test("media gone from the bin leaves every place the model would be given it from", () => {
   const p = mk({ fixed_source_image: "x", fixed_references: { x: 1, k: 2 } });
   Object.assign(p.scenes[0], { source_image: "x", first_frame: "x", last_frame: "k", references: ["k", "x"] });
-  Object.assign(p.scenes[1], { last_frame: "x" });
+  Object.assign(p.scenes[1], { last_frame: "x", guide_frames: [{ media: "x", at: 1, strength: 1 }, { media: "k", at: 2, strength: 1 }] });
   assert.equal(dropMedia(p, (id) => id === "x"), true);
   assert.deepEqual([p.fixed_source_image, p.fixed_references], [null, { k: 2 }]);
   assert.deepEqual([p.scenes[0].source_image, p.scenes[0].first_frame, p.scenes[0].last_frame, p.scenes[0].references], ["", null, "k", ["k"]]);
   assert.equal(p.scenes[1].last_frame, null);
+  assert.deepEqual(p.scenes[1].guide_frames.map((g) => g.media), ["k"]);
   assert.equal(dropMedia(p, (id) => id === "x"), false, "nothing left to drop");
 });
 
