@@ -6,14 +6,11 @@ value is about to leave the app for a real run, so editing a scene and
 looking at what it produced always shows what was actually typed, not an
 expanded copy nothing can trace back.
 
-Order matches v4's: anchor and postfix are joined to the scene text FIRST,
-then shortcuts expand across the whole combined string (a shortcut trigger
-sitting right at the anchor/scene boundary still matches), then `$variables`
-resolve last. Resolving last means a variable's OWN text is never re-scanned
-for shortcut triggers -- only the anchor/scene/postfix text is -- but a
-variable may still reference another variable, since resolve_variables()
-recurses through the variable map itself (see its own docstring for the
-cycle-safety that recursion needs).
+Anchor and postfix are joined to the scene text FIRST, then `$variables` and
+shortcuts expand across the whole combined string: a shortcut trigger sitting
+right at the anchor/scene boundary still matches, and one inside a variable's
+text expands as if it had been typed there. A variable may reference another
+one, and a shortcut's text may hold variables (see shortcuts.expand()).
 """
 
 from __future__ import annotations
@@ -41,8 +38,7 @@ def build(scene_text: str, *, anchor: str = "", postfix: str = "",
     postfix = str(postfix or "").strip() if postfix_enabled else ""
     combined = " ".join(p for p in (anchor, str(scene_text or "").strip(), postfix) if p)
     combined = _TYPED_ALTERNATIVES.sub(_protect, combined)
-    expanded = shortcuts_mod.expand(combined, shortcuts=shortcuts, seed=seed, commit=commit, alternatives=True)
-    done = shortcuts_mod.resolve_variables(expanded, variables)
+    done = shortcuts_mod.expand(combined, shortcuts=shortcuts, seed=seed, commit=commit, alternatives=True, variables=variables)
     return number_shots(done) if shot_numbers else done
 
 

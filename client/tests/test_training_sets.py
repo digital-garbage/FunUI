@@ -81,18 +81,19 @@ def test_a_clip_and_its_upscaled_copy_are_learned_from_once():
 
 
 def test_a_rated_prompt_becomes_a_caption_from_the_parts_asked_for():
+    from core import shortcuts
     doc = {"anchor": "cinematic", "postfix": "35mm", "postfix_enabled": True, "variables": [{"name": "hero", "value": "Ann"}]}
-    expand = lambda t: t.replace("fox", "red fox")
-    resolve = lambda t, v: t.replace("$hero", "Ann")
-    ask = lambda *include: rated.prompt_caption("  a fox\n runs $hero  home ", doc, include, expand, resolve)
+    items = [shortcuts.Shortcut("fox", ["fox"], ["red fox"]), shortcuts.Shortcut("Ann", ["Ann"], ["tall Ann"])]
+    expand = lambda t, variables=None: shortcuts.expand(t, shortcuts=items, seed=1, variables=variables)
+    ask = lambda *include: rated.prompt_caption("  a fox\n runs $hero  home ", doc, include, expand)
     assert ask("main") == "a red fox runs $hero home", "variables stay as written unless asked for"
-    assert ask("main", "variables") == "a red fox runs Ann home"
-    assert ask("prefix", "main", "postfix", "variables") == "cinematic a red fox runs Ann home 35mm"
+    assert ask("main", "variables") == "a red fox runs tall Ann home"
+    assert ask("prefix", "main", "postfix", "variables") == "cinematic a red fox runs tall Ann home 35mm"
     assert ask() == ""
     assert rated.prompt_caption("x", {**doc, "postfix_enabled": False}, ("main", "postfix")) == "x"
     media = {"filename": "a.mp4", "subfolder": "", "type": "output"}
     project = {"id": "p", "anchor": "A", "scenes": [{"id": "s", "rating": "10", "rated": {"text": "a $hero fox"}}], "scene_renders": {"s": {"media": media}}}
-    assert rated.scan([project], expand, resolve, ("prefix", "main"))[0]["caption"] == "A a $hero red fox"
+    assert rated.scan([project], expand, ("prefix", "main"))[0]["caption"] == "A a $hero red fox"
 
 
 def _clip(path, frames, fps=24):

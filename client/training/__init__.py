@@ -84,8 +84,8 @@ def register(table, base: str, result_file=None, on_backend=lambda: None) -> Non
     store.forget_unused()
     from core import projects, shortcuts
 
-    def expand(t):
-        return shortcuts.expand(t, seed=1)
+    def expand(t, variables=None):
+        return shortcuts.expand(t, seed=1, variables=variables)
 
     async def off(fn, *args):
         return await asyncio.to_thread(fn, *args)
@@ -170,14 +170,14 @@ def register(table, base: str, result_file=None, on_backend=lambda: None) -> Non
                 docs.append({**project.to_dict(), "id": entry["id"]})
         doc_of = {d["id"]: d for d in docs}
         parts = [p for p in (include or "main").split(",") if p in rated.INCLUDE]
-        found = rated.scan(docs, expand, shortcuts.resolve_variables, parts)
+        found = rated.scan(docs, expand, parts)
         here = [(r, find({"kind": "output", **r["media"]})) for r in found]
         paths = {id(r): p for r, p in here if p}                                 # a rating is not a video: only results still on this computer
         out = []
         for r in rated.once([r for r, p in here if p]):
             path = paths[id(r)]
             doubtful = not rated.is_this_video(r, path)
-            r = {**r, "caption": rated.prompt_caption(r["prompt_text"], doc_of.get(r["project"]), parts, expand, shortcuts.resolve_variables)}
+            r = {**r, "caption": rated.prompt_caption(r["prompt_text"], doc_of.get(r["project"]), parts, expand)}
             out.append({**r, "doubtful": doubtful})
         if want:
             out = [r for r in out if r["label"] == want]

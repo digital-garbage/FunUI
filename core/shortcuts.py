@@ -547,10 +547,14 @@ def matcher(items=None):
     return fired
 
 
-def expand(text: str, shortcuts: list[Shortcut] | None = None, seed: int = 0, commit: bool = False, alternatives: bool = False) -> str:
-    """`alternatives`: carry `DANCE|ZOOM` as ⟦a¦b⟧ for Prompt markup to read; otherwise it reads "a | b" like any plain text."""
+def expand(text: str, shortcuts: list[Shortcut] | None = None, seed: int = 0, commit: bool = False, alternatives: bool = False,
+           variables=None) -> str:
+    """`alternatives`: carry `DANCE|ZOOM` as ⟦a¦b⟧ for Prompt markup to read; otherwise it reads "a | b" like any plain text.
+
+    `variables`: the project's `$name` texts, filled in as part of the same pass, so a trigger inside a variable expands
+    as if it had been typed there. None leaves every `$name` as written."""
     with _REVOLVER_LOCK:
-        return _expand(text, shortcuts, seed, commit, alternatives)
+        return _expand(resolve_variables(text, variables), shortcuts, seed, commit, alternatives, variables)
 
 
 #: How the prompt carries "A or B" options once the raw text has been split: ⟦A¦B⟧. Not "[A|B]", because expanded
@@ -559,7 +563,7 @@ ALT_OPEN, ALT_SEP, ALT_CLOSE = "⟦", "¦", "⟧"
 _PIPE = re.compile(r"\s*\|\s*")
 
 
-def _expand(text: str, shortcuts, seed: int, commit: bool, alternatives: bool = False) -> str:
+def _expand(text: str, shortcuts, seed: int, commit: bool, alternatives: bool = False, variables=None) -> str:
     """Every enabled shortcut's trigger, replaced with one of its
     replacements (random when there is more than one). Deterministic: the
     pick is seeded from `seed`, or from the text itself when seed is 0 --
@@ -573,6 +577,9 @@ def _expand(text: str, shortcuts, seed: int, commit: bool, alternatives: bool = 
     its cycle instead. A preview only PEEKS (reads the stored cycle, saves
     nothing) so it shows exactly what the next generation will draw; only
     `commit=True` -- a real generation -- moves the cycle on.
+
+    A replacement is not searched for further triggers, but a `$variable` in it is filled in and its text is: without
+    the shortcuts it was reached through, so "fox" -> "$animal" with animal = "red fox" ends at "red fox".
     """
     original = str(text or "")
     if not original:
@@ -585,13 +592,28 @@ def _expand(text: str, shortcuts, seed: int, commit: bool, alternatives: bool = 
     rng_seed = int(seed or 0) or int(hashlib.md5(original.encode("utf-8")).hexdigest()[:12], 16)
     rng = random.Random(rng_seed)
     removed = False
+    names = {n for n, _ in _variable_pairs(variables)}
+    budget = _VARIABLE_MAX_OUTPUT
 
-    def replace(m):
+    def fill(choice, through):
+        """`choice` with its variables filled in, and the triggers inside their texts expanded."""
+        def one(m):
+            nonlocal budget
+            if m.group(1) not in names or budget <= 0:
+                return m.group(0)
+            value = resolve_variables(m.group(0), variables)
+            budget -= len(value) + 1
+            return run(value, through)
+        return _VARIABLE_TOKEN.sub(one, choice) if names and "$" in choice else choice
+
+    def replace(m, through):
         nonlocal removed, drew
         for i, (_, _, replacements, name) in enumerate(candidates):
             if m.group(f"t{i}") is None:
                 continue
             key = name.lower()
+            if key in through:
+                return m.group(0)
             if revolver["enabled"] and len(replacements) > 1:
                 choice = _draw(revolver["state"], key, replacements, revolver["random"], rng)
                 drew = True
@@ -599,27 +621,31 @@ def _expand(text: str, shortcuts, seed: int, commit: bool, alternatives: bool = 
                 choice = rng.choice(replacements)
             if not choice:
                 removed = True
-            return choice
+            return fill(choice, through | {key})
         return m.group(0)  # unreachable: `combined` only matches a known group
 
     # Shortcuts joined by "|" are alternatives: DANCE|ZOOM -> ⟦dance text¦zoom text⟧, which Prompt markup reads.
     # A "|" next to anything that is not a shortcut is left alone.
     found = re.compile(combined, re.IGNORECASE | re.UNICODE)
-    pieces, pos = [], 0
-    while (m := found.search(original, pos)):
-        pieces.append(original[pos:m.start()])
-        chosen, seps, end = [replace(m)], [], m.end()
-        while (sep := _PIPE.match(original, end)) and (nxt := found.match(original, sep.end())):
-            seps.append(sep.group(0))
-            chosen.append(replace(nxt))
-            end = nxt.end()
-        if len(chosen) > 1 and all(chosen):
-            pieces.append(ALT_OPEN + ALT_SEP.join(chosen) + ALT_CLOSE if alternatives else " | ".join(chosen))
-        else:
-            pieces.append("".join(c + sp for c, sp in zip(chosen, [*seps, ""])))
-        pos = end
-    pieces.append(original[pos:])
-    expanded = "".join(pieces)
+
+    def run(source, through=frozenset()):
+        pieces, pos = [], 0
+        while (m := found.search(source, pos)):
+            pieces.append(source[pos:m.start()])
+            chosen, seps, end = [replace(m, through)], [], m.end()
+            while (sep := _PIPE.match(source, end)) and (nxt := found.match(source, sep.end())):
+                seps.append(sep.group(0))
+                chosen.append(replace(nxt, through))
+                end = nxt.end()
+            if len(chosen) > 1 and all(chosen):
+                pieces.append(ALT_OPEN + ALT_SEP.join(chosen) + ALT_CLOSE if alternatives else " | ".join(chosen))
+            else:
+                pieces.append("".join(c + sp for c, sp in zip(chosen, [*seps, ""])))
+            pos = end
+        pieces.append(source[pos:])
+        return "".join(pieces)
+
+    expanded = run(original)
     if drew and commit:
         with _LOCK:
             _save_revolver(revolver)
@@ -638,6 +664,11 @@ _VARIABLE_MAX_DEPTH = 64
 #: level's re.sub still has to concatenate the (now O(1)-computed) child
 #: result multiple times, so the memo bounds compute but not output size.
 _VARIABLE_MAX_OUTPUT = 100_000
+
+
+def _variable_pairs(variables) -> list[tuple[str, str]]:
+    named = [(str((v or {}).get("name") or "").lstrip("$").strip(), str((v or {}).get("value") or "")) for v in variables or []]
+    return [(name, value) for name, value in named if name]
 
 
 def resolve_variables(text: str, variables) -> str:
@@ -662,11 +693,7 @@ def resolve_variables(text: str, variables) -> str:
     total characters produced -- once hit, remaining tokens are left literal
     rather than expanded.
     """
-    var_map: dict[str, str] = {}
-    for v in (variables or []):
-        name = str((v or {}).get("name") or "").lstrip("$").strip()
-        if name:
-            var_map[name] = str((v or {}).get("value") or "")
+    var_map = dict(_variable_pairs(variables))
     if not var_map:
         return str(text or "")
 

@@ -44,12 +44,12 @@ def _media(raw):
 INCLUDE = ("prefix", "main", "postfix", "variables")
 
 
-def prompt_caption(text, doc=None, include=("main",), expand=None, resolve=None) -> str:
+def prompt_caption(text, doc=None, include=("main",), expand=None) -> str:
     """A rated result's prompt as a caption, from the parts asked for.
 
     `include` names the parts: prefix and postfix are the project's anchor and postfix, main is the scene's own words,
-    variables fills in `$name` (left as written when not asked for). `expand(text)` is the app's shortcut
-    expansion; `resolve(text, variables)` fills the variables in.
+    variables fills in `$name` (left as written when not asked for). `expand(text, variables)` is the app's
+    shortcut expansion, which also fills the variables in when it gets them.
     """
     doc = doc if isinstance(doc, dict) else {}
     want = set(include or ())
@@ -62,9 +62,7 @@ def prompt_caption(text, doc=None, include=("main",), expand=None, resolve=None)
         parts.append(doc.get("postfix"))
     joined = " ".join(" ".join(str(p or "").split()) for p in parts).strip()
     if expand and joined:
-        joined = " ".join(str(expand(joined)).split())
-    if "variables" in want and resolve:
-        joined = resolve(joined, doc.get("variables"))
+        joined = str(expand(joined, doc.get("variables") if "variables" in want else None))
     return " ".join(joined.split())
 
 
@@ -79,7 +77,7 @@ def is_this_video(result, path, slack_ms: int = 120_000) -> bool:
     return not newer
 
 
-def scan(projects, expand=None, resolve=None, include=("main",)) -> list[dict]:
+def scan(projects, expand=None, include=("main",)) -> list[dict]:
     """[{project, project_name, label, rating, media, caption}] for every rated result in these project documents.
 
     The caption is the prompt that made the result, built by `prompt_caption` from the parts in `include`.
@@ -96,7 +94,7 @@ def scan(projects, expand=None, resolve=None, include=("main",)) -> list[dict]:
             return
         seen.add(key)
         out.append({"project": doc.get("id", ""), "project_name": doc.get("name", ""), "label": label, "rating": str(rating),
-                    "media": media, "caption": prompt_caption(caption, doc, include, expand, resolve), "prompt_text": " ".join(str(caption or "").split()),
+                    "media": media, "caption": prompt_caption(caption, doc, include, expand), "prompt_text": " ".join(str(caption or "").split()),
                     "rated_at": at if isinstance(at, (int, float)) else None,
                     "run": str(run or ""), "worked_on": worked or media["subfolder"].split("/")[0] in WORKED_ON})
 
