@@ -29,7 +29,7 @@ TINY = dict(in_channels=8, audio_in_channels=128, num_layers=2, num_attention_he
 # the settings the two released versions differ from the plain defaults in
 LTX23 = dict(caption_projection_first_linear=False, cross_attention_adaln=True,
              apply_gated_attention=True, connector_apply_gated_attention=True, causal_temporal_positioning=True,
-             use_middle_indices_grid=True, rope_type="split", frequencies_precision="float64")
+             use_middle_indices_grid=True, rope_type="split", frequencies_precision="float64", av_ca_timestep_scale_multiplier=1000.0)
 
 
 def randomize(model, seed=0):
