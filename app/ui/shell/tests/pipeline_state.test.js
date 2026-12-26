@@ -1008,6 +1008,21 @@ test("H3 hides unsupported controls without erasing a project's saved Detail set
   assert.equal(ps.currentValues().sharpen.enabled, true);
 });
 
+test("a setting the picked model has no use for is left out of its module and comes back with a model that has", async () => {
+  const ps = load([]);
+  lastApi.modules = async () => ({ modules: [{ id: "steer", settings: { enabled: { default: false }, sound: { default: 0, unavailable_for: ["h3"] } } }],
+    sinks: [{ node: "FunUI Settings", input: "settings" }] });
+  lastApi.pipeline = async () => ({ slots: [
+    { id: "model", node: "FunUI Model", inputs: { family: "h3" } },
+    { id: "settings", node: "FunUI Settings", inputs: { settings: JSON.stringify({ steer: { sound: 2 } }) } },
+  ], incomplete: [], refused: [], queueable: true });
+  await ps.ensureLoaded();
+  assert.deepEqual(Object.keys(ps.modulesById().steer.settings), ["enabled"]);
+  await ps.save({ inputs: { model: { family: "ltx" } } });
+  assert.deepEqual(Object.keys(ps.modulesById().steer.settings), ["enabled", "sound"]);
+  assert.equal(ps.currentValues().steer.sound, 2);
+});
+
 test("Movement infusion settings and wheel share the project override and clear old disables together", async () => {
   const posts = [], ps = load(posts), id = "conditioning_shot_camera";
   lastApi.modules = async () => ({ modules: [{ id, settings: { enabled: { default: true } } }] });

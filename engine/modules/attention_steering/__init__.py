@@ -1,4 +1,5 @@
-"""Lead H3 toward what was liked: prompt and previous-frame attention are adjusted together in blocks 10 through 45 throughout sampling."""
+"""Lead the video toward what was liked. On H3 prompt and previous-frame attention are adjusted together in blocks 10 through 45 throughout
+sampling; on LTX its text, picture and sound layers each have an amount of their own (ltx.py)."""
 
 CONTRACT = 2
 ID = "attention_steering"
@@ -8,7 +9,7 @@ STATION = "sample"
 MOUNT = "generation.sampling"
 CATEGORY = "sampling"
 STATUS = "experimental"
-REQUIRES = ["video_stream", "audio_stream", "flow_shift"]
+REQUIRES = ["steerable"]             # attention whose layers it knows: H3's and LTX's
 HOOKS = ["attention", "step_after"]
 SWITCH = "enabled"
 
@@ -18,13 +19,17 @@ BASE_RANGE = .06
 MAX_RANGE = .24  # four times the initial range, at most one logit per key
 RANGE_STEP = .02
 
+# LTX: what is steered, and into how many parts its blocks are cut. A clip's record is [levers, groups].
+LEVERS = ("prompt", "previous", "sound")
+GROUPS = 4
+
 
 def logit_limit(prompt, temporal):
     return min(1., .25 * max(1., abs(prompt)/BASE_RANGE, abs(temporal)/BASE_RANGE))
 
 SETTINGS = {
     "enabled": {"type": "bool", "default": False, "label": "Attention steering",
-                "hint": "Changes how closely the video follows your prompt and the frame before, and learns the amounts from your ratings. "
+                "hint": "Changes how closely the video follows your prompt and the frame before (with LTX also the sound), and learns the amounts from your ratings. "
                         "Uses up to 2,000 ratings of the Taste key and gives more weight to similar scenes. "
                         "Variability feedback adjusts how widely it explores. Experimental."},
     "force": {"type": "bool", "default": False, "label": "Forced strength",
@@ -36,6 +41,9 @@ SETTINGS = {
     "force_previous": {"type": "float", "default": 0., "min": -8., "max": 8., "step": .02, "ui": "slider", "label": "Pull to the previous frame",
                        "hint": "Above 0 keeps closer to the frame before, below 0 moves away from it. Learned steering stays between -0.24 and 0.24.",
                        "when": {"enabled": True, "force": True}},
+    "force_sound": {"type": "float", "default": 0., "min": -8., "max": 8., "step": .02, "ui": "slider", "label": "Pull to the sound",
+                    "hint": "Above 0 the picture follows the sound more, such as lips and footsteps, below 0 less. Learned steering stays between -0.24 and 0.24.",
+                    "when": {"enabled": True, "force": True}, "trait": "sound_layers"},
 }
 
 # Both directions can vary independently. Include single-control trials too.

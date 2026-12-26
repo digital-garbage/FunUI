@@ -7,7 +7,7 @@ from core.terms import signature
 
 from . import PHASES, MAX_RANGE, START, logit_limit, trajectory, blend
 from .observe import compare
-from . import context, correction, forced
+from . import context, correction, forced, ltx
 
 
 def steer(q, k, layout, prompt, temporal, stats=None, limit=None):
@@ -77,6 +77,8 @@ def adjust(original, d, p, pp, cap, prompt, temporal, stats=None):
 
 
 def sample(run):
+    if (getattr(run, "values", None) or {}).get("sound_layers"):
+        return ltx.sample(run)
     pushed = forced.amounts(getattr(run, "settings", None))
     if pushed:
         return forced.sample(run, *pushed)

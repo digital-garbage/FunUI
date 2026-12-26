@@ -122,6 +122,9 @@ def ui_manifest(caps: dict, local=()) -> dict:
         unfit = [family for family, model in known.items() if decl and decl.joins_jobs and not _usable(decl, model)]
         if unfit:
             out[-1]["unavailable_for"] = unfit
+        for spec in settings.values():               # one setting of a module may need more of the model than the module does
+            if spec.get("trait"):
+                spec["unavailable_for"] = [family for family, model in known.items() if spec["trait"] not in model.traits]
         if decl is not None and decl.joins_jobs and decl.settings:          # a station module (SLA, Compile) is switched and found like any other: its settings live on its station
             control[ui_id] = {"controllable": True, **({"quarantine": failed[module_id]} if module_id in failed else {})}
     out += [{"id": m, "title": LOCAL_TITLES.get(m, m.capitalize()), "mount": "", "settings": dict(LOCAL_SETTINGS.get(m, {})), "requires": [], "uses": [], "uses_when": {}, "roles": [],

@@ -345,7 +345,8 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
     return m.unavailable_for.includes(family);
   }
   function offeredModules() {
-    return Object.fromEntries(Object.entries(modulesById).filter(([, m]) => !unavailable(m)));
+    return Object.fromEntries(Object.entries(modulesById).filter(([, m]) => !unavailable(m)).map(([id, m]) => [id,
+      Object.values(m.settings || {}).some(unavailable) ? { ...m, settings: Object.fromEntries(Object.entries(m.settings).filter(([, s]) => !unavailable(s))) } : m]));
   }
   const cameraId = "conditioning_shot_camera";
   function disabledModules(values) {

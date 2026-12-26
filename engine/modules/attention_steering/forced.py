@@ -12,11 +12,13 @@ LIMIT = 8.
 FIRST, LAST = 10, 45
 
 
-def amounts(settings):
-    """(prompt, previous frame) when the push is forced, else None."""
+def amounts(settings, sound=False):
+    """(prompt, previous frame), and the sound where the model has layers for it, when the push is forced, else None."""
     if not (settings or {}).get("force"):
         return None
     pair = float(settings.get("force_prompt", 0.)), float(settings.get("force_previous", 0.))
+    if sound:
+        pair += float(settings.get("force_sound", 0.)),
     if not all(abs(x) <= LIMIT for x in pair):
         raise ValueError(f"Forced strength must be within ±{LIMIT:g}.")
     return pair

@@ -491,7 +491,7 @@ class LTXAVModel(nn.Module):
         x = (vx, ax)
         for i, layer in enumerate(self.transformer_blocks):
             def run(state, layer=layer, i=i):
-                return layer(state, c, attend=attend, info={"block_index": i})
+                return layer(state, c, attend=attend, info={"block_index": i, "blocks": len(self.transformer_blocks), "frames": frames})
             for hook in reversed(hooks):
                 run = (lambda state, hook=hook, inner=run, i=i: hook(i, state, inner))
             x = run(x)

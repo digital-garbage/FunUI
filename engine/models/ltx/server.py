@@ -471,6 +471,7 @@ def _run(manifest, ctx) -> dict:
     words = conditioning(cond)
     values = {"stages": None, "finishes": ("sampling",), "reader": reader, "encode": encode, "spoken": prepared["prompt"],
               "prompt": words.embeds, "text_tags": words.token_tags, "negative": negative_words, "sampling_manifest": manifest,
+              "sound_layers": True, "picture_width": model.denoiser.inner_dim,
               "load_upscaler": ("ltx", lambda path: upsampler.load(path, model.video_vae.per_channel_statistics, ctx.dtype))}
     ctx.join("sample", model=model, values=values)
     cond = values.get("steered_prompt", cond)                  # a module may have added to the words, or put others in their place

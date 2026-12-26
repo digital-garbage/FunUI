@@ -32,6 +32,7 @@ class PrepareRun:
     cond: Any = None
     notes: list = field(default_factory=list)
     prompt: str = ""
+    family: str = "h3"                                          # the video model of this run
     size: Dict[str, Any] = field(default_factory=dict)          # the run's width, height and length
 
     seed: Optional[int] = None
@@ -94,20 +95,21 @@ def pack_directions(handle, kind, names, strength):
     return found, f"key {handle.key!r}: " + "; ".join(parts or ["learning"])
 
 
-def _prompt_file(text: str):
-    return taste.prompts_dir() / (hashlib.sha256(text.encode("utf-8")).hexdigest() + ".npy")
+def _prompt_file(text: str, family: str = "h3"):
+    """Each model reads a prompt in its own way, so each has its own file of it."""
+    return taste.prompts_dir() / (hashlib.sha256(text.encode("utf-8")).hexdigest() + ("" if family == "h3" else f"-{family}") + ".npy")
 
 
-def known_cond(text: str):
+def known_cond(text: str, family: str = "h3"):
     """The pooled prompt an earlier run of this exact prompt text reported, or None."""
     try:
-        return np.load(_prompt_file(text), allow_pickle=False)
+        return np.load(_prompt_file(text, family), allow_pickle=False)
     except (OSError, ValueError):
         return None
 
 
-def remember_cond(text: str, cond: np.ndarray) -> None:
-    path = _prompt_file(text)
+def remember_cond(text: str, cond: np.ndarray, family: str = "h3") -> None:
+    path = _prompt_file(text, family)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
     with open(tmp, "wb") as fh:
@@ -119,7 +121,8 @@ def prepare(manifest: dict, titles: Optional[Dict[str, str]] = None) -> tuple:
     """-> (manifest to send, pending record, notes). The given manifest is not changed."""
     out = copy.deepcopy(manifest)
     titles = titles or {}
-    notes, pending = [], {"key": None, "kinds": {}, "prompt": (manifest.get("inputs") or {}).get("prompt") or ""}
+    family = str((manifest.get("model") or {}).get("family") or "h3")
+    notes, pending = [], {"key": None, "kinds": {}, "family": family, "prompt": (manifest.get("inputs") or {}).get("prompt") or ""}
     chosen = out.pop("taste", None) or {}
     key = str(chosen.get("key") or "").strip() or taste.DEFAULT
     handle = taste.Handle(key)                          # a bad name is the user's to fix: ValueError says so
@@ -137,7 +140,7 @@ def prepare(manifest: dict, titles: Optional[Dict[str, str]] = None) -> tuple:
             continue
         title = titles.get(module_id, module_id)
         run = PrepareRun(module_id, dict((out.get("settings") or {}).get(module_id) or {}), handle,
-                         known_cond(pending["prompt"]), prompt=pending["prompt"], size=dict(out.get("size") or {}), rewritten=rewritten, seed=out.get('seed'), ideas_only=ideas_only)
+                         known_cond(pending["prompt"], family), prompt=pending["prompt"], family=family, size=dict(out.get("size") or {}), rewritten=rewritten, seed=out.get('seed'), ideas_only=ideas_only)
         try:
             got, capture = part.prepare(run)
         except LookupError as exc:                          # needs something the run lacks: off for this run
@@ -163,7 +166,7 @@ def finish(job_id: str, pending: Optional[dict], job: dict) -> None:
             cond = entries.get("cond") if isinstance(entries, dict) else None
             if cond is not None and pending.get("prompt"):
                 try:
-                    remember_cond(pending["prompt"], decode_array(cond))
+                    remember_cond(pending["prompt"], decode_array(cond), pending.get("family") or "h3")
                 except (KeyError, ValueError, OSError) as exc:
                     log.warning("could not keep the pooled prompt: %s", exc)
         for module_id, entries in (job.get("captures") or {}).items():

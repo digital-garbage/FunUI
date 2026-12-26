@@ -1,6 +1,6 @@
 """Deterministic, bounded exploration of joint focus settings, local to a checkpoint."""
 from client.taste import FOCUS_ROWS
-from . import ID, MAX_RANGE, START, TRIALS, explorer, continuous, preferences, policy, PHASES
+from . import ID, MAX_RANGE, START, TRIALS, explorer, continuous, ltx_learn, preferences, policy, PHASES
 
 KEEP = FOCUS_ROWS
 
@@ -132,7 +132,8 @@ def prepare(run):
     if settings.get("force"):
         run.note("forced strength: your ratings are not used, and nothing is learned from this clip")
         return {}, {}
-    rows = run.taste.rows(KIND)
+    on_ltx = getattr(run, "family", "") == "ltx"
+    rows = [r for r in run.taste.rows(KIND) if ltx_learn.fits(r) == on_ltx]      # one record, but amounts of one model mean nothing to the other
     from client.rating_context import matching
     # A run that drops the typed prompt is not matched by it: what its model will read is not known yet.
     text, cond = ("", None) if getattr(run, "ideas_only", False) else (run.prompt, run.cond)
@@ -140,7 +141,9 @@ def prepare(run):
     from .adherence import corrections, grip
     correction = corrections(local)
     counts = len(rows), len(local)
-    least = max(grip(local), .5 * grip(rows[-20:]))                 # clips of this prompt first, then how H3 has been doing lately
+    least = max(grip(local), .5 * grip(rows[-20:]))                 # clips of this prompt first, then how the model has been doing lately
+    if on_ltx:
+        return ltx_learn.prepare(run, rows, cond, least), {}
 
     def other_feedback(row):
         return set(row.get("faults") or {}) != {"adherence"}

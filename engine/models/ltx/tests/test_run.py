@@ -118,7 +118,7 @@ def request(caps, **inputs):
     slots = stations.slots_for("ltx", caps)
     values = {"prompt": {"text": "a red fox"}, "size": {"width": 96, "height": 64, "length": 17}, "sampling": {"seed": 3, "steps": 3}}
     for slot, given in inputs.items():
-        if slot in ("two_stage", "ideas"):                   # a menu module: its settings ride in the settings tree
+        if slot in ("two_stage", "ideas", "attention_steering"):                   # a menu module: its settings ride in the settings tree
             tree = json.loads(values.get("settings", {}).get("settings", "{}"))
             values["settings"] = {"settings": json.dumps({**tree, slot: given})}
         else:
@@ -627,3 +627,43 @@ def test_an_ideas_rows_are_what_the_pipeline_makes_of_its_words(made):
 def test_ideas_run_on_ltx_25_too(made25, monkeypatch):
     seen, job = with_ideas(made25, monkeypatch)
     assert "Ideas added" in " ".join(job.notes) and "error" not in " ".join(job.notes).lower(), job.notes
+
+
+@pytest.mark.parametrize("beside", [{}, {"two_stage": {"enabled": True, "method": "plain"}}, {"ideas": {"enabled": True, "use": "add"}},
+                                    {"ideas": {"enabled": True, "use": "only"}}, {"sampling": {"cfg": 3.0}}, {"picture": True}], ids=str)
+@pytest.mark.parametrize("settings", [{"enabled": True}, {"enabled": True, "force": True, "force_prompt": 0.5, "force_previous": 1.0, "force_sound": -0.5}], ids=["learned", "forced"])
+def test_attention_steering_reaches_the_layers_and_comes_back_to_be_rated(made, monkeypatch, settings, beside):
+    from client import learning, taste
+    from engine.modules.attention_steering import client, ltx
+    from engine.modules.attention_steering.tests.test_ltx import clip
+    monkeypatch.setattr(taste, "ROOT", made[1].root / "taste-test")
+    taste.clear_kind("default", client.KIND)
+    for i in range(6):
+        taste.capture("default", client.KIND, clip([.1, .05, -.1])["rows"], prompt_id=f"old{i}", keep=client.KEEP)
+        taste.rate(f"old{i}", "liked")
+    beside, media = dict(beside), {}
+    if beside.pop("picture", False):
+        picture = io.BytesIO()
+        Image.new("RGB", (96, 64), (200, 40, 10)).save(picture, format="PNG")
+        media = {"source_image": [{"sha256": made[1].put(picture.getvalue(), "image/png"), "name": "start.png"}]}
+    asked, bare = request(made[2], attention_steering=settings, **beside), request(made[2], **beside)
+    asked["inputs"]["media"] = bare["inputs"]["media"] = media
+    manifest, pending, notes = learning.prepare(asked)
+    if "ideas" in beside:
+        manifest["learned"]["ideas"] = {"ideas": {"own": OWN}}
+    seen = set()
+    real = ltx.toward_previous
+    monkeypatch.setattr(ltx, "toward_previous", lambda q, k, frames, amount: seen.add((frames, round(amount, 4))) or real(q, k, frames, amount))
+    plain = run(made, bare)[0]
+    frames, _seconds, job, _c = run(made, manifest)
+    assert frames.shape == plain.shape and not np.array_equal(frames, plain)
+    assert any("Steering applied" in n for n in job.notes), job.notes
+    learning.finish("job12345", pending, {"captures": job.captures})
+    if settings.get("force"):
+        assert seen == {(3, 1.0)} and client.KIND not in job.captures
+        return
+    amounts = np.array(manifest["learned"][client.KIND]["amounts"])
+    assert {a for _f, a in seen} == set(amounts[1]) - {0.}
+    taste.rate("job12345", "liked")
+    newest = taste.Handle("default").rows(client.KIND)[-1]
+    assert newest["prompt_id"] == "job12345" and np.allclose(newest["rows"]["focus"], amounts) and "cond" in newest["rows"]
