@@ -154,7 +154,9 @@ def prepare(run):
     plan = {"text_dials": dials}
     if settings.get("interpret") and not getattr(run, "ideas_only", False):
         from . import interpretation
-        plan["interpretation"], count = interpretation.choose(run, local, rows)
+        stats = {}
+        plan["interpretation"], count = interpretation.choose(run, local, rows, stats=stats)
+        plan["interpretation_stats"] = stats
         plan["interpretation_ratings"] = count
         strength, exploration = plan["interpretation"][:2]
         run.note(f"Learned interpretation from {count} ratings, strength {strength:.2f}, exploration {exploration:.2f}")

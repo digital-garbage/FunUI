@@ -46,6 +46,7 @@ def test_request_to_rating(bench, reading):
     assert len(reports) == 1 and log_policy.steering_report(reports[0]) and log_policy.generation_report(reports[0])
     assert "Learned interpretation from 0 ratings, strength " in reports[0]
     assert "exploration " in reports[0] and "9 observations" in reports[0]
+    assert "direction confidence 0.00, random weight " in reports[0]
     assert not any("Learned interpretation" in n for n in plain.notes)
     assert same(plain, send(bench, {"enabled": True}, reading)[0])
     assert same(made, send(bench, ON, reading)[0])
@@ -125,3 +126,45 @@ def test_first_block_every_step_preserves_anchor_and_picture(bench):
         assert torch.equal(before[:, :-n], after[:, :-n])
         assert not torch.equal(before[:, -n:], after[:, -n:])
         torch.testing.assert_close(before.float().norm(dim=-1), after.float().norm(dim=-1), rtol=.005, atol=.001)
+
+
+def test_unrated_directions_have_no_preferred_sign():
+    draws = np.array([policy.choose(SimpleNamespace(settings={}, seed=i), [], [])[0][2:] for i in range(1000)])
+    assert np.abs(draws.mean(axis=0)).max() < .06
+    assert np.abs((draws > 0).mean(axis=0) - .5).max() < .05
+
+
+def test_memory_weights_and_older_votes():
+    long, short = policy.memories(np.ones(151))
+    assert long[0] == pytest.approx(.5) and short[-16] == pytest.approx(.5)
+    run = SimpleNamespace(settings={"manual_exploration": True, "interpret_exploration": 0}, seed=0)
+    vote = {"reward": 1, "rows": {policy.ROW: np.array([0., .6, .8, 0., 0., -1., 0., 0., 0.])}}
+    recent = [dict(vote, faults={"variability": "repetitive"})] * 100
+    plan, n = policy.choose(run, [], [vote] * 100 + recent)
+    assert n == 200 and plan[4] == pytest.approx(-1.)
+
+
+def test_agreement_narrows_search_at_the_same_exploration():
+    run = SimpleNamespace(settings={"manual_exploration": True, "interpret_exploration": .6}, seed=4)
+    def stats(rewards):
+        rows = [{"reward": reward, "rows": {policy.ROW: np.array([0., .35, .6, (-1.)**i, 0., 0., 0., 0., 0.])}}
+                for i, reward in enumerate(rewards)]
+        report = {}
+        policy.choose(run, [], rows, stats=report)
+        return report
+    clear = stats([1, -1] * 40)
+    ambiguous = stats([1, 1, -1, -1] * 20)
+    assert clear["confidence"] > .8 and ambiguous["confidence"] < .1
+    assert 0 < clear["radius"] < .4 < 1 < ambiguous["radius"]
+
+
+def test_synthetic_preference_can_reverse_after_two_hundred_votes():
+    rows, scores = [], []
+    target = policy.unit(np.array([-.7, .4, -.4]))
+    for i in range(400):
+        run = SimpleNamespace(settings={}, seed=i+17)
+        plan, _ = policy.choose(run, [], rows)
+        score = (target if i < 200 else -target) @ plan[2:]
+        scores.append(score)
+        rows.append({"reward": 1 if score > 0 else -1, "rows": {policy.ROW: np.array([0., *plan, 0., 0., 0.])}})
+    assert np.mean(scores[100:200]) > .55 and np.mean(scores[300:]) > .55

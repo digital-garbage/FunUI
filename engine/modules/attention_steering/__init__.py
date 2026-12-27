@@ -67,7 +67,7 @@ SETTINGS = {
                            "when": {"enabled": True, "force": False, "interpret": True}},
     "interpret_exploration": {"type": "float", "default": .6, "min": 0., "max": 1., "step": .05, "ui": "slider",
                               "label": "Exploration", "trait": "h3_blocks",
-                              "hint": "Zero uses the preferred direction. Higher values try more directions with different seeds.",
+                              "hint": "Higher values try more directions with different seeds. Agreement between ratings narrows the search even at the same setting.",
                               "when": {"enabled": True, "force": False, "interpret": True, "manual_exploration": True}},
 }
 
