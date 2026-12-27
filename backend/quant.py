@@ -144,6 +144,7 @@ class Int8RotLinear(nn.Module):
         self.draft = draft
 
     def _drafted(self, x: torch.Tensor) -> torch.Tensor:
+        DRAFT_CALLS[0] += 1
         y = self.draft(x)
         if self.bias is not None:
             y = y + self.bias.to(y.dtype)
@@ -512,6 +513,25 @@ def dequantize_mxfp8(data: torch.Tensor, scales: torch.Tensor, dtype=torch.float
 _KITCHEN = {"mod": None, "tried": False}
 _CHECKED: set = set()         # fast paths that passed their first-call check
 _BROKEN: set = set()          # fast paths that failed or disagreed with the reference once: they stay off for this process
+_TURNED_OFF: Dict[str, str] = {}    # the ones that failed (not the "checked" marks above), with why
+DRAFT_CALLS = [0]                   # how many layer calls the fp4 first-stage copy has served since the process started
+
+
+def turned_off_report() -> str:
+    """What to say on a run while a fast kernel is off since an earlier failure; '' while all are on."""
+    if not _TURNED_OFF:
+        return ""
+    what = "; ".join(f"{name} ({why[:160]})" for name, why in _TURNED_OFF.items())
+    return f"SLOWER than usual: these fast kernels failed earlier and stay off until the backend restarts: {what}"
+
+
+def draft_report(before: int) -> str:
+    """Whether the fp4 first stage did anything in the run that started when DRAFT_CALLS stood at `before`."""
+    served = DRAFT_CALLS[0] - before
+    if served:
+        return f"fp4 first stage used: {served} layer calls ran on the fp4 copy, the full-size steps on the main weights"
+    return ("fp4 was NOT used in this run: it only serves the small first stage of Two stages (not with the Steppe upscaler). "
+            "Every step ran on the main weights")
 
 
 def kitchen():
@@ -545,6 +565,7 @@ def _turn_off(name: str, why: str) -> None:
         logging.getLogger("funui.quant").warning("%s: the card was full, this call uses the plain path (%s)", name, why[:200])
         return
     _BROKEN.add(name)
+    _TURNED_OFF[name] = why
     logging.getLogger("funui.quant").warning("%s turned off until the backend restarts, the plain path is used instead (%s)", name, why)
 
 
@@ -1242,7 +1263,9 @@ class FP8RotLinear(nn.Module):
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         shape = x.shape
         xr = self.rotate(x).reshape(-1, shape[-1])
-        y = self._fp4(xr) if (_DRAFT["on"] and self.draft is not None) else self._fp8(xr)
+        drafting = _DRAFT["on"] and self.draft is not None
+        DRAFT_CALLS[0] += drafting
+        y = self._fp4(xr) if drafting else self._fp8(xr)
         if self.bias is not None:
             y = y + self.bias.to(y.dtype)
         return y.reshape(*shape[:-1], self.out_features).to(x.dtype)

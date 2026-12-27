@@ -278,6 +278,9 @@ def slow_weights(weights: str, device) -> list:
     """What to say for a format this card has no fast kernels for. It still runs, on the plain path: said, never refused."""
     from backend.quant import fp4_fast, fp8_rot_fast, mxfp8_fast
     slow = []
+    from backend.quant import kitchen
+    if weights.startswith("int8") and torch.device(device).type == "cuda" and not hasattr(kitchen(), "int8_linear"):
+        slow.append("SLOWER than usual: the kernel package (comfy-kitchen) is missing or too old on the backend, so int8 weights run on plain steps")
     if (weights.startswith("fp8_rot") or weights == "fp8_fast") and not fp8_rot_fast(device):
         slow.append(f"{weights} weights have fast kernels only on NVIDIA Blackwell cards; on {device} they run on the plain path, which is slower")
     if weights in ("fp8_rot_fp4", "int8_fp4") and not fp4_fast(device):
@@ -990,6 +993,15 @@ def _place_lora_weights(ctx, key, name, state):
         _say(ctx, f"LoRA merged into {folded} layers in {time.perf_counter() - began:.1f} s{_host('host memory')}")
 
 
+def _speed_notes(ctx, title: str, weights: str, drafted: int) -> None:
+    """After sampling: what of the speed-ups asked for did not run."""
+    from backend.quant import draft_report, turned_off_report
+    if weights.endswith("fp4"):
+        ctx.note(title, draft_report(drafted))
+    if turned_off_report():
+        ctx.note(title, turned_off_report())
+
+
 def run(manifest, ctx) -> dict:
     return timed(_run, manifest, ctx)
 
@@ -1046,7 +1058,7 @@ def _run(manifest, ctx) -> dict:
     key = ("h3", tuple(sorted(shas.items())), str(ctx.dtype), weights)
     hit = ctx.cache.get(key)
     if hit is None:
-        _say(ctx, f"loading MiniMax H3 ({weights} weights) to {ctx.device}", compact="Loading MiniMax H3")
+        _say(ctx, f"loading MiniMax H3 ({weights} weights) to {ctx.device}", compact=f"Loading MiniMax H3 ({weights} weights)")
         dtype = torch.float32 if ctx.device.type == "cpu" else ctx.dtype
         model = H3({p: ctx.model_file(s) for p, s in shas.items()}, dtype=dtype, weights=weights, device=ctx.device, check=ctx.check_cancel)
         if model.weights_note:
@@ -1055,7 +1067,7 @@ def _run(manifest, ctx) -> dict:
         _say(ctx, "model loaded", compact="Model loaded")
     else:
         model, names = hit
-        _say(ctx, "the model is already loaded", compact="Using loaded model")
+        _say(ctx, "the model is already loaded", compact=f"Using loaded model ({weights} weights)")
     hooks = ctx.hooks
     _attach_cards(model, ctx, manifest)
     ctx.join("load", model=model)
@@ -1295,13 +1307,17 @@ def _run(manifest, ctx) -> dict:
         _say(ctx, f"the denoiser lives on the card ({ctx.memory.parts[names['h3.dit']].bytes / 2**30:.0f} GiB), with no copy in host memory{_host('host memory')}")
     if streaming is not None and stages_in is not None and getattr(stages_in, "steppe", None) is not None:
         raise ValueError("Two stages with the Steppe upscaler does not work with Streaming. Turn one off.")
+    from backend.quant import DRAFT_CALLS
+    drafted = DRAFT_CALLS[0]
     if streaming is not None:
         from . import stream
-        return stream.run(stream.Env(
+        made_in_chunks = stream.run(stream.Env(
             ctx=ctx, model=model, names=names, cond=cond, shapes=shapes, sigmas=sigmas, stepper=steppers.STEPPERS[settings["sampler"]], hooks=hooks,
             before=before, after=after, chunks=chunks, keyframes=keyframes, refs=refs, refs_first=refs_first,
             sample_values=sample_values, seed=manifest["seed"], length=length, fps=FPS, config=streaming, prompt=spoken,
             encode=encode, motion=motion, keep_clean=bool(manifest.get("keep_clean"))))
+        _speed_notes(ctx, "MiniMax H3", weights, drafted)
+        return made_in_chunks
     _say(ctx, ("sampling in stages" if stages_in is not None else f"sampling {hooks.state.steps} steps") + f" at {width}x{height}, {length} frames", compact="Sampling")
     cards = getattr(getattr(model, "denoiser", None), "cards", None)
     if cards is not None:
@@ -1317,6 +1333,7 @@ def _run(manifest, ctx) -> dict:
                                      cancel=ctx.check_cancel, **({"motion": motion} if motion is not None else {}),
                                      **({"refs": refs} if refs else {}), **({"refs_first": refs_first} if refs_first else {}))
     _restate(ctx, f"sampling {hooks.state.steps} steps at {width}x{height}")
+    _speed_notes(ctx, "MiniMax H3", weights, drafted)
     ctx.check_cancel()
     ctx.memory.release(names["h3.dit"])
     steppe_frames = False

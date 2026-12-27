@@ -14,8 +14,8 @@ import torch
 
 from backend import attention, pictures, weights
 from backend.hooks import UNSPLIT
-from backend.quant import draft_stage, install_quantized
-from engine.models.h3.server import _place_lora_weights, _say, convert_weights, slow_weights, timed
+from backend.quant import DRAFT_CALLS, draft_stage, install_quantized
+from engine.models.h3.server import _place_lora_weights, _say, convert_weights, slow_weights, _speed_notes, timed
 from shared.samplers import LTX_SAMPLERS, LTX_SCHEDULERS
 
 from . import WEIGHTS, dit, sampling, upsampler
@@ -429,7 +429,7 @@ def _run(manifest, ctx) -> dict:
     key = ("ltx", tuple(sorted(chosen.items())), str(ctx.dtype), weights_format)
     hit = ctx.cache.get(key)
     if hit is None:
-        _say(ctx, "loading the model", compact="Loading the model")
+        _say(ctx, "loading the model", compact=f"Loading the model ({weights_format} weights)")
         model = LTX(files, dtype=ctx.dtype, check=ctx.check_cancel, weights=weights_format, device=ctx.device)
         if model.weights_note:
             ctx.note("LTX", model.weights_note)
@@ -561,6 +561,7 @@ def _run(manifest, ctx) -> dict:
             ctx.progress(i + 1, steps)
 
         step_hooks = hooks.stepper(before, after, sampling=ms, seed=manifest["seed"])
+        drafted = DRAFT_CALLS[0]
 
         def run_stage(shape, x, sig, sampler, stage_hooks, first_frame):
             """One pass of the sampler over the packed latent x, the picture at `shape`, the first frame held at `first_frame`."""
@@ -624,6 +625,7 @@ def _run(manifest, ctx) -> dict:
         video[:, :, :1] = start
     ctx.check_cancel()
     ctx.memory.release(names["ltx.dit"])
+    _speed_notes(ctx, "LTX", weights_format, drafted)
 
     ctx.join("decode", model=model)
     _say(ctx, "decoding the picture", compact="Decoding video and audio")
