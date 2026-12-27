@@ -101,6 +101,8 @@ def sample(run) -> None:
     reading = getattr(run.model, "reading", "once")                 # done by the model's own run, before the modules of this station
     done = [{"twice": "the prompt was read twice", "imagine": "the prompt was read twice, imagining the scene",
              "at_once": "the prompt was read all words at once"}.get(reading, reading)] if reading != "once" else []
+    if reading in ("twice", "imagine") and getattr(run.model, "unstamp", False):
+        done.append("the repeat stamp was removed")
     memory = max(0.0, amount(run.settings, "memory"))
     if memory:
         remember(run, net, memory)
