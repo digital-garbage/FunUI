@@ -41,8 +41,8 @@ def steer(q, k, layout, prompt, temporal, stats=None, limit=None):
     key_norm = torch.linalg.vector_norm(k, dim=-1, dtype=torch.float32).amax(2, keepdim=True).unsqueeze(-1)
     cap = (limit or logit_limit(prompt, temporal)) * scale / key_norm.clamp_min(1e-8)
     out = q.clone()
-    # Limit temporary float tensors to about a million elements apiece.
-    chunk = max(1, (1 << 20) // (q.shape[0] * q.shape[1] * q.shape[3]))
+    # Temporary float tensors of about four million elements (16 MB) apiece: smaller pieces mean thousands of tiny GPU calls every step.
+    chunk = max(1, (1 << 22) // (q.shape[0] * q.shape[1] * q.shape[3]))
     for start in range(a + stride, b, chunk):
         end = min(b, start + chunk)
         d = (k[:, :, start-stride:end-stride].float() - k[:, :, start:end].float()) / scale

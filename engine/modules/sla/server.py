@@ -189,11 +189,13 @@ def _summary(run, st, cfg, rs):
     if st["calls"] == 0:
         why = ", ".join(f"{n} {w}" for w, n in sorted((st.get("why") or {}).items()))
         run.note(f"never sparsified: {st['dense']} attention calls ran dense" + (f" ({why})" if why else ""))
+        log.info("SLA never sparsified: %d dense calls%s", st["dense"], f" ({why})" if why else "")
     else:
         real = 1.0 - st["kept"] / st["blocks"] if st["blocks"] else 0.0
         why = ", ".join(f"{n} {w}" for w, n in sorted((st.get("why") or {}).items()))
         run.note(f"{st['calls']} sparse calls, {st['kept']}/{st['blocks']} key blocks kept in the last step "
                  f"({real:.0%} skipped), {st['dense']} dense calls" + (f" ({why})" if why else ""))
+        log.info("SLA: %d sparse calls, %d dense calls%s", st["calls"], st["dense"], f" ({why})" if why else "")
     attention_share_note(run, st)
     times = st.get("times") or []
     if times:                                  # step 1 often pays for kernel compiling and warm-up: it is named on its own

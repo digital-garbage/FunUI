@@ -996,10 +996,10 @@ def _place_lora_weights(ctx, key, name, state):
 def _speed_notes(ctx, title: str, weights: str, drafted: int) -> None:
     """After sampling: what of the speed-ups asked for did not run."""
     from backend.quant import draft_report, turned_off_report
-    if weights.endswith("fp4"):
-        ctx.note(title, draft_report(drafted))
-    if turned_off_report():
-        ctx.note(title, turned_off_report())
+    said = [draft_report(drafted) if weights.endswith("fp4") else "", turned_off_report()]
+    for line in filter(None, said):
+        ctx.note(title, line)
+        logging.getLogger(__name__).info("%s: %s", title, line)          # the backend's own log too, beside the step times
 
 
 def run(manifest, ctx) -> dict:
