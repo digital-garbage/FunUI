@@ -768,9 +768,45 @@ def test_another_model_takes_its_own_files_not_the_ones_picked_for_the_last(monk
             return sd, back, stations.slots_for("h3", caps, {s["id"]: s["inputs"] for s in mixed}), await post(gone)
     sd, back, mended, gone = asyncio.run(go())
     assert model(sd)["denoiser"] in [m["name"] for m in caps["models"] if m["kind"] == "checkpoint"]
-    assert model(back)["denoiser"] == "dit" and not any("none is picked" in r for r in back["incomplete"])
+    assert model(back)["denoiser"] == "other_dit" and not any("none is picked" in r for r in back["incomplete"])
     assert model({"slots": mended})["denoiser"] == "dit", "a file another model left behind"
     assert model(gone)["denoiser"] == "deleted.safetensors", "a file that is gone stays named"
+
+
+def test_each_model_keeps_its_own_settings_across_a_switch(monkeypatch):
+    import asyncio
+    from aiohttp.test_utils import TestClient, TestServer
+    from client import web as cw
+    from client.web import Backend, build_app
+    import tempfile
+    from pathlib import Path
+    decls = catalog.family_decls()
+    files = (("dit", "denoiser", "b"), ("te", "text_encoder", "c"), ("vv", "vae", "d"), ("av", "vae", "e"), ("proj", "text_encoder", "f"))
+    caps = {**CAPS, "families": {**CAPS["families"], "h3": decls["h3"], "ltx": decls["ltx"]},
+            "models": CAPS["models"] + [{"name": n, "kind": k, "sha256": c * 64} for n, k, c in files]}
+    state = Path(tempfile.mkdtemp())
+    backend = Backend(state, state / "install", finder=lambda *a, **k: None)
+    monkeypatch.setattr(cw, "_editor_caps", lambda b: caps)
+    of = lambda answer, slot: next((s["inputs"] for s in answer["slots"] if s["id"] == slot), None)  # noqa: E731
+    mine = {"module.sla": {"enabled": True}, "module.compile_model": {"enabled": True}, "sampling": {"steps": 31, "seed": 1}}
+
+    async def go():
+        async with TestClient(TestServer(build_app(backend))) as client:
+            async def post(slots, inputs):
+                return await (await client.post("/fun/api/pipeline", json={"slots": slots, "inputs": inputs})).json()
+            h3 = await post(stations.slots_for("h3", caps), mine)
+            ltx = await post(h3["slots"], {"model": {"family": "ltx"}})
+            ltx2 = await post(ltx["slots"], {"sampling": {"steps": 9, "seed": 2}})
+            back = await post(ltx2["slots"], {"model": {"family": "h3"}})
+            again = await post(back["slots"], {"model": {"family": "ltx"}})
+            broken = [dict(s, by_family={"ltx": "x", "sd15": {"model": 3}}) if s["id"] == "model" else s for s in back["slots"]]
+            return ltx, back, again, await post(broken, {"model": {"family": "ltx"}})
+    ltx, back, again, broken = asyncio.run(go())
+    assert of(ltx, "module.sla") is None and of(ltx, "module.compile_model") is None
+    assert of(back, "module.sla")["enabled"] is True and of(back, "module.compile_model")["enabled"] is True
+    assert of(back, "sampling")["steps"] == 31 and of(back, "sampling")["seed"] == 2, "steps are the model's, the seed is the project's"
+    assert of(again, "sampling")["steps"] == 9
+    assert of(broken, "model")["family"] == "ltx"
 
 
 def test_a_taste_key_refusal_says_the_whole_rule():

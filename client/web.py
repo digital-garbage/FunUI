@@ -787,10 +787,7 @@ def build_app(backend: Backend, cache: Optional[Path] = None, key: str = "") -> 
         slots, refused = stations.apply_inputs(slots or [], body.get("inputs") or {})
         picked = next((s["inputs"].get("family") for s in slots if s.get("id") == "model"), None)
         if caps and picked and picked in stations.families(caps):
-            keep = {s["id"]: s.get("inputs") or {} for s in slots}
-            if was != picked and "model" in keep:
-                keep["model"] = dict(keep["model"], family=was)          # the files on the page are still the other model's
-            fresh = stations.slots_for(picked, caps, keep)
+            fresh = stations.switch_family(slots, was, picked, caps)
             if was != picked or stations.needs_rebuild(fresh, slots):
                 slots = fresh                         # another model: its own stations, values carried where they fit
             else:                                     # a project saved earlier: what each input is for comes from the model as it is now

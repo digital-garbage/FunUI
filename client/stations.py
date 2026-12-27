@@ -393,6 +393,29 @@ def slots_for(family: str, caps: dict, keep: Optional[Dict[str, dict]] = None) -
     ] + extra
 
 
+def _own_to_a_model(slot_id: str) -> bool:
+    """The stations whose values belong to one model: its files, its sampling and its feature cards."""
+    return slot_id in ("model", "sampling") or slot_id.startswith("module.")
+
+
+def switch_family(slots: List[dict], was: Optional[str], picked: str, caps: dict) -> List[dict]:
+    """`picked`'s stations, filled from the screen's `slots`. Each model keeps its own values: those of the model being left are
+    remembered on the model station, and come back when it is picked again. The seed and the text precision stay as they are."""
+    keep = {s["id"]: s.get("inputs") or {} for s in slots}
+    held = next((s.get("by_family") for s in slots if s.get("id") == "model"), None)
+    held = {k: v for k, v in held.items() if isinstance(v, dict)} if isinstance(held, dict) else {}
+    if was != picked and "model" in keep:
+        keep["model"] = dict(keep["model"], family=was)          # the files on the page are still the other model's
+        if was:
+            held[was] = {i: dict(v) for i, v in keep.items() if _own_to_a_model(i)}
+        back = {i: dict(v) for i, v in (held.get(picked) or {}).items() if _own_to_a_model(i) and isinstance(v, dict)}
+        if "sampling" in back:
+            back["sampling"].update({k: v for k, v in (keep.get("sampling") or {}).items() if k in ("seed", "text_precision")})
+        keep.update(back)
+    fresh = slots_for(picked, caps, keep)
+    return [dict(s, by_family=held) if held and s["id"] == "model" else s for s in fresh]
+
+
 def describe(node: str, caps: dict, family: Optional[str] = None) -> Optional[dict]:
     """A station's form, in the shape the app draws any node's form in."""
     fams = families(caps)

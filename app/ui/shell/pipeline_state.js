@@ -726,6 +726,7 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
       const out = { ...def, inputs: { ...inputs, ...mine.inputs } };
       if (typeof mine.group === "string" && mine.group && !def.station) out.group = mine.group;      // a model's own stations are grouped by the app: an older saved group does not stick
       if (typeof mine.bypassed === "boolean") out.bypassed = mine.bypassed;
+      if (mine.by_family) out.by_family = mine.by_family;          // what the other models' settings were
       return out;
     }).concat(extras ? [...saved.filter((s) => sound(s) && !have.has(s.id)), ...grown.filter((s) => !have.has(s.id))] : []);
     // Replaces whatever pipeline was live: nothing queued for the old one may land on the new.

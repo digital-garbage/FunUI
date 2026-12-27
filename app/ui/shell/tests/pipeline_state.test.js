@@ -1043,3 +1043,10 @@ test("Movement infusion settings and wheel share the project override and clear 
   assert.equal(ps.isOff(id), false);
   assert.deepEqual(posts.at(-1).values._off, { modules: ["lora"], camera: false });
 });
+
+test("what another model's settings were comes back with the project", async () => {
+  const PS = load([]);
+  const held = { ltx: { sampling: { steps: 9 } } };
+  await PS.adopt([{ id: "model", node: "Loader", inputs: { file: "a" }, by_family: held }]);
+  assert.deepStrictEqual(PS.slots().find((s) => s.id === "model").by_family, held);
+});
