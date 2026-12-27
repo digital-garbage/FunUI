@@ -7,7 +7,7 @@ from core.terms import signature
 
 from . import PHASES, MAX_RANGE, START, logit_limit, trajectory, blend
 from .observe import compare
-from . import context, correction, forced, ltx
+from . import context, correction, fast, forced, ltx
 
 
 def steer(q, k, layout, prompt, temporal, stats=None, limit=None):
@@ -40,17 +40,32 @@ def steer(q, k, layout, prompt, temporal, stats=None, limit=None):
     pp = p.square().sum(-1, keepdim=True)
     key_norm = torch.linalg.vector_norm(k, dim=-1, dtype=torch.float32).amax(2, keepdim=True).unsqueeze(-1)
     cap = (limit or logit_limit(prompt, temporal)) * scale / key_norm.clamp_min(1e-8)
-    out = q.clone()
-    # Temporary float tensors of about four million elements (16 MB) apiece: smaller pieces mean thousands of tiny GPU calls every step.
-    chunk = max(1, (1 << 22) // (q.shape[0] * q.shape[1] * q.shape[3]))
-    for start in range(a + stride, b, chunk):
-        end = min(b, start + chunk)
-        d = (k[:, :, start-stride:end-stride].float() - k[:, :, start:end].float()) / scale
-        out[:, :, start:end] = adjust(q[:, :, start:end], d, p, pp, cap, prompt, temporal, stats)
+
+    def plain():
+        out, counts = q.clone(), []
+        # Temporary float tensors of about four million elements (16 MB) apiece: smaller pieces mean thousands of tiny GPU calls every step.
+        chunk = max(1, (1 << 22) // (q.shape[0] * q.shape[1] * q.shape[3]))
+        for start in range(a + stride, b, chunk):
+            end = min(b, start + chunk)
+            d = (k[:, :, start-stride:end-stride].float() - k[:, :, start:end].float()) / scale
+            out[:, :, start:end], counted = adjust(q[:, :, start:end], d, p, pp, cap, prompt, temporal, count=True)
+            counts.append(counted)
+        return out, torch.stack(counts).sum(0)
+
+    made = None
+    if fast.usable(q, k):
+        from . import kernels
+        made = fast.run("H3", q, lambda: kernels.steer(q, k, a + stride, b, stride, p, pp, cap, prompt, temporal), plain)
+    out, counts = made or plain()
+    if stats is not None:
+        # Reduced on the card. Never synchronize a card per head or per block.
+        stats["rows"].append((q.device, q.shape[0] * q.shape[1] * (b - a - stride), counts))
     return out
 
 
-def adjust(original, d, p, pp, cap, prompt, temporal, stats=None):
+def adjust(original, d, p, pp, cap, prompt, temporal, count=False):
+    """The changed rows; with `count`, also how many were [valid, bounded, applied]. kernels.py does these steps in one go on a card:
+    a change here belongs there too."""
     x = original.float()
     # Minimum-norm joint solution. Skip ill-conditioned rows instead of
     # trading one target against the other.
@@ -68,12 +83,10 @@ def adjust(original, d, p, pp, cap, prompt, temporal, stats=None):
     ok = (bounded
           & (((actual*p).sum(-1, keepdim=True) - prompt).abs() <= .2*abs(prompt) + .001)
           & (((actual*d).sum(-1, keepdim=True) - temporal).abs() <= .2*abs(temporal) + .001))
-    if stats is not None:
-        # Reduce on-device. Never synchronize a card per head or per block.
-        applied = ok & (norm > 0)
-        stats["rows"].append((x.device, ok.numel(), torch.stack(
-            [valid.sum(), bounded.sum(), applied.sum()])))
-    return torch.where(ok, candidate, original)
+    changed = torch.where(ok, candidate, original)
+    if not count:
+        return changed
+    return changed, torch.stack([valid.sum(), bounded.sum(), (ok & (norm > 0)).sum()])
 
 
 def sample(run):

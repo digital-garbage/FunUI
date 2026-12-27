@@ -10,7 +10,7 @@ import base64
 import numpy as np
 import torch
 
-from . import FORCED, GROUPS, LEVERS, LTX_RANGES, STRUCTURE_BLOCK, forced
+from . import FORCED, GROUPS, LEVERS, LTX_RANGES, STRUCTURE_BLOCK, fast, forced
 
 LAYERS = {"video_text": "prompt", "video_self": "previous", "audio_to_video": "sound"}
 AT_ONCE = 1 << 24          # numbers widened to float32 together
@@ -25,16 +25,24 @@ def toward_previous(q, k, frames, amount, tokens=None):
     if frames < 2 or per * frames != tokens:
         return q
     longest = torch.linalg.vector_norm(k, dim=-1, dtype=torch.float32).amax(2)[..., None, None] / scale
-    out = q.clone()
-    chunk = max(1, AT_ONCE // (q.shape[0] * q.shape[1] * q.shape[3]))
-    for start in range(per, tokens, chunk):
-        end = min(tokens, start + chunk)
-        d = (k[:, :, start-per:end-per].float() - k[:, :, start:end].float()) / scale
-        length = torch.linalg.vector_norm(d, dim=-1, keepdim=True)
-        # Two frames that look the same leave nothing to tell apart: no other score may move by more than twice the amount.
-        size = (1 / length.clamp_min(1e-8)).minimum(2 / longest.clamp_min(1e-8))
-        out[:, :, start:end] = (q[:, :, start:end].float() + amount * size * d / length.clamp_min(1e-8)).to(q.dtype)
-    return out
+
+    def plain():
+        out = q.clone()
+        chunk = max(1, AT_ONCE // (q.shape[0] * q.shape[1] * q.shape[3]))
+        for start in range(per, tokens, chunk):
+            end = min(tokens, start + chunk)
+            d = (k[:, :, start-per:end-per].float() - k[:, :, start:end].float()) / scale
+            length = torch.linalg.vector_norm(d, dim=-1, keepdim=True)
+            # Two frames that look the same leave nothing to tell apart: no other score may move by more than twice the amount.
+            size = (1 / length.clamp_min(1e-8)).minimum(2 / longest.clamp_min(1e-8))
+            out[:, :, start:end] = (q[:, :, start:end].float() + amount * size * d / length.clamp_min(1e-8)).to(q.dtype)
+        return (out,)
+
+    made = None
+    if fast.usable(q, k):
+        from . import kernels
+        made = fast.run("LTX", q, lambda: (kernels.previous(q, k, tokens, per, longest, amount),), plain)
+    return (made or plain())[0]
 
 
 def amounts_of(run):
