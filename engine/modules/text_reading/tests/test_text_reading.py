@@ -3,6 +3,8 @@
 import pytest
 import torch
 
+from client import stations
+
 from engine.models.h3 import server as h3
 from engine.modules.text_reading import server as text_reading
 from engine.tests import tiny_h3
@@ -57,3 +59,8 @@ def test_thirds_cover_every_block_once():
 @pytest.mark.parametrize("given, read", [(None, 0.0), ("", 0.0), ("x", 0.0), (float("nan"), 0.0), (float("inf"), 0.0), (7, 1.0), (-7, -1.0), ("0.5", 0.5)])
 def test_broken_values(given, read):
     assert text_reading.amount({"early": given}, "early") == read
+
+
+def test_it_is_listed_in_the_sampler_window(bench):
+    listed = {m["id"]: m for m in stations.ui_manifest(bench.caps())["modules"]}["text_reading"]
+    assert listed["category"] == "sampling" and set(listed["settings"]) == {"enabled", *DIALS}            # the Sampler window lists this kind
