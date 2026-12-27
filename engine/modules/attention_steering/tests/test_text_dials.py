@@ -44,6 +44,19 @@ def test_likes_are_followed():
     assert text_dials.choose(rows, None) == text_dials.choose(rows, None)
 
 
+def test_steady_likes_neither_drift_nor_freeze():
+    ran = []
+    for seed in range(4):
+        rows = []
+        for i in range(60):
+            rows.append(rated(text_dials.choose(rows, None)[0], name=f"{seed}-{i}"))
+        ran.append([r["rows"][text_dials.ROW] for r in rows])
+    ran = np.array(ran)
+    early, late = ran[:, :20], ran[:, -20:]
+    assert (abs(late.mean((0, 1)) - early.mean((0, 1))) < .12).all()
+    assert (late.std(1).mean(0) > .05).all()
+
+
 def test_amounts_never_leave_their_range():
     rng = np.random.default_rng(1)
     rows = []

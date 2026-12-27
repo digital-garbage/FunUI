@@ -20,6 +20,7 @@ ALONE = -.3                # the last blocks go below this only as far as the mi
 SCALE = .5                 # amounts are counted in halves, so the fit sees numbers of about 1
 CURIOSITY = .35            # how much of the doubt a run acts on
 MEMORY = 60                # later ratings after which a vote counts half
+ENOUGH = 20                # how many clips' worth of votes counts at most, so clips never stop differing a little
 
 # Which complaints speak about a dial. A named fault elsewhere leaves it half approved.
 BLAME = {"early": {"motion"}, "middle": {"composition", "quality"}, "late": {"quality"}}
@@ -67,6 +68,7 @@ def choose(rows, cond, reading="once"):
         return list(START), 0
     near = [1.] * len(rows) if cond is None else learn.weights_of(rows, cond)[0]
     weights = [a * .5 ** ((len(rows) - 1 - i) / MEMORY) for i, a in enumerate(near)]
+    weights = [w * min(1., ENOUGH / sum(weights)) for w in weights]
     # The same ratings always give the same amounts, and the seed of the clip is left alone.
     told = [(r.get("prompt_id"), r["reward"], sorted((r.get("faults") or {}).items())) for r in rows]
     rng = np.random.default_rng(int.from_bytes(hashlib.sha256(repr(told).encode()).digest()[:8], "little"))
@@ -74,11 +76,15 @@ def choose(rows, cond, reading="once"):
     for at, name in enumerate(NAMES):
         sure = np.array([4., 1.5, 1.5])                                       # before any rating the best place is the start
         precision, pull = np.diag(sure), sure * np.array([0., START[at] / SCALE, .5])
-        for row, weight in zip(rows, weights):
-            x, said = shape_of(np.clip(row["rows"][ROW][at], -1., 1.)), vote(row, name)
+        votes = [vote(row, name) for row in rows]
+        counted = [(w, v) for w, v in zip(weights, votes) if v is not None]
+        # When most clips are liked, a like says "stay", not "further this way": only what beats the usual clip pulls.
+        usual = max(0., sum(w * v for w, v in counted) / max(sum(w for w, _ in counted), 1e-6))
+        for row, weight, said in zip(rows, weights, votes):
+            x = shape_of(np.clip(row["rows"][ROW][at], -1., 1.))
             if said is not None:
                 precision += weight * np.outer(x, x)
-                pull += weight * said * x
+                pull += weight * (said - usual) * x
             if any(name in MORE.get(fault, ()) for fault in (row.get("faults") or {}).items()):
                 up = np.array([0., 1., 0.])                                    # as if clips with more of the words had been liked better
                 precision += .25 * weight * np.outer(up, up)
