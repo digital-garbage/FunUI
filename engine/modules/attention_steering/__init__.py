@@ -70,7 +70,7 @@ SETTINGS = {
                               "hint": "Higher values try more directions with different seeds. Agreement between ratings narrows the search even at the same setting.",
                               "when": {"enabled": True, "force": False, "interpret": True, "manual_exploration": True}},
     "motion_taste": {"type": "bool", "default": False, "label": "Motion taste", "trait": "h3_blocks",
-                     "hint": "Tries variations of camera and local movement from liked clips across prompts. Needs at least 12 usable ratings across different prompts and some exploration.",
+                     "hint": "With exploration on, tries variations from the first liked clip with measurable motion. Uses predictions when they work across prompts.",
                      "when": {"enabled": True, "force": False, "interpret": True}},
 }
 

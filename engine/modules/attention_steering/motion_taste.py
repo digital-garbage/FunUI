@@ -136,25 +136,30 @@ def select(trial, current, history, nearby, center, radius, rng):
     movement, reliable = describe(np.stack([r[2] for r in records]))
     records = [r for r, good in zip(records, reliable) if good]
     count = len(records)
-    if count < 12:
-        return f"{count} samples"
+    if not count:
+        return "no reliable samples"
     liked = np.array([r[0]["reward"] > 0 for r in records])
-    if liked.sum() < 2:
-        return "few likes"
+    if not liked.any():
+        return "needs a like"
     groups = {}
     ids = [groups.setdefault(r[3], len(groups)) for r in records]
-    if len(groups) < 2:
-        return "one prompt"
     weights = np.exp2(-np.arange(count) / 150.) * [2. if id(r[0]) in nearby else 1. for r in records]
     x = np.array([[*r[4], *r[1][3:6]] for r in records])
     y = movement[reliable].reshape(count, -1)
-    gain = validate(x, y, weights, ids)
+    gain = validate(x, y, weights, ids) if count >= 12 and liked.sum() >= 2 and len(groups) >= 2 else np.zeros(2)
     # A tiny camera residual can be very predictable even for pure local
     # movement. Require a measurable range as well as a relative improvement.
     spread = np.std(movement[reliable].reshape(count, 4, 2, 4), axis=0).max((0, 2))
     usable = (gain > .10) & (spread > .02)
-    if not usable.any():
-        return "no predictive gain"
+    by_example = not usable.any()
+    if by_example:
+        # A remembered trial is a starting point, not a prediction. Even a
+        # single prompt can supply examples. Ignore static or negligible motion.
+        peaks = np.abs(y.reshape(count, 4, 2, 4)).max((1, 3))
+        liked &= peaks.max(1) > .02
+        if not liked.any():
+            return "no motion in likes"
+        usable = (peaks[liked] > .02).any(0)
     keep = np.tile(np.repeat(usable, 4), 4)
     y = y[:, keep]
     # Density balancing gives distinct liked movements a chance even when one is common.
@@ -165,15 +170,22 @@ def select(trial, current, history, nearby, center, radius, rng):
     similarity = np.exp(-distance)
     odds = weights[liked] / np.sqrt(1 + similarity @ weights)
     odds /= 1 + 3 * exploration * (similarity[:, :4] @ np.exp2(-np.arange(min(4, count))))
-    target = rng.choice(y[liked], p=odds / odds.sum())
-    model = fit(x, y, weights)
+    index = rng.choice(np.flatnonzero(liked), p=odds / odds.sum())
     noise = unit_rows(rng.standard_normal((CANDIDATES, 3)))
     candidates = unit_rows(center + radius * noise)
     candidates[np.linalg.norm(candidates, axis=1) < .999] = trial[2:]
-    candidates[0] = trial[2:]
-    prediction = model[0] + current @ model[1:-3] + candidates @ model[-3:]
-    loss = np.mean(((prediction - target) / scale)**2, axis=1)
+    if by_example:
+        # Stay within the usual exploration radius. Favor the liked direction
+        # while retaining part of this seed's original interpretation.
+        loss = -(candidates @ (x[index, -3:] + .5 * np.asarray(trial[2:])))
+        usable = peaks[index] > .02
+    else:
+        candidates[0] = trial[2:]
+        model = fit(x, y, weights)
+        prediction = model[0] + current @ model[1:-3] + candidates @ model[-3:]
+        loss = np.mean(((prediction - y[index]) / scale)**2, axis=1)
     # Draw among plausible variations instead of always taking a single optimum.
     best = np.argsort(loss)[:16]
     trial[2:] = candidates[rng.choice(best)].tolist()
-    return " + ".join(label for label, use in zip(("camera", "local"), usable) if use)
+    channels = " + ".join(label for label, use in zip(("camera", "local"), usable) if use)
+    return f"example {channels}" if by_example else channels

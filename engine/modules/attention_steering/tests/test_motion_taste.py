@@ -103,24 +103,25 @@ def test_no_signal_or_bad_history_leaves_original_draw_untouched():
         row["rows"]["motion_v1"] = track([0., 0.])
     rows[0]["rows"]["motion_v1"][0] = np.nan
     del rows[1]["rows"]["motion_v1"]
-    assert choose(rows)[1] == "no predictive gain"
+    assert choose(rows)[1] == "no motion in likes"
     assert choose(rows)[0] == choose(rows, enabled=False)[0]
     assert choose(rows[:8])[0] == choose(rows[:8], enabled=False)[0]
 
 
-def test_registered_control_to_tiny_h3_and_back(tmp_path, monkeypatch):
+@pytest.mark.parametrize("size, label", [(1, "example camera"), (36, "camera")])
+def test_registered_control_to_tiny_h3_and_back(tmp_path, monkeypatch, size, label):
     monkeypatch.setattr(h3, "H3", tiny_h3.TinyH3)
     monkeypatch.setattr(h3, "mp4_bytes", lambda *a, **k: b"")
     monkeypatch.setattr(taste, "ROOT", tmp_path / "taste")
     bench = tiny_h3.Bench(tmp_path)
-    rows = records()
+    rows = records(size)
     monkeypatch.setattr(taste.Handle, "rows", lambda self, kind: rows)
     def send(on):
         settings = {"attention_steering": {"enabled": True, "interpret": True, "motion_taste": on}}
         manifest, _, _ = learning.prepare(bench.request(settings))
         return bench.clip(manifest)
     plain, guided = send(False), send(True)
-    assert any("motion taste camera" in n for n in guided.notes)
+    assert any(f"motion taste {label}" in n for n in guided.notes)
     assert not any("motion taste" in n for n in plain.notes)
     assert not torch.equal(plain.latents[0], guided.latents[0])
     assert torch.equal(plain.latents[0], send(False).latents[0])
@@ -128,12 +129,32 @@ def test_registered_control_to_tiny_h3_and_back(tmp_path, monkeypatch):
     assert "motion_v1" in captures and interpretation.ROW in captures
 
 
-def test_direction_that_only_identifies_a_scene_does_not_transfer():
+def test_scene_only_direction_is_never_reported_as_predictive():
     rows = records(48)
     for i, row in enumerate(rows):
         row["rows"]["terms_v1"] = signature(f"room {i%8}")
-    assert choose(rows)[1] == "no predictive gain"
+    assert choose(rows)[1] == "example camera"
+
+
+def test_fallback_needs_a_liked_move_and_respects_manual_exploration():
+    rows = records(1, local=True)
+    assert choose(rows)[1] == "example local"
+    assert choose(rows)[0] == choose(rows)[0]
+    assert choose(rows, exploration=0)[0] == choose(rows, enabled=False, exploration=0)[0]
+    rows[0]["reward"] = -1
+    assert choose(rows)[1] == "needs a like"
     assert choose(rows)[0] == choose(rows, enabled=False)[0]
+
+
+def test_twenty_ratings_without_predictive_gain_try_liked_directions():
+    rows = records(20)
+    for row in rows:
+        row["rows"]["motion_v1"] = track([0., .5])
+    assert choose(rows)[1] == "example camera"
+    guided = [choose(rows, seed)[0][2] for seed in range(40)]
+    ordinary = [choose(rows, seed, enabled=False)[0][2] for seed in range(40)]
+    assert np.mean(guided) > np.mean(ordinary)
+    assert np.std(guided) > .001
 
 
 def test_camera_and_local_need_independent_prediction_evidence():
