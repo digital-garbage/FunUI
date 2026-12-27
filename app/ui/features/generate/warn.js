@@ -74,17 +74,17 @@ export default {
       plain.hidden = !ps.allOff?.();
     };
     const drawMixed = () => {
-      const ps = app.pipeline, values = ps.currentValues(), by = ps.modulesById?.() || {}, on = (id) => by[id] && !ps.allOff?.() && ps.activeModules().includes(by[id]) && (values[id] || {}).enabled === true;
+      const ps = app.pipeline, values = ps.currentValues(), by = ps.modulesById?.() || {}, on = (id) => by[id] && !ps.allOff?.() && ps.activeModules().some((m) => m.id === id) && (values[id] || {}).enabled === true;
       mixed.hidden = !(on("few_step") && on("two_stage"));
     };
     const PARTS = ["camera_moves", "shot_cuts", "cut_same_shot", "reframe_same_shot", "shot_views", "detail_notes"];
     const drawStill = () => {
       const ps = app.pipeline, mod = ps.modulesById?.().shot_camera, own = ps.currentValues().shot_camera || {};
-      still.hidden = !(mod && !ps.allOff?.() && ps.activeModules().includes(mod) && own.enabled === true && !PARTS.some((k) => own[k]));
+      still.hidden = !(mod && !ps.allOff?.() && ps.activeModules().some((m) => m.id === mod.id) && own.enabled === true && !PARTS.some((k) => own[k]));
     };
     const drawPtd = () => {
       const ps = app.pipeline, values = ps.currentValues(), mod = ps.modulesById?.().few_step;
-      if (!mod || ps.allOff?.() || !ps.activeModules().includes(mod) || (values.few_step || {}).enabled !== true || (values.few_step || {}).mode !== "ptd") { ptd.hidden = true; return; }
+      if (!mod || ps.allOff?.() || !ps.activeModules().some((m) => m.id === mod.id) || (values.few_step || {}).enabled !== true || (values.few_step || {}).mode !== "ptd") { ptd.hidden = true; return; }
       const others = ps.activeModules().filter((m) => m.id !== "few_step" && (values[m.id] || {}).enabled === true && ps.useful(m)).map((m) => m.title || m.id);
       ptd.hidden = !others.length;
       ptd.title = `PTD was trained without these, and they can spoil its pictures: ${others.join(", ")}. Switch them off if the result looks wrong.`;

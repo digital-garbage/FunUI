@@ -73,7 +73,7 @@ What is new in each version, in plain words. Newest first.
 - When a scene fails, FunUI says how many scenes after it were not started. A project deleted in another window is noticed when you come back to this one, and nothing is generated for it.
 - The media bin and the project list show what another window added or deleted as soon as you come back to a window.
 - When FunUI itself stops answering, the page says so instead of naming the backend, keeps your edits and asks before it is closed. A render that was cut off by it is told too.
-- Quick A/B, a choice of the picker wheel, makes the picked clips again without the enhancements and shows each pair side by side, so you see what the enhancements do. Seed, words, watermark, look and file format stay as the clip had them, and your switches are left alone.
+- Quick A/B, a choice of the picker wheel, makes the picked clips again without the enhancements and shows each pair side by side, so you see what the enhancements do. SLA, Compile and Two stages stay as you set them. Seed, words, watermark, look and file format stay as the clip had them, and your switches are left alone.
 - Quick A/B compares with the clip as the model made it, also when it was upscaled or interpolated since. It says so when the prompt or the length was changed after the clip was made, names each scene, and can put back the earlier clip of any of them.
 - A result that finishes while the page is closed goes on its clip when FunUI is opened again, also in a new tab.
 - An Upscale or Interpolate goes on after the page is closed or loaded again, and its result still reaches the clip.

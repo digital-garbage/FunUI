@@ -1018,6 +1018,7 @@ test("a setting the picked model has no use for is left out of its module and co
   ], incomplete: [], refused: [], queueable: true });
   await ps.ensureLoaded();
   assert.deepEqual(Object.keys(ps.modulesById().steer.settings), ["enabled"]);
+  assert.deepEqual(Object.keys(ps.activeModules()[0].settings), ["enabled"], "the quick panels draw from this list");
   await ps.save({ inputs: { model: { family: "ltx" } } });
   assert.deepEqual(Object.keys(ps.modulesById().steer.settings), ["enabled", "sound"]);
   assert.equal(ps.currentValues().steer.sound, 2);
@@ -1049,4 +1050,15 @@ test("what another model's settings were comes back with the project", async () 
   const held = { ltx: { sampling: { steps: 9 } } };
   await PS.adopt([{ id: "model", node: "Loader", inputs: { file: "a" }, by_family: held }]);
   assert.deepStrictEqual(PS.slots().find((s) => s.id === "model").by_family, held);
+});
+
+test("a run without enhancements keeps the speed settings that are on", async () => {
+  const PS = load([]);
+  lastApi.modules = async () => ({ modules: ["sharpen", "sla", "compile_model", "two_stage"].map((id) => ({ id, settings: {} })), control: {} });
+  await PS.ensureLoaded();
+  await PS.adopt([{ id: "model", node: "Loader", inputs: { file: "" } }, { id: "cfg", node: "Settings", inputs: { values: "{\"_off\":{}}" } }]);
+  const off = () => JSON.parse(PS.plainRun(structuredClone(PS.slots())).find((x) => x.id === "cfg").inputs.values)._off;
+  assert.deepStrictEqual(off().keep, ["sla", "compile_model", "two_stage"]);
+  await PS.setOff("sla", true);
+  assert.deepStrictEqual(off().keep, ["compile_model", "two_stage"], "one that is off stays off");
 });
