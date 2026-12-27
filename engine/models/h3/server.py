@@ -631,7 +631,7 @@ class H3:
             x = x.to(device)
             seen.pop("x0", None)
             if note:
-                note(f"spectral hand-over at noise level {at:.3f}: the full size starts at {at_new:.3f} (the back-up setting is not used)")
+                note(f"spectral hand-over at noise level {at:.3f}: the full size starts at {at_new:.3f} (spectral sets this itself, in place of the back-up setting)")
         else:
             video, audio = S.unpack_latents(seen.pop("x0").cpu(), small)
             t1 = _time.perf_counter()

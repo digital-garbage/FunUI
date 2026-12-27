@@ -143,4 +143,4 @@ def sample(run) -> None:
 
     run.hooks.add("model_call", model_call)
     run.note(f"{file.label}, {file.steps} steps, last step {file.scale:g} of the others, {len(found.found)} layers with a LoRA pair"
-             + (f", strength {strength:g}" if strength != 1.0 else "") + "; the chosen sampler and steps are not used")
+             + (f", strength {strength:g}" if strength != 1.0 else "") + "; its own sampler and steps replace the chosen ones")

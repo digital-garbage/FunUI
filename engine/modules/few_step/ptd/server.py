@@ -110,4 +110,4 @@ def sample(run) -> None:
 
     run.hooks.add("model_call", model_call)
     run.note(f"{adapter.label}, {adapter.hops} hops, {'int8' if adapter.int8 else 'float'} {adapter.size / 2**30:.1f} GB; "
-             "the chosen sampler and steps are not used")
+             "its own sampler and steps replace the chosen ones")

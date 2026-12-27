@@ -157,7 +157,7 @@ def sample(run) -> None:
         run.hooks.add("attention", mixforcing.attention(mix_cache))
         history = keep
         run.note(f"Mix Forcing: {keep} past chunk(s) kept as stored keys and values, one prompt per chunk, the reference picture in every "
-                 "chunk; load the Mix Forcing LoRA in the LoRA list. Attention here is plain (the sparse kernels are not used)")
+                 "chunk; load the Mix Forcing LoRA in the LoRA list. Attention here is plain (no sparse kernels)")
     if cached and run.values.get("camera") is not None:
         cached = False
         run.note("The history cache is off: it does not go with a camera move yet.")

@@ -112,6 +112,8 @@ def test_fallbacks_show_and_reach_the_backend_log(monkeypatch, caplog, line):
     assert line in caplog.text
 
 
-@pytest.mark.parametrize("line", ["12 MB/s", "flow shift 5 (video), 2 (audio)", "3 positions a frame instead of 4 at the full size"])
+@pytest.mark.parametrize("line", ["spectral hand-over at noise level 0.909: the full size starts at 0.934 (spectral sets this itself, in place of the back-up setting)",
+                                  "forced strength: set by hand, so your ratings are left aside and nothing is learned from this clip",
+                                  "pi-H3, 8 steps; its own sampler and steps replace the chosen ones", "12 MB/s", "flow shift 5 (video), 2 (audio)", "3 positions a frame instead of 4 at the full size"])
 def test_ordinary_lines_stay_out(line):
     assert not log_policy.alert(line)

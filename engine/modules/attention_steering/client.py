@@ -130,7 +130,7 @@ def choose(rows, cond=None, *, matched=False):
 def prepare(run):
     settings = getattr(run, "settings", None) or {}
     if settings.get("force"):
-        run.note("forced strength: your ratings are not used, and nothing is learned from this clip")
+        run.note("forced strength: set by hand, so your ratings are left aside and nothing is learned from this clip")
         return {}, {}
     on_ltx = getattr(run, "family", "") == "ltx"
     rows = [r for r in run.taste.rows(KIND) if ltx_learn.fits(r) == on_ltx]      # one record, but amounts of one model mean nothing to the other

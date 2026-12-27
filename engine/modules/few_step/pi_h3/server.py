@@ -131,4 +131,4 @@ def sample(run) -> None:
     run.values["stepper_wrap"] = lambda fn: steppers.STEPPERS["euler"]
     run.note(f"{adapter.label}, {steps} steps, {full} layers replaced and {pairs} with a pair"
              + (f", strength {strength:g}" if strength < 1.0 else "") + (f", sound {sound:g}" if sound < 1.0 else "")
-             + f", {adapter.size / 2**30:.2f} GB; the chosen sampler and steps are not used")
+             + f", {adapter.size / 2**30:.2f} GB; its own sampler and steps replace the chosen ones")
