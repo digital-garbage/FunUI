@@ -56,6 +56,7 @@ FEATURES = {
     "streaming cached": {"streaming": {**ON, "motion_continuity": False, "cache": "on"}},
     "streaming mix": {"streaming": {**ON, "mode": "mix"}},
     "text_reading": {"text_reading": {**ON, "translator": 0.5, "early": 0.5, "middle": -0.5, "late": 0.5}},
+    "text_reading understanding": {"text_reading": {**ON, "reading": "imagine", "memory": 0.5}},
     "trajectory_guidance": {"trajectory_guidance": {**ON, "strength": 0.2}},
     "two_stage": {"two_stage": {**ON, "steps": 2, "refine_steps": 2}},
     "two_stage growing": {"two_stage": {**ON, "finish_by": "c2s"}},

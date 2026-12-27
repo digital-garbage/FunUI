@@ -63,7 +63,7 @@ def sample(run) -> None:
         entry = got["parent"]
         parent = torch.from_numpy(np.frombuffer(base64.b64decode(entry["data"]), dtype=np.dtype(entry["dtype"])).reshape(entry["shape"]).copy())
     amount = float(got["amount"])
-    prompt = run.values.get("prompt")
+    prompt = run.values.get("prompt") if run.values.get("plain_prompt") is None else run.values["plain_prompt"]
     if prompt is not None:
         pooled = prompt.detach().float()
         while pooled.dim() > 1:

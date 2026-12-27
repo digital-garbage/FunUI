@@ -279,6 +279,8 @@ def sample(run):
             # With the prompt left out the model read the ideas, not the typed prompt: the rating is kept under the ideas.
             dropped = bool(values.get("prompt_dropped"))
             embeds = values.get("chunk_prompt" if dropped else "prompt")
+            if not dropped and values.get("plain_prompt") is not None:
+                embeds = values["plain_prompt"]
             if not values.get("timed_opening") and torch.is_tensor(embeds) and embeds.ndim >= 2:
                 pooled = embeds.reshape(-1, embeds.shape[-1]).mean(0, dtype=torch.float32).half().cpu()
                 if torch.isfinite(pooled).all():

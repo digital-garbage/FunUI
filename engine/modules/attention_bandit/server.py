@@ -103,7 +103,7 @@ def sample(run) -> None:
         return call(q, k, v, info)
 
     hooks.add("attention", attention)
-    prompt = run.values.get("prompt")
+    prompt = run.values.get("prompt") if run.values.get("plain_prompt") is None else run.values["plain_prompt"]
     if prompt is not None:
         pooled = prompt.detach().float()
         while pooled.dim() > 1:

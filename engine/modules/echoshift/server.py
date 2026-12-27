@@ -122,7 +122,7 @@ def sample(run) -> None:
                          "this request came from elsewhere).")
     bank = Bank.from_learned(got["bank"])
     state = run.hooks.state
-    cond = run.values.get("prompt")
+    cond = run.values.get("prompt") if run.values.get("plain_prompt") is None else run.values["plain_prompt"]
     pooled = _pooled(cond)
     if pooled is not None:
         run.capture("cond", pooled.half())

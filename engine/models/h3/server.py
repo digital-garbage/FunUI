@@ -313,6 +313,7 @@ class H3:
         self.sampling = S.ModelSamplingAV(shift=self.denoiser.sigma_shift_video, audio_shift=self.denoiser.sigma_shift_audio)
 
     family = "h3"
+    reading = "once"                   # how the prompt is read, set for each run (Text reading)
 
     def parts(self) -> Dict[str, torch.nn.Module]:
         return {"h3.text": self.text_encoder, "h3.dit": self.denoiser,
@@ -335,7 +336,8 @@ class H3:
         int8 files keep their int8 weights whatever is picked."""
         self.text_encoder.compute_dtype = TEXT_PRECISIONS[precision]
         with torch.no_grad():
-            return self.text_encoder.encode(self.tokenizer, prompt, images=list(images), ref_items=ref_items)
+            return self.text_encoder.encode(self.tokenizer, prompt, images=list(images), ref_items=ref_items,
+                                            between=READINGS.get(self.reading), at_once=self.reading == "at_once")
 
     def encode_video_frames(self, frames, device):
         """Frames [N, H, W, 3] in 0..1 as a clip latent [1, 24, T, h, w] (reference pictures and clips)."""
@@ -845,6 +847,10 @@ def sampling_settings(manifest, free=False) -> dict:
 
 TEXT_PRECISIONS = {"fp32": torch.float32, "bf16": torch.bfloat16, "fp16": torch.float16}
 TEXT_WORKING = 1 << 30
+# What stands between two readings of the prompt. The first reading and this text are dropped: the video model gets the rows of the second.
+READINGS = {"twice": "\n",
+            "imagine": "\nImagine this scene as real life. Think of everything that naturally happens around the action: how bodies, objects, "
+                       "light, weather and sound react to it.\n"}
 # Measured on a 96 GB card (bf16, 2026-11-30): sampling used about 125 KB a video token beyond the weights at
 # 992x576 and 1280x768 alike. The estimate keeps a margin, so as many blocks stay resident as truly fit.
 WORKING_PER_TOKEN = 192 << 10
@@ -1079,6 +1085,8 @@ def _run(manifest, ctx) -> dict:
                 "media": (manifest.get("inputs") or {}).get("media") or {}}                 # the prompt enhancer may rewrite it here
     _say(ctx, "preparing the prompt and pictures (the prompt enhancer works here)", compact="Preparing the prompt")
     ctx.join("prepare", model=model, values=prepared)
+    asked = (manifest.get("settings") or {}).get("text_reading") or {}
+    model.reading = str(asked.get("reading") or "once") if asked.get("enabled") else "once"          # the model stays loaded between runs: set by every one of them
     markup, spoken = None, prepared["prompt"]
     if prepared.get("markup"):                                        # Prompt markup: (word:1.5) and [a|b] come out before the encoder reads the text
         from shared import markup as mk
@@ -1195,7 +1203,8 @@ def _run(manifest, ctx) -> dict:
 
     sample_values = {"encode": encode, "sampling_manifest": manifest, "camera_key": prepared.get("camera_key", 0), "prompt_offsets": prompt_offsets, "reader": reader if hasattr(model, "tokenizer") else None,
                      "spoken": spoken, "streaming": None, "stages": None, "noise_edit": None, "seed_search": None, "stepper_wrap": None, "sampling": own_flow, "negative": negative, "options": prepared.get("options"), "placed": prepared.get("placed"),
-                     "text_tags": getattr(cond, "token_tags", None), "prompt": getattr(cond, "embeds", None)}       # Two stages may hand its plan here; the prompt is read-only
+                     "text_tags": getattr(cond, "token_tags", None), "prompt": getattr(cond, "embeds", None),
+                     "plain_prompt": getattr(cond, "plain", None)}       # the prompt as one reading gives it: ratings of the same prompt belong together however it is read. Two stages may hand its plan here; the prompt is read-only
     _say(ctx, "setting up the run's modules (attention, adapters, schedule)", compact="Setting up modules")
     ctx.join("sample", model=model, values=sample_values)
     # Streaming may have registered after Ideas. Resolve the opening

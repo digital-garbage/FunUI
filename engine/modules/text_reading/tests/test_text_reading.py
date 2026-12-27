@@ -6,6 +6,7 @@ import torch
 from client import stations
 
 from engine.models.h3 import server as h3
+from engine.models.h3 import text_encoder
 from engine.modules.text_reading import server as text_reading
 from engine.tests import tiny_h3
 
@@ -63,4 +64,77 @@ def test_broken_values(given, read):
 
 def test_it_is_listed_in_the_sampler_window(bench):
     listed = {m["id"]: m for m in stations.ui_manifest(bench.caps())["modules"]}["text_reading"]
-    assert listed["category"] == "sampling" and set(listed["settings"]) == {"enabled", *DIALS}            # the Sampler window lists this kind
+    assert listed["category"] == "sampling" and set(listed["settings"]) == {"enabled", "reading", "memory", *DIALS}            # the Sampler window lists this kind
+
+
+def test_memory_reaches_the_model_and_leaves_no_trace(bench):
+    plain = clip(bench)
+    moved = clip(bench, memory=0.5)
+    assert any("into 3 model call(s)" in str(note) for note in moved.notes), moved.notes          # 4 steps, and the first has nothing to remember
+    assert not same(plain, moved)
+    assert same(plain, clip(bench))
+
+
+@pytest.mark.parametrize("reading", ["twice", "imagine", "at_once"])
+def test_reading_reaches_the_model_and_leaves_no_trace(bench, monkeypatch, reading):
+    plain = clip(bench)
+    read, real = [], text_encoder.H3TextEncoder.encode_entries
+    monkeypatch.setattr(text_encoder.H3TextEncoder, "encode_entries", lambda self, entries, attend=None, **how: read.append(len(entries)) or real(self, entries, attend, **how))
+    moved = clip(bench, reading=reading)
+    assert any("the prompt was read" in str(note) for note in moved.notes), moved.notes
+    assert not same(plain, moved)
+    assert same(plain, clip(bench))
+    assert max(read) >= 2 * read[-1] if reading != "at_once" else read == [read[-1]] * 3
+
+
+def test_a_second_reading_keeps_the_rows_of_one(bench):
+    clip(bench)
+    model, text = bench.model(), "a red fox runs over the snow"
+    picture = torch.rand(1, 64, 64, 3)
+    for images in ([], [picture]):
+        once = model.text_encoder.encode(model.tokenizer, text, images=images)
+        twice = model.text_encoder.encode(model.tokenizer, text, images=images, between="\n")
+        n = len(model.tokenizer.encode_text(text))
+        assert once.embeds.shape == twice.embeds.shape and torch.equal(once.token_tags, twice.token_tags)
+        assert torch.allclose(once.embeds[:, :-n], twice.embeds[:, :-n], atol=1e-4)               # what stands before the prompt is read as ever
+        assert not torch.allclose(once.embeds[:, -n:], twice.embeds[:, -n:], atol=1e-3)
+        assert once.plain is None and torch.allclose(once.embeds, twice.plain, atol=1e-4)
+        if not images:
+            assert torch.allclose(once.embeds[:, 0], twice.embeds[:, 0], atol=1e-4)                   # the anchor row stays
+        # An early word knows the end of the prompt only in the second reading.
+        other = text[:-4] + "sand"
+        changed = [(model.text_encoder.encode(model.tokenizer, other, images=images, between=between).embeds[0, 1 - n] - e.embeds[0, 1 - n]).abs().max() for between, e in ((None, once), ("\n", twice))]
+        assert changed[0] < 1e-4 < 1e-3 < changed[1]
+    empty = model.text_encoder.encode(model.tokenizer, "", between="x")
+    assert empty.embeds.shape[1] == 1
+
+
+def test_recall_keeps_lengths_pictures_and_broken_rows():
+    words, picked, tags = torch.randn(1, 4, 8).bfloat16(), torch.randn(4, 8), torch.tensor([1, 0, 1, 1])
+    picked[2, 0] = float("nan")
+    out = text_reading.recall(words, picked, 0.5, tags)
+    assert out.dtype == words.dtype and out.shape == words.shape
+    assert torch.equal(out[0, 1], words[0, 1]) and torch.equal(out[0, 2], words[0, 2])
+    assert not torch.equal(out[0, 0], words[0, 0])
+    assert torch.allclose(out[0].float().norm(dim=-1), words[0].float().norm(dim=-1), rtol=0.02)
+    assert torch.equal(text_reading.recall(words, torch.zeros(4, 8), 1.0), words)
+
+
+def test_ratings_know_the_prompt_however_it_is_read(bench):
+    kept = {}
+    for reading in ("once", "imagine", "at_once"):
+        got = bench.clip(bench.request({"text_reading": {"enabled": True, "reading": reading}, "ideas": {"enabled": True}}), job=reading).captures
+        kept[reading] = got["ideas"]["cond"]
+    assert kept["once"] == kept["imagine"] == kept["at_once"]
+
+
+def test_all_words_at_once_opens_only_the_prompt(bench):
+    clip(bench)
+    model, picture = bench.model(), torch.rand(1, 64, 64, 3)
+    read = lambda text, **how: model.text_encoder.encode(model.tokenizer, text, images=[picture], **how)
+    text, other = "a red fox runs over the snow", "a red fox runs over the sand"
+    n = len(model.tokenizer.encode_text(text))
+    once, whole = read(text), read(text, at_once=True)
+    assert torch.equal(whole.plain, once.embeds) and torch.equal(whole.token_tags, once.token_tags)
+    assert torch.allclose(whole.embeds[:, :-n], once.embeds[:, :-n], atol=1e-4)
+    assert (read(other, at_once=True).embeds[0, -n] - whole.embeds[0, -n]).abs().max() > 1e-3

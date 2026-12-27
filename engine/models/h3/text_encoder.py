@@ -294,11 +294,12 @@ class TextModel(nn.Module):
         self.layers = nn.ModuleList([DecoderLayer(cfg, device, dtype) for _ in range(cfg.num_hidden_layers)])
         self.norm = RMSNorm(cfg.hidden_size, cfg.rms_norm_eps, device=device, dtype=dtype) if cfg.final_norm else None
 
-    def forward(self, x, position_ids, deepstack=None, visual_positions=None, taps=None, attend=None):
+    def forward(self, x, position_ids, deepstack=None, visual_positions=None, taps=None, attend=None, open_rows=0):
         """x [1, S, C] float32 embeddings. Returns (last hidden, stacked taps or None).
 
         taps are layer indexes. Tap i is the input of layer i, and tap num_layers is the output
         after the final norm if there is one (the final-norm rule of ComfyUI's Llama2_.forward).
+        The last `open_rows` rows also see the ones after them, which this left-to-right model was never trained for.
         """
         attend = attend or sdpa_attend
         cfg = self.cfg
@@ -307,6 +308,8 @@ class TextModel(nn.Module):
         mask = None
         if seq > 1:
             mask = torch.empty(seq, seq, dtype=x.dtype, device=x.device).fill_(torch.finfo(x.dtype).min / 4).triu_(1)
+            if open_rows:
+                mask[-open_rows:, -open_rows:] = 0
         tap_set = set(taps) if taps is not None else None
         taken = []
         for i, layer in enumerate(self.layers):
@@ -641,6 +644,7 @@ def token_tags(seq_len, spans):
 class H3Conditioning(NamedTuple):
     embeds: torch.Tensor  # [1, S, C] float32, C is 5120 for both models
     token_tags: torch.Tensor  # [S] long, 0 for vision blocks and 1 for text
+    plain: Optional[torch.Tensor] = None  # `embeds` as a single reading gives them, where the prompt was read in another way
 
 
 class H3TextEncoder(nn.Module):
@@ -655,7 +659,7 @@ class H3TextEncoder(nn.Module):
         if cfg.hidden_taps is not None:
             self.text_connector = TextConnector(len(cfg.hidden_taps) * cfg.hidden_size, cfg.connector_dim, device)
 
-    def encode_entries(self, entries, attend=None):
+    def encode_entries(self, entries, attend=None, open_rows=0):
         """entries: ints and VisionBlockEntry from present_prompt. attend replaces the attention kernel.
 
         attend(q, k, v, mask) takes q [B, H, S, D], k and v [B, Hkv, S, D] and an additive mask
@@ -700,13 +704,30 @@ class H3TextEncoder(nn.Module):
             position_ids = torch.arange(seq, device=device).unsqueeze(0)
 
         taps = self.cfg.hidden_taps
-        last, tapped = self.model(x, position_ids, deepstack, visual_positions, taps, attend)
+        last, tapped = self.model(x, position_ids, deepstack, visual_positions, taps, attend, open_rows)
         out = self.text_connector(tapped.float()) if taps is not None else last
         return H3Conditioning(out.float(), token_tags(seq, spans))
 
-    def encode(self, tokenizer, text, images=(), ref_items=None, picture_label="<Picture %d>: ", attend=None):
+    def encode(self, tokenizer, text, images=(), ref_items=None, picture_label="<Picture %d>: ", attend=None, between=None, at_once=False):
+        """`between`: the prompt is read, then this text, then the prompt again, and only the rows of the second reading are kept. This model
+        reads left to right, so there every word is understood in the light of the whole prompt. The answer has the rows of one reading.
+        `at_once`: one reading in which every word of the prompt also sees the words after it."""
         entries = present_prompt(tokenizer.encode_text, text, images, ref_items, picture_label)
-        return self.encode_entries(entries, attend)
+        n = len(tokenizer.encode_text(text)) if (between is not None or at_once) and text else 0
+        if not n:
+            return self.encode_entries(entries, attend)
+        if at_once:
+            plain, tags, _ = self.encode_entries(entries, attend)
+            embeds = self.encode_entries(entries, attend, open_rows=n).embeds
+        else:
+            middle = tokenizer.encode_text(between)
+            embeds, tags, _ = self.encode_entries(entries + middle + entries[-n:], attend)
+            first = embeds.shape[1] - n - len(middle)
+            plain, tags = embeds[:, :first], tags[:first]
+        rows = torch.cat((plain[:, :-n], embeds[:, -n:]), 1)
+        # The first row of any text is an anchor about fifty times larger than the rest, and the video model was trained with it in place.
+        rows[:, 0] = plain[:, 0]
+        return H3Conditioning(rows, tags, plain.clone())
 
 
 def load_h3_state_dict(model, sd):

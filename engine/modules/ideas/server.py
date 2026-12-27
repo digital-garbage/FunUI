@@ -68,7 +68,7 @@ def sample(run):
         if reported or i != state.steps - 1:
             return
         reported = True
-        embeds = values.get("prompt")
+        embeds = values.get("prompt") if values.get("plain_prompt") is None else values["plain_prompt"]
         if not values.get("timed_opening") and torch.is_tensor(embeds) and embeds.ndim >= 2:
             pooled = embeds.reshape(-1, embeds.shape[-1]).mean(0, dtype=torch.float32).half().cpu()
             if torch.isfinite(pooled).all():
