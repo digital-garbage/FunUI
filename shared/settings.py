@@ -100,6 +100,11 @@ def validate_setting(key: str, spec: Any, siblings: Dict[str, dict]) -> dict:
         if not isinstance(spec["default"], str):
             raise SchemaError(f"{where} is a {kind} but its default is not a string.")
 
+    if "unused_at_zero" in spec:
+        keys = spec["unused_at_zero"]
+        if kind != "model" or not isinstance(keys, (list, tuple)) or not keys or any((siblings.get(k) or {}).get("type") not in NUMERIC for k in keys):
+            raise SchemaError(f"{where}: unused_at_zero is, for a model file, the list of this module's numbers that turn it off when all are 0.")
+
     if "required" in spec and (kind not in ("text", "path") or not isinstance(spec["required"], str) or not spec["required"]):
         raise SchemaError(f"{where}: required is, for a text or a path, the sentence said when it is empty.")
 

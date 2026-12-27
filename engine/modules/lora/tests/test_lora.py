@@ -359,3 +359,14 @@ def test_a_lokr_file_counts_its_alpha_once(low):
     x = torch.randn(3, 16)
     got = keys.specs_of(lora)["lin"].addition(1.0, layer).apply(x, layer(x))
     assert torch.allclose(got, x @ (torch.kron(halves["w1"], halves["w2"]) / 2).T, atol=1e-5)
+
+
+def test_a_slot_at_strength_zero_never_looks_for_its_file():
+    def gone(sha):
+        raise AssertionError("the file was looked for")
+    model, hooks = FakeModel(), RunHooks()
+    run = ModuleRun("lora", {"file_1": "a" * 64, "strength_1": 0.0, "text_strength_1": 0.0}, hooks,
+                    type("C", (), {"model_file": staticmethod(gone)})(), model=model)
+    lora_server.load(run)
+    assert len(hooks.additions) == 0 and run.notes == ["LoRA 1: both strengths are 0, not applied"]
+    hooks.close()

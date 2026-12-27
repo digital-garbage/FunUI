@@ -40,11 +40,11 @@ def load(run) -> None:
             continue
         picked += 1
         strengths = {"denoiser": float(s.get(f"strength_{n}", 1.0)), "text_encoder": float(s.get(f"text_strength_{n}", 1.0))}
+        if not any(strengths.values()):
+            run.note(f"LoRA {n}: both strengths are 0, not applied")      # the file is not looked for: it may be gone
+            continue
         path = Path(run.ctx.model_file(sha))
         name = path.name
-        if not any(strengths.values()):
-            run.note(f"{name}: both strengths are 0, not applied")
-            continue
         found = match(_read(path), components, family)
         if not found.found:
             why = (f"{found.other} of its modules are an adapter kind FunUI does not apply yet (DoRA, Tucker forms, ...)"

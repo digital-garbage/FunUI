@@ -586,6 +586,31 @@ def _shown(spec: dict, decl, raw: dict) -> bool:
     return True
 
 
+def _zeroed(spec: dict, decl, raw: dict) -> bool:
+    """Whether the strengths a file is applied at (`unused_at_zero`) are all 0: the file is then never read."""
+    keys = spec.get("unused_at_zero") or []
+    values = [raw.get(k, (decl.settings.get(k) or {}).get("default")) for k in keys]
+    return bool(keys) and all(not isinstance(v, bool) and v == 0 for v in values)
+
+
+def _runs(decl, raw: dict, off: set) -> bool:
+    """Whether a module is on: not turned off in the project, and its own switch (if it has one) is on."""
+    if decl.id in off:
+        return False
+    return not decl.switch or bool(raw.get(decl.switch, decl.settings[decl.switch].get("default")))
+
+
+def _file_setting(value, spec, caps, where, decl, raw: dict, off: set, problems) -> str:
+    """One module's file setting. A file nothing is going to read (module off, strengths 0) cannot stop the run."""
+    if not _shown(spec, decl, raw):
+        return ""
+    found = []
+    sha = _file_value(value, spec, caps, where, decl, found)
+    if _runs(decl, raw, off) and not _zeroed(spec, decl, raw):
+        problems.extend(found)
+    return sha
+
+
 def tree_of(slots: List[dict]) -> dict:
     """The settings tree the menus keep, {module id: {setting: value}, "_off": {...}}; {} when there is none or it is not readable."""
     import json
@@ -623,6 +648,8 @@ def module_settings(slots: List[dict], caps: dict) -> Tuple[Dict[str, dict], Lis
     """What the stations and the menus hold, as the compiler's settings: file names become the files' sha256."""
     out, problems = {}, []
     decls = {m: d for m, d in modules(caps).items() if m not in HIDDEN_MODIFIERS}
+    tree = tree_of(slots)
+    off = switched_off(tree, caps)
     for slot in slots:
         module_id = slot.get("module") if isinstance(slot, dict) else None
         decl = decls.get(module_id)
@@ -634,11 +661,10 @@ def module_settings(slots: List[dict], caps: dict) -> Tuple[Dict[str, dict], Lis
             if spec is None:
                 continue
             if spec["type"] == "model":
-                values[key] = _file_value(value, spec, caps, slot["id"], decl, problems) if _shown(spec, decl, slot.get("inputs") or {}) else ""
+                values[key] = _file_setting(value, spec, caps, slot["id"], decl, slot.get("inputs") or {}, off, problems)
             else:
                 values[key] = value
         out[module_id] = values
-    tree = tree_of(slots)
     # The prompt menu saves its public id. Older projects can carry the
     # engine id as well, so the current editor value must win in either order.
     camera = tree.get(UI_IDS["shot_camera"])
@@ -654,7 +680,7 @@ def module_settings(slots: List[dict], caps: dict) -> Tuple[Dict[str, dict], Lis
             if spec is None:
                 continue
             if spec["type"] == "model":
-                values[key] = _file_value(value, spec, caps, "settings", decl, problems) if _shown(spec, decl, own) else ""
+                values[key] = _file_setting(value, spec, caps, "settings", decl, own, off, problems)
             else:
                 values[key] = value
         out[module_id] = values

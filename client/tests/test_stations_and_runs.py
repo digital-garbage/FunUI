@@ -1973,3 +1973,26 @@ def test_a_model_brings_its_own_sampling_and_never_keeps_one_it_lacks():
     stayed = stations.sampling_for("ltx", dict(old, steps=12), defaults)
     assert (stayed["steps"], stayed["sampler"], stayed["schedule"]) == (12, "euler", "ltx_distilled")
     assert stations.sampling_for("ltx", dict(old, sampler="consistency"), defaults)["sampler"] == "consistency"
+
+
+@pytest.mark.parametrize("strengths, off, blocks", [
+    ((1.0, 1.0), [], True),
+    ((0.0, 1.0), [], True),                 # the text encoder still reads the file
+    ((1.0, 0.0), [], True),
+    ((0.0, 0.0), [], False),
+    ((0, 0), [], False),
+    ((1.0, 1.0), ["lora"], False),
+])
+def test_a_missing_lora_stops_the_run_only_when_it_would_be_read(strengths, off, blocks):
+    caps = _with_lora()
+    slots, _ = stations.apply_inputs(stations.slots_for("sd15", caps), {
+        "prompt": {"text": "x"},
+        "module.lora": {"file_1": "gone.safetensors", "strength_1": strengths[0], "text_strength_1": strengths[1],
+                        "file_2": "style.safetensors"}})
+    next(s for s in slots if s.get("hidden"))["inputs"]["settings"] = json.dumps({"_off": {"modules": off}})
+    answer = stations.plan(slots, caps)
+    assert answer["queueable"] is not blocks, answer["incomplete"]
+    assert any("gone.safetensors" in r for r in answer["incomplete"]) is blocks
+    if not blocks and not off:
+        sent = answer["prompt"]["settings"]["lora"]
+        assert sent["file_1"] == "" and sent["file_2"] == "e" * 64

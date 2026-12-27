@@ -20,6 +20,7 @@ def _slot(n):
     extra = {"group": f"LoRA {n}"}
     return {
         f"file_{n}": {"type": "model", "kind": "lora", "default": "", "label": "File",
+                      "unused_at_zero": [f"strength_{n}", f"text_strength_{n}"],
                       "hint": "None leaves the model untouched." if n == 1 else "Applied after the ones above it.", **extra},
         f"strength_{n}": {"type": "float", "default": 1.0, "min": -100.0, "max": 100.0, "step": 0.01, "label": "Strength",
                           "hint": "How strongly it changes the model. 0 = not at all, negative = the opposite.", **extra},
