@@ -124,8 +124,10 @@ def test_h3_steering_is_the_same_on_the_kernel(kernels, monkeypatch, prompt, tem
 def test_ltx_steering_is_the_same_on_the_kernel(kernels, monkeypatch, beside):
     q, k = rows(4 * 17 + beside, 1), rows(4 * 17 + beside, 2)
     k[:, :, 17:20] = k[:, :, :3]
+    before = fast.RAN.copy()
     quick, plain = both(monkeypatch, lambda: ltx.toward_previous(q, k, 4, .7, 4 * 17))
     assert fast._checked == {"LTX"} and not quant._TURNED_OFF
+    assert fast.said(before) == ", 1 of 2 edits on the fast kernel, the others on the plain path, which is slower" and fast.said(fast.RAN.copy()) == ""
     torch.testing.assert_close(quick, plain, rtol=1e-3, atol=1e-3)
     assert not torch.equal(plain, q) and torch.equal(quick[:, :, 68:], q[:, :, 68:])
 

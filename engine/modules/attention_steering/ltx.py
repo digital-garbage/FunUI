@@ -38,11 +38,11 @@ def toward_previous(q, k, frames, amount, tokens=None):
             out[:, :, start:end] = (q[:, :, start:end].float() + amount * size * d / length.clamp_min(1e-8)).to(q.dtype)
         return (out,)
 
-    made = None
-    if fast.usable(q, k):
+    def kernel():
         from . import kernels
-        made = fast.run("LTX", q, lambda: (kernels.previous(q, k, tokens, per, longest, amount),), plain)
-    return (made or plain())[0]
+        return (kernels.previous(q, k, tokens, per, longest, amount),)
+
+    return fast.run("LTX", q, kernel if fast.usable(q, k) else None, plain)[0]
 
 
 def amounts_of(run):
@@ -81,7 +81,7 @@ def sample(run):
     if not (amounts.any() or moved):
         run.note(f"Steering skipped, {said}, every amount is zero")
         return
-    used = dict.fromkeys(LEVERS, 0)
+    used, before = dict.fromkeys(LEVERS, 0), fast.RAN.copy()
     failed, reported = None, False
 
     def attention(call, q, k, v, info):
@@ -121,7 +121,7 @@ def sample(run):
         if not (ran.any() or moved):
             run.note(f"Steering skipped, {said}, no layer to steer was met")
             return
-        run.note(f"Steering applied, {said}; layers changed: {', '.join(f'{name} {n}' for name, n in used.items())}"
+        run.note(f"Steering applied, {said}; layers changed: {', '.join(f'{name} {n}' for name, n in used.items())}{fast.said(before)}"
                  f"{'; prompt moved toward liked prompts' if moved else ''}{'. Nothing is learned from this clip.' if force else ''}")
         if force:
             return

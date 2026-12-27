@@ -101,10 +101,10 @@ def test_a_forced_clip_runs_the_push_and_teaches_nothing(tmp_path, monkeypatch):
     assert any("nothing is learned" in n for n in strong[3])
     heard = generate(push(0., 0., force_sound=1.))
     report, = [n for n in heard[4].notes if "Steering" in n]
-    assert "Steering applied" in report and "sound +1.00" in report and " heads" in report and "query rows" not in report
+    assert "Steering applied" in report and "sound +1.00" in report and " heads" in report and "query rows" not in report and "edits on" not in report
     assert (heard[0] - zero[0]).norm() > 0 and not heard[4].captures.get(ID)
     report, = [n for n in strong[4].notes if "Steering" in n]
-    assert "Steering applied, forced strength, prompt +2.00, previous frame +0.00" in report and "3/3 steps" in report
+    assert "Steering applied, forced strength, prompt +2.00, previous frame +0.00" in report and "3/3 steps, 0 of 6 edits on the fast kernel, the others on the plain path" in report
     assert any("Steering skipped, forced strength" in n for n in zero[4].notes)
     assert torch.isfinite(strong[0]).all()
     assert (strong[0] - zero[0]).norm() > (weak[0] - zero[0]).norm() > 0

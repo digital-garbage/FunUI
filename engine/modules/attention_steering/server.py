@@ -52,11 +52,11 @@ def steer(q, k, layout, prompt, temporal, stats=None, limit=None):
             counts.append(counted)
         return out, torch.stack(counts).sum(0)
 
-    made = None
-    if fast.usable(q, k):
+    def kernel():
         from . import kernels
-        made = fast.run("H3", q, lambda: kernels.steer(q, k, a + stride, b, stride, p, pp, cap, prompt, temporal), plain)
-    out, counts = made or plain()
+        return kernels.steer(q, k, a + stride, b, stride, p, pp, cap, prompt, temporal)
+
+    out, counts = fast.run("H3", q, kernel if fast.usable(q, k) else None, plain)
     if stats is not None:
         # Reduced on the card. Never synchronize a card per head or per block.
         stats["rows"].append((q.device, q.shape[0] * q.shape[1] * (b - a - stride), counts))
@@ -131,7 +131,7 @@ def sample(run):
     joint = None
     recalled = False
     observed_gains = [-1.] * 36
-    stats = {"rows": [], "skips": Counter()}
+    stats, ran = {"rows": [], "skips": Counter()}, fast.RAN.copy()
     blocks = []
     seen, steps = set(), set()
     reported = False
@@ -267,7 +267,7 @@ def sample(run):
         captured, eligible = values.get("semantic_coverage", (0, 0))
         semantic = learned.get("semantic_stats", {})
         run.note(f"Steering {status}, {targets}, {changed}/{total} query rows changed ({changed/max(total, 1):.1%}), "
-                 f"{len(steps)}/{state.steps} steps, rejected by conditioning {total-valid}, "
+                 f"{len(steps)}/{state.steps} steps{fast.said(ran)}, rejected by conditioning {total-valid}, "
                  f"cap {valid-bounded}, precision {bounded-changed}, path observations {observed}/3, "
                  f"motion samples {tracks}/18, maximum logit limit {logit_limit(prompt*maximum, temporal*maximum):.3f}, "
                  f"blocks changed {sum(g > 0 for g in observed_gains)}, stronger {observed_gains.count(1.5)}, "

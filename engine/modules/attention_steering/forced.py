@@ -6,7 +6,7 @@ from collections import Counter
 
 import torch
 
-from . import BASE_RANGE, FORCED
+from . import BASE_RANGE, FORCED, fast
 
 LIMIT = 8.
 FIRST, LAST = 10, 45
@@ -63,7 +63,7 @@ def sample(run, prompt, temporal, sound=0.):
         run.note(f"Steering skipped, {targets}, every strength is zero")
         return
     limit = logit_limit(prompt, temporal)
-    stats = {"rows": [], "skips": Counter()}
+    stats, ran = {"rows": [], "skips": Counter()}, fast.RAN.copy()
     heard, silent = [], False
     steps = set()
     failed = None
@@ -108,7 +108,7 @@ def sample(run, prompt, temporal, sound=0.):
         if total:
             said = (f", {changed}/{total} query rows changed ({changed/total:.1%}), rejected by conditioning {total-valid}, "
                     f"cap {valid-bounded}, precision {bounded-changed}, logit limit {limit:.2f}") + said
-        run.note(f"Steering {'applied' if changed or took else 'skipped'}, {targets}, {len(steps)}/{state.steps} steps{said}. Nothing is learned from this clip.")
+        run.note(f"Steering {'applied' if changed or took else 'skipped'}, {targets}, {len(steps)}/{state.steps} steps{fast.said(ran)}{said}. Nothing is learned from this clip.")
 
     run.hooks.add("attention", attention)
     run.hooks.add("step_after", report)
