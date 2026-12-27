@@ -279,3 +279,32 @@ def test_int8_layers_take_a_plain_fp4_copy_only_inside_the_draft_stage():
     assert not torch.allclose(drafted, plain)
     assert float((drafted - lin(x)).norm() / lin(x).norm()) < 0.2
     assert "draft.weight" in dict(layer.named_buffers())
+
+
+def test_a_run_says_when_the_fp4_copy_or_a_fast_kernel_did_not_work(monkeypatch):
+    from backend import quant
+    layer = quant.Int8RotLinear(256, 8, False, group=256)
+    layer.weight.fill_(1)
+    layer.weight_scale.fill_(0.1)
+    layer.add_fp4_draft()
+    before = quant.DRAFT_CALLS[0]
+    layer(torch.randn(2, 256))
+    assert quant.draft_report(before).startswith("fp4 was NOT used")
+    with quant.draft_stage(True):
+        layer(torch.randn(2, 256))
+    assert "1 layer calls ran on the fp4 copy" in quant.draft_report(before)
+    monkeypatch.setattr(quant, "_TURNED_OFF", {})
+    monkeypatch.setattr(quant, "_BROKEN", set())
+    assert quant.turned_off_report() == ""
+    quant._turn_off("int8_linear", "RuntimeError: CUDA out of memory")          # a full card is not a broken kernel
+    assert quant.turned_off_report() == ""
+    quant._turn_off("int8_linear", "RuntimeError: boom")
+    assert "int8_linear (RuntimeError: boom)" in quant.turned_off_report() and "SLOWER" in quant.turned_off_report()
+
+
+def test_int8_without_the_kernel_package_is_said(monkeypatch):
+    from backend import quant
+    from engine.models.h3.server import slow_weights
+    monkeypatch.setattr(quant, "kitchen", lambda: None)
+    assert any("comfy-kitchen" in line for line in slow_weights("int8", "cuda"))
+    assert not any("comfy-kitchen" in line for line in slow_weights("int8", "cpu"))
