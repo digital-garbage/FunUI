@@ -273,13 +273,16 @@ def make_attention(st, cfg, rs, memory=None):
                 from .block_map import get_block_map
                 from .kernel import block_sparse_attention
                 stable = cfg["stabilize_motion"]
+                # Block numbers mean something only in a sequence of the same shape: a prompt of another length (Ideas taking over, a
+                # second pass) moves the picture, and a number past the end is a device-side assert on the card.
+                held_as = (layer, S, video)
                 lut, kept, history = get_block_map(qb, kb, topk, blkq, blkk, protect=keep, refs=() if heavy else refs,
-                                                   ref_keep=ref_keep, prev=st["history"].get(layer) if stable else None,
+                                                   ref_keep=ref_keep, prev=st["history"].get(held_as) if stable else None,
                                                    sticky_from=video, remember=stable)
                 if stable:
-                    held = st["history"].get(layer)
+                    held = st["history"].get(held_as)
                     if held is None or held.shape != history.shape:
-                        held = st["history"][layer] = torch.empty_like(history)
+                        held = st["history"][held_as] = torch.empty_like(history)
                     held.copy_(history)
                 out = block_sparse_attention(qb, kb, vb, lut, kept, blkq, blkk)
                 blocks = (S + blkk - 1) // blkk

@@ -162,3 +162,35 @@ def test_the_log_names_the_real_reason_when_nothing_was_sparsified():
     attend(lambda *a: None, q.float(), q.float(), q.float(), {})
     server._summary(types.SimpleNamespace(note=notes.append), st, cfg, None)
     assert "1 on a step set to full attention" in notes[0] and "1 of a shape or number format" in notes[0] and "0 tokens" not in notes[0]
+
+
+def test_stabilize_motion_starts_over_when_the_prompt_changes_length(monkeypatch):
+    """Ideas and other prompt changes during a run give a sequence of another length: block numbers from the last step no longer exist."""
+    import sys
+    import types
+    import importlib
+    from engine.modules.sla import server
+    triton, language = types.ModuleType("triton"), types.ModuleType("triton.language")      # no Triton on a CPU: the table is built in PyTorch
+    triton.jit, triton.language, language.constexpr = (lambda f: f), language, int
+    monkeypatch.setitem(sys.modules, "triton", triton)
+    monkeypatch.setitem(sys.modules, "triton.language", language)
+    monkeypatch.setitem(sys.modules, "engine.modules.sla.block_map", None)       # so that the stand-in import is forgotten afterwards
+    monkeypatch.delitem(sys.modules, "engine.modules.sla.block_map")
+    block_map = importlib.import_module("engine.modules.sla.block_map")
+    monkeypatch.setattr(block_map, "mean_pool", core._mean_pool_torch)
+    kernel = types.ModuleType("engine.modules.sla.kernel")
+    kernel.block_sparse_attention = lambda q, k, v, lut, *a: v
+    monkeypatch.setitem(sys.modules, kernel.__name__, kernel)
+    st = server.new_state()
+    cfg = {"block_size": 64, "references": "off", "min_seq_len": 0, "engine": "triton", "stabilize_motion": True,
+           "sparsity_ratio": 0.0, "protect_audio": True}
+    rs = types.SimpleNamespace(payload={})
+    attend = server.make_attention(st, cfg, rs)
+    torch.manual_seed(0)
+    for text in (128, 64, 128):                    # the same number of picture blocks each time, fewer blocks in all for the middle one
+        layout = types.SimpleNamespace(segments=[(0, text, "text"), (text, text + 640, "video")])
+        q = torch.randn(1, 2, text + 640, core.H3_HEAD_DIM, dtype=torch.bfloat16)
+        st["layer"], st["spans"] = 0, None
+        attend(lambda *a: a[2], q, q, q, {"layout": layout})
+        assert st["failed"] is None
+    assert st["calls"] == 3
