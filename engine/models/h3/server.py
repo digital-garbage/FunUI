@@ -808,7 +808,7 @@ def _learn_spectrum(video) -> None:
             c2s.remember(video)
     except Exception:                                    # noqa: BLE001 -- a measurement, never the run
         import logging
-        logging.getLogger(__name__).debug("the spectrum of this run was not measured", exc_info=True)
+        logging.getLogger(__name__).warning("the spectrum of this run was not measured", exc_info=True)
 
 
 def fit_pins(pins, h, w):
@@ -867,8 +867,8 @@ def _host(label: str) -> str:
 
 def _say(ctx, text: str, compact: str = "") -> None:
     """A line for the backend's log (a context that has no log line is fine: tests). Each line also marks where a stage began."""
-    if log_policy.xverbose or compact:
-        getattr(ctx, "say", lambda _t: None)(text if log_policy.xverbose else compact)
+    if log_policy.xverbose or compact or log_policy.alert(text):
+        getattr(ctx, "say", lambda _t: None)(text if log_policy.xverbose or not compact else compact)
     marks = getattr(ctx, "stage_marks", None)
     if isinstance(marks, list):
         marks.append((text, time.perf_counter()))
@@ -999,7 +999,8 @@ def _speed_notes(ctx, title: str, weights: str, drafted: int) -> None:
     said = [draft_report(drafted) if weights.endswith("fp4") else "", turned_off_report()]
     for line in filter(None, said):
         ctx.note(title, line)
-        logging.getLogger(__name__).info("%s: %s", title, line)          # the backend's own log too, beside the step times
+        if not log_policy.alert(line):                                    # the backend's own log too (a problem is put there by the note itself)
+            logging.getLogger(__name__).info("%s: %s", title, line)
 
 
 def run(manifest, ctx) -> dict:

@@ -837,7 +837,7 @@ def load(path, *, cuda, context=0, say=lambda text: None):
             except RuntimeError as exc:
                 if "Restart the backend" in str(exc) or isinstance(exc, NeedsInstall):
                     raise
-                say(f"engine: {exc}")
+                say(f"engine: the graphics-card build could not be made: {exc}")
         make_room(path, projector, say)
         try:
             probe(llama_cpp, path, projector, say)

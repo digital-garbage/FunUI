@@ -122,7 +122,7 @@ def same_model(a, b):
 def _say(message, *, essential=False):
     """A line in FunUI's log: the engine runs on its own, so this is how its loading and writing can be followed there."""
     try:
-        if essential or log_policy.xverbose:
+        if essential or log_policy.xverbose or log_policy.alert(message):
             log.info("FunUI Prompt enhancer", message)
     except Exception:                                               # noqa: BLE001 -- a log line never stops the model
         pass

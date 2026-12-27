@@ -161,6 +161,8 @@ class JobContext:
 
     def note(self, source: str, text: str) -> None:
         """A line for the job's log from the model's own run."""
+        if log_policy.alert(text):                                    # a problem is in the backend's own log too, with or without --xverbose
+            log.warning("job %s: %s: %s", self.job_id[:8], source, text)
         if self.stations is not None:
             self.stations.notes.append(f"{source}: {text}")
 
@@ -405,8 +407,10 @@ class Runner:
                     stations = Stations(plan, self.modules)
                     stations.notes.extend(before_attempt)
                     ctx = start_attempt(stations)
-                    stations.notes.append("The card ran out of memory: " + ("the enhancer was stopped" if freed else "parts that were not working went back to the host")
-                                          + " and the run went again.")
+                    again = ("The card ran out of memory: " + ("the enhancer was stopped" if freed else "parts that were not working went back to the host")
+                             + " and the run went again.")
+                    log.warning("job %s: %s", job.id[:8], again)
+                    stations.notes.append(again)
                     for sha in control.begin_again():
                         self.assets.discard(sha)
                     control.progress(0, 0, "load")
