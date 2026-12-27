@@ -31,8 +31,9 @@ def test_a_turn_on_the_time_axis_adds_up_and_keeps_relative_scores():
     model = tiny_h3(blocks=1)
     turn = M.time_rotation(model.denoiser)
     head = model.denoiser.blocks[0].attn.head_dim
-    k = torch.randn(1, 2, 5, head)
-    q = torch.randn(1, 2, 5, head)
+    g = torch.Generator().manual_seed(1)
+    k = torch.randn(1, 2, 5, head, generator=g)
+    q = torch.randn(1, 2, 5, head, generator=g)
     assert torch.allclose(turn(turn(k, 17), 34), turn(k, 51), atol=1e-5)
     assert torch.allclose(turn(k, 0), k)
     a = (turn(q, 40) * turn(k, 23)).sum(-1)

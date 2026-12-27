@@ -31,3 +31,13 @@ def _own_jobs():
     yield
     for kept in (jobs._jobs, jobs._waiting, jobs._stop, jobs._can_stop):
         kept.clear()
+
+
+@pytest.fixture(autouse=True)
+def _own_kernels():
+    """A fast kernel one test turns off must not be named as off in the notes of the next one's runs."""
+    yield
+    quant = sys.modules.get("backend.quant")
+    if quant is not None:
+        quant._BROKEN.clear()
+        quant._TURNED_OFF.clear()

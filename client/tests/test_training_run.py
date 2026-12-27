@@ -186,6 +186,10 @@ def test_a_stop_while_the_set_is_sent_means_no_run_and_a_later_one_goes_to_the_b
         async with TestClient(TestServer(app)) as c:
             await c.post(at + "/start", json={"request": request})
             assert "Sending" in (await (await c.get(at + "/run")).json())["message"]
+            for _ in range(250):                                     # a busy machine may take a moment to begin the first file
+                if conn.sent:
+                    break
+                await asyncio.sleep(0.02)
             assert await (await c.post(at + "/run/stop", json={})).json() == {"stopped": True}
             await asyncio.sleep(0.2)
             assert len(conn.sent) == 1 and not asked                 # the rest stayed here, and the backend was never asked to start
