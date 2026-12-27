@@ -26,7 +26,7 @@ def manifest(settings):
 def test_off_by_default_and_off_uses_the_learned_amounts():
     assert forced.amounts({"enabled": True, "force_prompt": 2.}) is None
     assert forced.amounts(None) is None
-    assert forced.amounts(push(2., -1.)) == (2., -1.)
+    assert forced.amounts(push(2., -1., force_sound=.5)) == (2., -1., .5) and forced.amounts(push(2., -1.)) == (2., -1., 0.)
     for bad in (8.1, float("nan")):
         with pytest.raises(ValueError):
             forced.amounts(push(bad, 0.))
@@ -54,6 +54,30 @@ def test_the_whole_strength_reaches_the_video_rows(pair, dtype):
     assert forced.logit_limit(*weak) == logit_limit(*weak)
 
 
+@pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16])
+@pytest.mark.parametrize("amount", [.5, -1., 6.])
+def test_the_pull_to_the_sound_moves_the_video_rows_and_nothing_else(amount, dtype):
+    q, k = torch.randn(2, 1, 3, 18, 32, generator=torch.Generator().manual_seed(5)).to(dtype)
+    before = q.clone()
+    out, heads = forced.toward_sound(q, k, LAYOUT, amount)
+    assert heads.tolist() == [3, 3] and torch.equal(q, before) and torch.equal(out[:, :, :6], q[:, :, :6]) and out.dtype == dtype
+    scores = lambda x: x[:, :, 6:].float() @ k.float().transpose(-1, -2) / 32 ** .5      # noqa: E731
+    moved = scores(out) - scores(q)
+    text, audio, video = (moved[..., a:b].mean(-1) for a, b, _ in LAYOUT.segments)
+    near = dict(atol=.02 * abs(amount) + .02, rtol=0)
+    torch.testing.assert_close(audio - video, torch.full_like(audio, amount), **near)
+    torch.testing.assert_close(text - video, torch.zeros_like(text), **near)                 # the prompt keeps its say
+
+
+def test_a_clip_without_sound_and_a_sound_like_the_prompt_are_left_alone():
+    q, k = torch.randn(2, 1, 3, 18, 32, generator=torch.Generator().manual_seed(5))
+    silent = SimpleNamespace(segments=[(0, 2, "text"), (2, 18, "video")])
+    assert forced.toward_sound(q, k, silent, 1.) == (q, None) and forced.toward_sound(q, k, None, 1.) == (q, None)
+    k[:, :, 2:6] = k[:, :, :2].mean(2, True)
+    out, heads = forced.toward_sound(q, k, LAYOUT, 1.)
+    assert heads.tolist() == [0, 3] and torch.equal(out, q)
+
+
 def test_a_forced_clip_runs_the_push_and_teaches_nothing(tmp_path, monkeypatch):
     monkeypatch.setattr(taste, "ROOT", tmp_path)
     net = tiny_h3(blocks=12)
@@ -75,6 +99,10 @@ def test_a_forced_clip_runs_the_push_and_teaches_nothing(tmp_path, monkeypatch):
     assert torch.isfinite(generate(push(8., 8.))[0]).all()
     assert plain[1]["learned"][ID] and not strong[1]["learned"][ID]
     assert any("nothing is learned" in n for n in strong[3])
+    heard = generate(push(0., 0., force_sound=1.))
+    report, = [n for n in heard[4].notes if "Steering" in n]
+    assert "Steering applied" in report and "sound +1.00" in report and " heads" in report and "query rows" not in report
+    assert (heard[0] - zero[0]).norm() > 0 and not heard[4].captures.get(ID)
     report, = [n for n in strong[4].notes if "Steering" in n]
     assert "Steering applied, forced strength, prompt +2.00, previous frame +0.00" in report and "3/3 steps" in report
     assert any("Steering skipped, forced strength" in n for n in zero[4].notes)

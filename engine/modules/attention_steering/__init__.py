@@ -38,7 +38,7 @@ SETTINGS = {
                         "Uses up to 2,000 ratings of the Taste key and gives more weight to similar scenes. "
                         "Variability feedback adjusts how widely it explores. Experimental."},
     "force": {"type": "bool", "default": False, "label": "Forced strength",
-              "hint": "A test of how far steering can go. Uses the two strengths below instead of what your ratings taught, "
+              "hint": "A test of how far steering can go. Uses the strengths below instead of what your ratings taught, "
                       "and learns nothing from the clip.", "when": {"enabled": True}},
     "force_prompt": {"type": "float", "default": 0., "min": -8., "max": 8., "step": .02, "ui": "slider", "label": "Pull to the prompt",
                      "hint": "Above 0 follows the prompt more, below 0 less. Ratings stay between -0.24 and 0.24, with LTX between -0.25 and 1. "
@@ -49,8 +49,9 @@ SETTINGS = {
                                "LTX pictures suffer from about 2 and -2.",
                        "when": {"enabled": True, "force": True}},
     "force_sound": {"type": "float", "default": 0., "min": -8., "max": 8., "step": .02, "ui": "slider", "label": "Pull to the sound",
-                    "hint": "How much the motion follows the sound, such as lips and footsteps. The sound itself stays the same. Ratings stay between -0.5 and 1.",
-                    "when": {"enabled": True, "force": True}, "trait": "sound_layers"},
+                    "hint": "Above 0 the motion follows the sound more, such as lips and footsteps, below 0 less. The sound itself is not pushed. "
+                            "With LTX ratings stay between -0.5 and 1. With MiniMax H3 only this slider moves it, ratings do not.",
+                    "when": {"enabled": True, "force": True}},
     "force_structure": {"type": "float", "default": 0., "min": -8., "max": 8., "step": .02, "ui": "slider", "label": "Structure",
                         "hint": "Above 0 adds detail, below 0 takes motion away. Ratings stay between -0.25 and 1. Pictures get overloaded with detail from about 2.",
                         "when": {"enabled": True, "force": True}, "trait": "sound_layers"},
