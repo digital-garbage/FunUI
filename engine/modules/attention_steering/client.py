@@ -1,6 +1,6 @@
 """Deterministic, bounded exploration of joint focus settings, local to a checkpoint."""
 from client.taste import FOCUS_ROWS
-from . import ID, MAX_RANGE, START, TRIALS, explorer, continuous, ltx_learn, preferences, policy, PHASES
+from . import ID, MAX_RANGE, START, TRIALS, explorer, continuous, ltx_learn, preferences, policy, text_dials, PHASES
 
 KEEP = FOCUS_ROWS
 
@@ -145,6 +145,9 @@ def prepare(run):
     if on_ltx:
         return ltx_learn.prepare(run, rows, cond, least), {}
 
+    dials, taught = text_dials.choose(rows, cond, getattr(run, "reading", "once"))
+    run.note(f"{taught} ratings of the text dials, " + ", ".join(f"{name} {x:+.2f}" for name, x in zip(text_dials.NAMES, dials)))
+
     def other_feedback(row):
         return set(row.get("faults") or {}) != {"adherence"}
 
@@ -161,7 +164,7 @@ def prepare(run):
         approved.clear()                                            # recipes of earlier clips would take part of it back
     run.note(f"Preference predictor {'active' if predictive else 'inactive'}, matched contrasts {pairs}")
     run.note(f"{counts[0]} model ratings, {counts[1]} matching, prompt {prompt:+.4f}, previous frame {temporal:+.4f}")
-    plan = {"prompt": prompt, "temporal": temporal}
+    plan = {"prompt": prompt, "temporal": temporal, "text_dials": dials}
     diagnostics = {}
     directions = preferences.semantics(local, text, diagnostics)
     for key in correction.get("words", []):

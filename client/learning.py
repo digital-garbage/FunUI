@@ -39,6 +39,8 @@ class PrepareRun:
     ideas_only: bool = False                                    # Ideas drops the typed prompt in this run: the video model reads ideas alone
     rewritten: bool = False                                     # the Prompt enhancer is on: the video model will read another text than `prompt`
 
+    reading: str = "once"                                       # how Text reading has the prompt read in this run
+
     def note(self, text: str) -> None:
         self.notes.append(text)
 
@@ -133,6 +135,8 @@ def prepare(manifest: dict, titles: Optional[Dict[str, str]] = None) -> tuple:
     rewritten = any(s.get("module") == "prompt_enhancer" for s in out.get("plan") or []) and bool(((out.get("settings") or {}).get("prompt_enhancer") or {}).get("enabled"))
     ideas = (out.get("settings") or {}).get("ideas") or {}
     ideas_only = bool(ideas.get("enabled") and ideas.get("use") in ("only", "exaggerate")) and any(s.get("module") == "ideas" for s in out.get("plan") or [])
+    text_reading = (out.get("settings") or {}).get("text_reading") or {}
+    reading = str(text_reading.get("reading") or "once") if text_reading.get("enabled") else "once"
     for step in list(out.get("plan") or []):
         module_id = step.get("module")
         part = client_part(module_id)
@@ -140,7 +144,7 @@ def prepare(manifest: dict, titles: Optional[Dict[str, str]] = None) -> tuple:
             continue
         title = titles.get(module_id, module_id)
         run = PrepareRun(module_id, dict((out.get("settings") or {}).get(module_id) or {}), handle,
-                         known_cond(pending["prompt"], family), prompt=pending["prompt"], family=family, size=dict(out.get("size") or {}), rewritten=rewritten, seed=out.get('seed'), ideas_only=ideas_only)
+                         known_cond(pending["prompt"], family), prompt=pending["prompt"], family=family, size=dict(out.get("size") or {}), rewritten=rewritten, seed=out.get('seed'), ideas_only=ideas_only, reading=reading)
         try:
             got, capture = part.prepare(run)
         except LookupError as exc:                          # needs something the run lacks: off for this run

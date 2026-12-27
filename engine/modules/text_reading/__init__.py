@@ -30,7 +30,7 @@ def _dial(label, hint):
 
 SETTINGS = {
     "enabled": {"type": "bool", "default": False, "label": "Text reading",
-                "hint": "Changes how the model works on your words. Move one slider at a time and compare with the same seed. Almost no extra time."},
+                "hint": "Changes how the model works on your words. Move one slider at a time and compare with the same seed. While Attention steering is on, your ratings move the three text dials unless you set one here. Almost no extra time."},
     "reading": {"type": "enum", "default": "once", "label": "How the prompt is read", "options": [
         {"value": "once", "label": "Once"}, {"value": "twice", "label": "Twice"}, {"value": "imagine", "label": "Twice, imagining the scene"},
         {"value": "at_once", "label": "All words at once"}],

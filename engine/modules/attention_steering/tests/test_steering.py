@@ -10,7 +10,7 @@ from backend.runner import model_families
 from backend.sampling import schedules, steppers
 from client import learning, stations, taste
 from engine.models.h3.text_encoder import H3Conditioning
-from engine.modules.attention_steering import ID, START, client, server
+from engine.modules.attention_steering import ID, START, client, server, text_dials
 from engine.modules.block_map.tests.test_block_map import tiny_h3
 from engine.modules.two_stage.server import Stages
 
@@ -32,7 +32,7 @@ def test_toggle_ratings_and_reset(tmp_path, monkeypatch):
     manifest = stations.plan(slots, caps)["prompt"]
     assert "taste" not in manifest
     sent, pending, _ = learning.prepare(manifest)
-    assert sent["learned"][ID] == dict(zip(("prompt", "temporal"), START))
+    assert sent["learned"][ID] == dict(zip(("prompt", "temporal"), START), text_dials=list(text_dials.START))
     job, hooks = Stations(sent, modules), RunHooks()
     net = tiny_h3(blocks=12)
     job.join("sample", None, hooks, model=net, values={})

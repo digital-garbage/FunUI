@@ -1,5 +1,5 @@
 """Lead the video toward what was liked. On H3 prompt and previous-frame attention are adjusted together in blocks 10 through 45 throughout
-sampling; on LTX its text, picture and sound layers each have an amount of their own (ltx.py)."""
+sampling, with the strength of the words in each third of the blocks (text_dials.py); on LTX its text, picture and sound layers each have an amount of their own (ltx.py)."""
 
 CONTRACT = 2
 ID = "attention_steering"
@@ -34,7 +34,7 @@ def logit_limit(prompt, temporal):
 
 SETTINGS = {
     "enabled": {"type": "bool", "default": False, "label": "Attention steering",
-                "hint": "Changes how closely the video follows your prompt and the frame before (with LTX also the sound), and learns the amounts from your ratings. "
+                "hint": "Changes how closely the video follows your prompt and the frame before (with LTX also the sound, with MiniMax H3 also how strongly your words act in the early, middle and late blocks), and learns the amounts from your ratings. "
                         "Uses up to 2,000 ratings of the Taste key and gives more weight to similar scenes. "
                         "Variability feedback adjusts how widely it explores. Experimental."},
     "force": {"type": "bool", "default": False, "label": "Forced strength",

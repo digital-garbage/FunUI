@@ -7,7 +7,7 @@ from core.terms import signature
 
 from . import PHASES, MAX_RANGE, START, logit_limit, trajectory, blend
 from .observe import compare
-from . import context, correction, fast, forced, ltx
+from . import context, correction, fast, forced, ltx, text_dials
 
 
 def steer(q, k, layout, prompt, temporal, stats=None, limit=None):
@@ -111,6 +111,7 @@ def sample(run):
     phases = tuple(learned.get("phases", PHASES[0]))
     if phases not in PHASES:
         raise ValueError("Invalid steering schedule")
+    dials = text_dials.attach(run, learned.get("text_dials"))
     applied_phases = set()
     plan = learned.get("correction") or {}
     targets_k = set(plan.get("words", []))
@@ -274,7 +275,8 @@ def sample(run):
                  f"disabled {observed_gains.count(0.)}, conditioning edits {edits}, joint recall {recalled}, phases {schedule}, "
                  f"semantic words {captured}/{eligible}, history {semantic.get('history', 0)}, "
                  f"opposing votes {semantic.get('supported', 0)}, contrast passed {semantic.get('passed', 0)}, "
-                 f"marked words boosted in {len(raised_rows)} attention calls ({raised} head-token pairs), suppression {suppressed} video rows")
+                 f"marked words boosted in {len(raised_rows)} attention calls ({raised} head-token pairs), suppression {suppressed} video rows"
+                 + (f", {dials[2]} {'/'.join(f'{x:+.2f}' for x in dials[0])}" if dials else ""))
         if active:
             # With the prompt left out the model read the ideas, not the typed prompt: the rating is kept under the ideas.
             dropped = bool(values.get("prompt_dropped"))
@@ -296,6 +298,9 @@ def sample(run):
                     [g if i in applied_phases else -1. for i, g in enumerate(schedule)], device="cpu"))
             for name, tensor in observed_correction.items():
                 run.capture(name, tensor)
+            if dials and dials[1] in text_dials.READINGS:
+                run.capture(text_dials.ROW, torch.tensor(dials[0], device="cpu"))
+                run.capture(text_dials.READ, torch.tensor([text_dials.READINGS.index(dials[1])], dtype=torch.uint8, device="cpu"))
             context.match(run)
             context.visual(run, state, denoised)
             # Without a changed row no block setting was tried, not even a zero one.
