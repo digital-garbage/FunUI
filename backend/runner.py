@@ -170,6 +170,9 @@ class JobContext:
             self.control.progress(0, 0, station)
         if self.stations is not None:
             self.stations.join(station, self, self.hooks, **values)
+        mark = getattr(self.control, "mark", None)
+        if station == "sample" and mark is not None:
+            mark(station)                                    # after its modules are set up: the first step's time is the step's own
 
     def model_file(self, sha: str):
         try:

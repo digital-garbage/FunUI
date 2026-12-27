@@ -151,18 +151,23 @@ class RunControl:
         every = 1 if total <= 40 else max(1, total // 20)
         if done % every and done != total:
             return
-        if not log_policy.xverbose:
-            log.info("job %s: %s %d of %d (%d%%)", self._job.id[:8], stage, done, total, 100 * done // total)
-            return
         now = time.time()
-        started = getattr(self, "_stage_at", None)
-        if started is None or started[0] != stage or done <= started[1]:
-            self._stage_at = (stage, done, now, now)
-            started = self._stage_at
-        elapsed = now - started[3]
-        gone = done - started[1]                         # steps since the first line of this stage was written
-        left = f", about {max(0, (total - done) * elapsed / gone):.0f}s left" if gone > 0 and elapsed > 2 else ""
-        log.info("job %s: %s %d of %d (%d%%), %.0fs in this stage%s", self._job.id[:8], stage, done, total, 100 * done // total, elapsed, left)
+        at = getattr(self, "_stage_at", None)            # (stage, step and time it started at, step and time of the last line)
+        timing = ""
+        if at is None or at[0] != stage or done <= at[3]:
+            self._stage_at = (stage, done, now, done, now)
+        else:
+            _stage, first, began, last, then = at
+            elapsed = now - began
+            left = f", about {max(0, (total - done) * elapsed / (done - first)):.0f}s left" if done < total and elapsed > 2 else ""
+            timing = f", {(now - then) / (done - last):.1f}s per step, {elapsed:.0f}s in this stage{left}"
+            self._stage_at = (stage, first, began, done, now)
+        log.info("job %s: %s %d of %d (%d%%)%s", self._job.id[:8], stage, done, total, 100 * done // total, timing)
+
+    def mark(self, stage: str) -> None:
+        """`stage` begins now: its first step is timed from here."""
+        now = time.time()
+        self._stage_at = (stage, 0, now, 0, now)
 
     def briefing(self, question) -> None:
         """Show the person a question the run waits on ({id, question}), or None once it is answered or gone."""
