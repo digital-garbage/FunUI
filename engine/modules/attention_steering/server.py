@@ -248,7 +248,7 @@ def sample(run):
                 if c:
                     observed_gains[block] = gains[block]
                     applied_phases.add(phase)
-        active = changed or raised or suppressed or interpreted
+        active = changed or raised or suppressed or bool(interpreted)
         status = "applied" if active else "skipped"
         if not changed and active:
             status += ", no query rows changed" if interpreted else ", only to the marked words or region"
@@ -283,7 +283,8 @@ def sample(run):
                  f"semantic words {captured}/{eligible}, history {semantic.get('history', 0)}, "
                  f"opposing votes {semantic.get('supported', 0)}, contrast passed {semantic.get('passed', 0)}, "
                  f"marked words boosted in {len(raised_rows)} attention calls ({raised} head-token pairs), suppression {suppressed} video rows"
-                 + (f", {dials[2]} {'/'.join(f'{x:+.2f}' for x in dials[0])}" if dials else ""))
+                 + (f", {dials[2]} {'/'.join(f'{x:+.2f}' for x in dials[0])}" if dials else "")
+                 + (f", {interpreted}" if interpreted else ""))
         if active:
             # With the prompt left out the model read the ideas, not the typed prompt: the rating is kept under the ideas.
             dropped = bool(values.get("prompt_dropped"))

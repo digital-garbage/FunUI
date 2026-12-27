@@ -6,6 +6,7 @@ import pytest
 import torch
 
 from client import learning, taste
+from core import log_policy
 from engine.models.h3 import server as h3
 from engine.modules.attention_steering import interpretation as policy
 from engine.tests import tiny_h3
@@ -41,12 +42,17 @@ def test_request_to_rating(bench, reading):
     assert data[policy.ROW].shape == (9,)
     assert data[policy.ROW][0] == policy.READINGS.index(reading)
     assert np.linalg.norm(data[policy.ROW][6:]) > 0
-    assert any("9 observations" in str(note) for note in made.notes)
+    reports = [n.partition(": ")[2] for n in made.notes if "Learned interpretation" in n]
+    assert len(reports) == 1 and log_policy.steering_report(reports[0]) and log_policy.generation_report(reports[0])
+    assert "Learned interpretation from 0 ratings, strength " in reports[0]
+    assert "exploration " in reports[0] and "9 observations" in reports[0]
+    assert not any("Learned interpretation" in n for n in plain.notes)
     assert same(plain, send(bench, {"enabled": True}, reading)[0])
     assert same(made, send(bench, ON, reading)[0])
     learning.finish("one", pending, {"captures": made.captures})
     taste.rate("one", "liked")
-    _, next_data, _, notes = send(bench, ON, reading)
+    following, next_data, _, notes = send(bench, ON, reading)
+    assert any("Learned interpretation from 1 rating," in n for n in following.notes)
     assert any("interpretation from 1 ratings" in n for n in notes)
     assert not np.allclose(data[policy.ROW][1:6], next_data[policy.ROW][1:6])
 

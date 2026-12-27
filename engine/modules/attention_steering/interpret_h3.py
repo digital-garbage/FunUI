@@ -98,8 +98,9 @@ def attach(run, plan):
         if not torch.isfinite(response).all():
             return False
         run.capture(ROW, torch.cat([torch.tensor([mode, *plan], dtype=torch.float32, device="cpu"), response]))
-        run.note(f"Learned interpretation: strength {strength:.3f}, exploration {exploration:.3f}, {len(observations)} observations")
-        return True
+        count = run.learned.get("interpretation_ratings")
+        history = f" from {count} rating{'s' if count != 1 else ''}" if isinstance(count, int) and count >= 0 else ""
+        return f"Learned interpretation{history}, strength {strength:.3f}, exploration {exploration:.3f}, {len(observations)} observations"
 
     run.hooks.interpret = interpret
     for i in sorted({0, len(net.blocks) // 2, len(net.blocks) - 1}):
