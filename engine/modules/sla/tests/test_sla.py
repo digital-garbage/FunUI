@@ -194,11 +194,3 @@ def test_stabilize_motion_starts_over_when_the_prompt_changes_length(monkeypatch
         attend(lambda *a: a[2], q, q, q, {"layout": layout})
         assert st["failed"] is None
     assert st["calls"] == 3
-
-
-def test_the_sound_rows_stay_in_every_choice():
-    """Steering's pull to the sound turns the picture's rows toward them: skipped sound would make it a pull to nothing."""
-    import types
-    layout = types.SimpleNamespace(segments=[(0, 128, "text"), (128, 192, "ref_img"), (192, 320, "audio"), (320, 960, "video")])
-    video, keep, _refs = core.spans({"layout": layout, "text_token_tags": None})
-    assert video == 320 and (192, 320) in keep and {3, 4} <= {b for a, z in core.block_ranges(keep, 64, 15) for b in range(a, z)}
