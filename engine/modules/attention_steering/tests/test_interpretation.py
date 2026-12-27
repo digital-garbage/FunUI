@@ -1,0 +1,121 @@
+"""Synthetic ratings through the real request path and a tiny H3."""
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+import torch
+
+from client import learning, taste
+from engine.models.h3 import server as h3
+from engine.modules.attention_steering import interpretation as policy
+from engine.tests import tiny_h3
+
+ON = {"enabled": True, "interpret": True}
+
+
+@pytest.fixture
+def bench(tmp_path, monkeypatch):
+    monkeypatch.setattr(h3, "H3", tiny_h3.TinyH3)
+    monkeypatch.setattr(h3, "mp4_bytes", lambda *a, **k: b"")
+    monkeypatch.setattr(taste, "ROOT", tmp_path / "taste")
+    return tiny_h3.Bench(tmp_path)
+
+
+def send(bench, settings, reading="once", seed=3):
+    request = bench.request({"attention_steering": settings, "text_reading": {"enabled": True, "reading": reading}}, seed=seed)
+    manifest, pending, notes = learning.prepare({**request, "taste": {"key": "fox"}})
+    made = bench.clip(manifest)
+    kept = {n: learning.decode_array(e) for n, e in made.captures.get("attention_steering", {}).items()}
+    return made, kept, pending, notes
+
+
+def same(a, b):
+    return all(torch.equal(x, y) for x, y in zip(a.latents, b.latents))
+
+
+@pytest.mark.parametrize("reading", policy.READINGS)
+def test_request_to_rating(bench, reading):
+    plain = send(bench, {"enabled": True}, reading)[0]
+    made, data, pending, notes = send(bench, ON, reading)
+    assert not same(plain, made)
+    assert data[policy.ROW].shape == (9,)
+    assert data[policy.ROW][0] == policy.READINGS.index(reading)
+    assert np.linalg.norm(data[policy.ROW][6:]) > 0
+    assert any("9 observations" in str(note) for note in made.notes)
+    assert same(plain, send(bench, {"enabled": True}, reading)[0])
+    assert same(made, send(bench, ON, reading)[0])
+    learning.finish("one", pending, {"captures": made.captures})
+    taste.rate("one", "liked")
+    _, next_data, _, notes = send(bench, ON, reading)
+    assert any("interpretation from 1 ratings" in n for n in notes)
+    assert not np.allclose(data[policy.ROW][1:6], next_data[policy.ROW][1:6])
+
+
+def test_manual_and_forced(bench):
+    settings = dict(ON, manual_strength=True, interpret_strength=2., manual_exploration=True, interpret_exploration=0.)
+    row = send(bench, settings)[1][policy.ROW]
+    assert row[1:3].tolist() == [2., 0.]
+    np.testing.assert_allclose(row[:6], send(bench, settings, seed=44)[1][policy.ROW][:6])
+    zero, kept, _, _ = send(bench, dict(settings, interpret_strength=0.))
+    assert same(zero, send(bench, {"enabled": True})[0]) and policy.ROW not in kept
+    assert policy.ROW not in send(bench, dict(ON, force=True, force_prompt=.1))[1]
+
+
+def test_exploration_feedback():
+    run = SimpleNamespace(settings={}, seed=3)
+    def ask(faults):
+        row = {"rows": {policy.ROW: np.array([0, .35, .6, 1., 0., 0., 0., 1., 0.])}, "faults": faults, "reward": -1}
+        return policy.choose(run, [], [row]*5)[0]
+    original = policy.choose(run, [], [])[0]
+    assert ask({"variability": "repetitive"})[1] > original[1] > ask({"variability": "inconsistent"})[1]
+    assert ask({"adherence": "missing"})[0] < original[0]
+    run.settings = {"manual_exploration": True, "interpret_exploration": .2}
+    assert ask({"variability": "repetitive"})[1] == .2
+    run.settings = {"manual_strength": True, "interpret_strength": .8}
+    assert ask({"variability": "repetitive"})[0] == .8
+    assert ask({"variability": "repetitive"})[1] > original[1]
+
+
+def test_likes_dislikes_and_observations_change_the_plan():
+    run = SimpleNamespace(settings={}, seed=7)
+    def rated(reward, response):
+        return {"reward": reward, "rows": {policy.ROW: np.array([0., .65, .85, 1., 0., 0., 0., response, 0.])}}
+    liked, disliked = rated(1, .2), rated(-1, -.2)
+    good, bad = [policy.choose(run, [], [row])[0] for row in (liked, disliked)]
+    assert good[0] > bad[0] and good[1] > bad[1]
+    first = policy.choose(run, [], [liked, disliked])[0]
+    reverse = policy.choose(run, [], [rated(1, -.2), rated(-1, .2)])[0]
+    assert first[:2] == reverse[:2] and first[2:] != reverse[2:]
+    run.reading = "twice"
+    assert policy.choose(run, [], [liked, disliked])[1] == 0
+
+
+def test_bad_and_old_history_is_ignored():
+    run = SimpleNamespace(settings={}, seed=1)
+    broken = [{"rows": {policy.ROW: x}} for x in (None, np.zeros(1), np.full(9, np.nan), np.zeros(9))]
+    assert policy.choose(run, [], broken) == policy.choose(run, [], [])
+
+
+def test_first_block_every_step_preserves_anchor_and_picture(bench):
+    bench.clip(bench.request({}))
+    model = bench.model()
+    media = {"reference_1": bench.add_picture(130)}
+    calls, reads = [], []
+
+    def record(module, args):
+        calls.append(args[3].clone())
+
+    def read(module, args):
+        reads.append(1)
+
+    with model.denoiser.register_forward_pre_hook(record), model.text_encoder.model.register_forward_pre_hook(read):
+        for settings in ({"enabled": True}, ON):
+            manifest, _, _ = learning.prepare(bench.request({"attention_steering": settings}, media=media))
+            bench.clip(manifest)
+    assert len(reads) == 2 and len(calls) == 8
+    n = len(model.tokenizer.encode_text(manifest["inputs"]["prompt"]))
+    assert calls[0].shape[1] > n
+    for before, after in zip(calls[:4], calls[4:]):
+        assert torch.equal(before[:, :-n], after[:, :-n])
+        assert not torch.equal(before[:, -n:], after[:, -n:])
+        torch.testing.assert_close(before.float().norm(dim=-1), after.float().norm(dim=-1), rtol=.005, atol=.001)

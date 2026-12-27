@@ -102,7 +102,11 @@ def sample(run):
     if not (abs(prompt) <= MAX_RANGE and abs(temporal) <= MAX_RANGE):
         raise ValueError(f"Attention steering amounts must be within ±{MAX_RANGE}.")
     targets = f"prompt {prompt:+.4f}, temporal {temporal:+.4f}"
-    if not (prompt or temporal):
+    interpretation = None
+    if (getattr(run, "settings", None) or {}).get("interpret"):
+        from .interpret_h3 import attach
+        interpretation = attach(run, learned.get("interpretation"))
+    if not (prompt or temporal or interpretation):
         run.note(f"Steering skipped, {targets}, both targets zero")
         return
     gains = learned.get("gains", [1.] * 36)
@@ -221,7 +225,8 @@ def sample(run):
         raised = sum(int(torch.stack([c for c in raised_rows if c.device == device]).sum())
                      for device in {c.device for c in raised_rows})
         suppressed = int(observed_correction.pop("suppressed", 0))
-        if not stats["rows"] and not (raised or suppressed):
+        interpreted = interpretation() if interpretation else False
+        if not stats["rows"] and not (raised or suppressed or interpreted):
             why = ("no indexed sampling attention calls" if not seen else
                    f"no blocks in 10-45 (saw {min(seen)}-{max(seen)})")
             if stats["skips"]:
@@ -243,8 +248,10 @@ def sample(run):
                 if c:
                     observed_gains[block] = gains[block]
                     applied_phases.add(phase)
-        active = changed or raised or suppressed
-        status = "applied" if changed else "applied, only to the marked words or region" if raised or suppressed else "skipped"
+        active = changed or raised or suppressed or interpreted
+        status = "applied" if active else "skipped"
+        if not changed and active:
+            status += ", no query rows changed" if interpreted else ", only to the marked words or region"
         observed = sum(x is not None for x in samples.values())
         if changed and observed == 3:
             paths = torch.cat([samples[i].cpu() for i in sorted(samples)], dim=1)

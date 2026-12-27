@@ -54,6 +54,21 @@ SETTINGS = {
     "force_structure": {"type": "float", "default": 0., "min": -8., "max": 8., "step": .02, "ui": "slider", "label": "Structure",
                         "hint": "Above 0 adds detail, below 0 takes motion away. Ratings stay between -0.25 and 1. Pictures get overloaded with detail from about 2.",
                         "when": {"enabled": True, "force": True}, "trait": "sound_layers"},
+    "interpret": {"type": "bool", "default": False, "label": "Learned interpretation", "trait": "h3_blocks",
+                  "hint": "Varies how H3 understands the same words. Ratings guide both strength and exploration. Can change sound too.",
+                  "when": {"enabled": True, "force": False}},
+    "manual_strength": {"type": "bool", "default": False, "label": "Set interpretation strength by hand", "trait": "h3_blocks",
+                        "when": {"enabled": True, "force": False, "interpret": True}},
+    "interpret_strength": {"type": "float", "default": .35, "min": 0., "max": 2., "step": .05, "ui": "slider",
+                           "label": "Interpretation strength", "trait": "h3_blocks",
+                           "hint": "How far the meaning can shift. Zero keeps the original, high values can lose the action.",
+                           "when": {"enabled": True, "force": False, "interpret": True, "manual_strength": True}},
+    "manual_exploration": {"type": "bool", "default": False, "label": "Set exploration by hand", "trait": "h3_blocks",
+                           "when": {"enabled": True, "force": False, "interpret": True}},
+    "interpret_exploration": {"type": "float", "default": .6, "min": 0., "max": 1., "step": .05, "ui": "slider",
+                              "label": "Exploration", "trait": "h3_blocks",
+                              "hint": "Zero uses the preferred direction. Higher values try more directions with different seeds.",
+                              "when": {"enabled": True, "force": False, "interpret": True, "manual_exploration": True}},
 }
 
 # Both directions can vary independently. Include single-control trials too.

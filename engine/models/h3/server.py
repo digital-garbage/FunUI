@@ -456,6 +456,9 @@ class H3:
                     for edit in run_hooks.text_edits:
                         edited = edit(edited)
                     words = self.denoiser.preprocess_text_embeds(edited)
+                interpret = getattr(run_hooks, "interpret", None)
+                if interpret is not None:
+                    words = interpret(words, other is None)
                 out, _ = S.pack_latents(self.denoiser(xv, xa, float(sigma.reshape(-1)[0]), words, read,
                                                       sigma_shift_video=ms.shift, sigma_shift_audio=ms.audio_shift, **masks, **extra))
                 guess = ms.calculate_denoised(sigma.reshape(-1)[:1], out, xp)
@@ -1136,7 +1139,14 @@ def _run(manifest, ctx) -> dict:
     with ctx.memory.use(names["h3.text"], working_bytes=TEXT_WORKING):
         moved = getattr(report, "load_seconds", 0.0) - moving                # the weights' trip to the card, apart from the reading itself
         asked = time.perf_counter()
-        cond = model.encode(spoken, precision, images=images_in, **({"ref_items": ref_items} if ref_items else {}))
+        capture = contextlib.nullcontext()
+        steering = (manifest.get("settings") or {}).get("attention_steering") or {}
+        if (steering.get("enabled") and steering.get("interpret") and not steering.get("force")
+                and ((manifest.get("learned") or {}).get("attention_steering") or {}).get("interpretation")):
+            from engine.modules.attention_steering.interpret_h3 import collect
+            capture = collect(model, spoken)
+        with capture as depths:
+            cond = model.encode(spoken, precision, images=images_in, **({"ref_items": ref_items} if ref_items else {}))
     _say(ctx, f"prompt encoded in {time.perf_counter() - began:.1f} s: {moved:.1f} s to bring the text model to the card, "
               f"{time.perf_counter() - asked:.1f} s reading {int(getattr(getattr(cond, 'embeds', None), 'shape', (0, 0))[1])} tokens{_host('host memory')}", compact=f"Prompt encoded in {time.perf_counter() - began:.1f} s, {moved:.1f} s of it moving the text model")
     if markup is not None:
@@ -1201,7 +1211,7 @@ def _run(manifest, ctx) -> dict:
         """Another text read the way the prompt was: behind the same pictures and references."""
         return _encode_timed(ctx, model, names, text, precision, images_in, ref_items)
 
-    sample_values = {"encode": encode, "sampling_manifest": manifest, "camera_key": prepared.get("camera_key", 0), "prompt_offsets": prompt_offsets, "reader": reader if hasattr(model, "tokenizer") else None,
+    sample_values = {"encoder_depths": depths, "encode": encode, "sampling_manifest": manifest, "camera_key": prepared.get("camera_key", 0), "prompt_offsets": prompt_offsets, "reader": reader if hasattr(model, "tokenizer") else None,
                      "spoken": spoken, "streaming": None, "stages": None, "noise_edit": None, "seed_search": None, "stepper_wrap": None, "sampling": own_flow, "negative": negative, "options": prepared.get("options"), "placed": prepared.get("placed"),
                      "text_tags": getattr(cond, "token_tags", None), "prompt": getattr(cond, "embeds", None),
                      "plain_prompt": getattr(cond, "plain", None)}       # the prompt as one reading gives it: ratings of the same prompt belong together however it is read. Two stages may hand its plan here; the prompt is read-only
