@@ -44,3 +44,13 @@ SETTINGS = {
     "middle": _dial("Text dial, middle blocks", "The same for the middle third of the model. 0 = as usual."),
     "late": _dial("Text dial, late blocks", "The same for the last third of the model. 0 = as usual."),
 }
+
+
+def amount(settings, name) -> float:
+    """A slider's value in -1..1; anything that is no number counts as 0."""
+    import math
+    try:
+        value = float(settings.get(name, 0.0))
+    except (TypeError, ValueError):
+        return 0.0
+    return min(1.0, max(-1.0, value)) if math.isfinite(value) else 0.0

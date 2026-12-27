@@ -106,6 +106,9 @@ def attach(run, plan):
             confidence, radius = stats.get("confidence"), stats.get("radius")
             if isinstance(confidence, (int, float)) and 0 <= confidence <= 1 and isinstance(radius, (int, float)) and 0 <= radius <= 2:
                 line += f", direction confidence {confidence:.2f}, random weight {radius:.2f}"
+            motion = stats.get("motion_taste")
+            if isinstance(motion, str) and motion.replace(" + ", "").replace(" ", "").isalnum() and len(motion) <= 32:
+                line += f", motion taste {motion}"
         return line
 
     run.hooks.interpret = interpret

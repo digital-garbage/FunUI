@@ -1,24 +1,15 @@
 """Words that remember the step before, and scales on the token refiner's additions and on the gates of
 the word rows. Everything is attached for the one run."""
 
-import math
-
 import torch
+
+from . import amount
 
 # The mod table of a block holds one row per (timestep, kind of row): kind 0 picture, 1 words, 2 sound.
 KINDS, WORDS = 3, 1
 GATES = (2, 5)                     # the attention gate and the MLP gate among the six tables of a block
 THIRDS = ("early", "middle", "late")
 PICKED_UP = 2 / 3                  # how deep in the model the words are looked at: past the blocks that settle the action and the composition
-
-
-def amount(settings, name) -> float:
-    """A slider's value in -1..1; anything that is no number counts as 0."""
-    try:
-        value = float(settings.get(name, 0.0))
-    except (TypeError, ValueError):
-        return 0.0
-    return min(1.0, max(-1.0, value)) if math.isfinite(value) else 0.0
 
 
 def thirds(count: int):

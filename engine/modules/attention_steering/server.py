@@ -260,7 +260,7 @@ def sample(run):
             else:
                 observed = 0
         tracks = sum(x is not None for x in motion.values())
-        if changed and tracks:
+        if (changed or interpreted) and tracks:
             # Preserve depth and time labels. Zero confidence denotes an unavailable sample.
             blank = torch.zeros_like(next(x for x in motion.values() if x is not None))
             order = [(step, block) for step in (0, state.steps // 2, state.steps - 1) for block in trajectory.BLOCKS]

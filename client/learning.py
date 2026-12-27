@@ -41,6 +41,8 @@ class PrepareRun:
 
     reading: str = "once"                                       # how Text reading has the prompt read in this run
 
+    text_reading: dict = field(default_factory=dict)
+
     def note(self, text: str) -> None:
         self.notes.append(text)
 
@@ -144,7 +146,8 @@ def prepare(manifest: dict, titles: Optional[Dict[str, str]] = None) -> tuple:
             continue
         title = titles.get(module_id, module_id)
         run = PrepareRun(module_id, dict((out.get("settings") or {}).get(module_id) or {}), handle,
-                         known_cond(pending["prompt"], family), prompt=pending["prompt"], family=family, size=dict(out.get("size") or {}), rewritten=rewritten, seed=out.get('seed'), ideas_only=ideas_only, reading=reading)
+                         known_cond(pending["prompt"], family), prompt=pending["prompt"], family=family, size=dict(out.get("size") or {}), rewritten=rewritten, seed=out.get('seed'), ideas_only=ideas_only,
+                         reading=reading, text_reading=dict(text_reading) if text_reading.get("enabled") else {})
         try:
             got, capture = part.prepare(run)
         except LookupError as exc:                          # needs something the run lacks: off for this run

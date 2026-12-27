@@ -51,7 +51,7 @@ def preference(samples, signs, weights):
     return center, float(confidence)
 
 
-def choose(run, local, rows, *, stats=None):
+def choose(run, local, rows, *, stats=None, plan=None):
     """Refit from executed changes. Similar scenes get full weight, others contribute a weak prior.
     A record holds the reading, both amounts, three coefficients and three model responses.
     """
@@ -112,4 +112,15 @@ def choose(run, local, rows, *, stats=None):
     draw = unit(direction) if np.linalg.norm(direction) > 1e-8 else unit(center)
     if stats is not None:
         stats.update(confidence=confidence, radius=radius)
-    return [strength, exploration, *draw.tolist()], len(history)
+    trial = [strength, exploration, *draw.tolist()]
+    if plan is not None and run.settings.get("motion_taste"):
+        from . import motion_taste
+        from ..text_reading import amount
+        from .text_dials import NAMES
+        manual = [amount(getattr(run, "text_reading", {}), name) for name in NAMES]
+        dials = manual if any(manual) else plan["text_dials"]
+        controls = motion_taste.controls(strength, dials, [plan["prompt"], plan["temporal"]])
+        result = motion_taste.select(trial, controls, history, nearby, unit(center), radius, rng)
+        if stats is not None:
+            stats["motion_taste"] = result
+    return trial, len(history)

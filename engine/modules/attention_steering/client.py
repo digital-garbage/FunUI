@@ -152,14 +152,7 @@ def prepare(run):
         return set(row.get("faults") or {}) != {"adherence"}
 
     plan = {"text_dials": dials}
-    if settings.get("interpret") and not getattr(run, "ideas_only", False):
-        from . import interpretation
-        stats = {}
-        plan["interpretation"], count = interpretation.choose(run, local, rows, stats=stats)
-        plan["interpretation_stats"] = stats
-        plan["interpretation_ratings"] = count
-        strength, exploration = plan["interpretation"][:2]
-        run.note(f"Learned interpretation from {count} ratings, strength {strength:.2f}, exploration {exploration:.2f}")
+    all_local, all_rows = local, rows
     local = [r for r in local if other_feedback(r)]
     rows = [r for r in rows if other_feedback(r)]
     prompt, temporal = choose(local or rows, cond, matched=bool(local))
@@ -174,6 +167,14 @@ def prepare(run):
     run.note(f"Preference predictor {'active' if predictive else 'inactive'}, matched contrasts {pairs}")
     run.note(f"{counts[0]} model ratings, {counts[1]} matching, prompt {prompt:+.4f}, previous frame {temporal:+.4f}")
     plan.update(prompt=prompt, temporal=temporal)
+    if settings.get("interpret") and not getattr(run, "ideas_only", False):
+        from . import interpretation
+        stats = {}
+        plan["interpretation"], count = interpretation.choose(run, all_local, all_rows, stats=stats, plan=plan)
+        plan["interpretation_stats"] = stats
+        plan["interpretation_ratings"] = count
+        strength, exploration = plan["interpretation"][:2]
+        run.note(f"Learned interpretation from {count} ratings, strength {strength:.2f}, exploration {exploration:.2f}")
     diagnostics = {}
     directions = preferences.semantics(local, text, diagnostics)
     for key in correction.get("words", []):
