@@ -1018,6 +1018,7 @@ test("a setting the picked model has no use for is left out of its module and co
   ], incomplete: [], refused: [], queueable: true });
   await ps.ensureLoaded();
   assert.deepEqual(Object.keys(ps.modulesById().steer.settings), ["enabled"]);
+  assert.deepEqual(Object.keys(ps.activeModules()[0].settings), ["enabled"], "the quick panels draw from this list");
   await ps.save({ inputs: { model: { family: "ltx" } } });
   assert.deepEqual(Object.keys(ps.modulesById().steer.settings), ["enabled", "sound"]);
   assert.equal(ps.currentValues().steer.sound, 2);

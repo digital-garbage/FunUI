@@ -456,7 +456,7 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
   function activeModules() {
     if (allOff()) return [];
     const off = disabledModules(currentValues());      // read once, not once per module
-    return Object.values(modulesById).filter((m) => !unavailable(m) && !off.has(m.id) && !isQuarantined(m.id));
+    return Object.values(offeredModules()).filter((m) => !off.has(m.id) && !isQuarantined(m.id));
   }
 
   // Patch ONE field and save the WHOLE tree. place() (core/graph.py) writes
