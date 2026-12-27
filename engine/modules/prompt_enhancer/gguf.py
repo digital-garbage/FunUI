@@ -409,13 +409,13 @@ class Backend:
 
     def can_trim(self) -> bool:
         """Whether the model's memory can drop its newest part (a plain transformer can; a recurrent or hybrid one such as Qwen3.5 cannot)."""
-        import llama_cpp
         arch = str((getattr(self.llm, "metadata", None) or {}).get("general.architecture", "")).lower()
         if any(k in arch for k in ("qwen35", "qwen3next", "qwen3_5", "mamba", "rwkv", "jamba", "lfm2", "granitehybrid", "falcon-h1", "nemotron_h", "plamo2", "minimax")):
             return False
         if any(k.endswith(".attention.sliding_window") and str(v) not in ("", "0") for k, v in (getattr(self.llm, "metadata", None) or {}).items()):
             return False                                            # a sliding-window model keeps only the newest window per layer, so it starts from empty instead of trimming
         try:
+            import llama_cpp
             return bool(llama_cpp.llama_memory_can_shift(llama_cpp.llama_get_memory(self.llm._ctx.ctx)))
         except Exception:                                           # noqa: BLE001
             return True

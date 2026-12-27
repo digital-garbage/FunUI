@@ -1,7 +1,10 @@
 """The growing video: segments joined without re-encoding, with the sound so far."""
 
 import json
+import os
 import subprocess
+import sys
+import time
 
 import pytest
 import torch
@@ -147,3 +150,13 @@ def test_a_codec_that_fails_after_the_first_part_is_not_swapped_for_another(monk
             video.wait()
     finally:
         video.close()
+
+
+@pytest.mark.skipif(not live._NICE, reason="needs nice")
+def test_the_encoder_gives_way_to_the_server_and_is_still_ended_when_it_is_stuck():
+    ask = "import os, sys; sys.stdout.write(str(os.nice(0)))"
+    done = live._run([sys.executable, "-c", ask], 20, stdout=subprocess.PIPE)
+    assert int(done.stdout) >= min(19, os.nice(0) + 10)
+    began = time.monotonic()
+    assert live._run([sys.executable, "-c", "import time; time.sleep(60)"], 1, stderr=subprocess.PIPE).returncode == -9
+    assert time.monotonic() - began < 20

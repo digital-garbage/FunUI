@@ -22,3 +22,12 @@ def _quarantine_in_tmp(tmp_path, monkeypatch):
     """A test that makes a module fail must never write the real quarantine file."""
     from core import config
     monkeypatch.setattr(config, "QUARANTINE_FILE", tmp_path / "quarantine.json")
+
+
+@pytest.fixture(autouse=True)
+def _own_jobs():
+    """A render or export one test leaves unfinished must not make the app look busy to the next."""
+    from core import jobs
+    yield
+    for kept in (jobs._jobs, jobs._waiting, jobs._stop, jobs._can_stop):
+        kept.clear()

@@ -4,7 +4,7 @@ joined (no re-encoding) with the sound made so far into one MP4 the app can swap
 Segments use one set of encoder settings, so they join without a seam in the picture; the join itself costs a copy.
 """
 
-import os
+import shutil
 import subprocess
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
@@ -13,18 +13,16 @@ from pathlib import Path
 import torch
 
 
-def _gently():
-    """The encoder of a growing video yields to the server's own threads (the page's health checks), so a busy machine does not look gone."""
-    try:
-        os.nice(10)
-    except (AttributeError, OSError):
-        pass
+#: In front of ffmpeg: the encoder of a growing video yields to the server's own threads (the page's health checks), so a busy machine does
+#: not look gone. A command, not subprocess's preexec_fn: that one runs Python in a copy of this many-threaded process, which can hang for
+#: ever before ffmpeg starts, where no time limit reaches it.
+_NICE = [shutil.which("nice"), "-n", "10"] if shutil.which("nice") else []
 
 
 def _run(cmd, limit, **options):
     """ffmpeg, ended after `limit` seconds: a stuck encoder counts as one that failed, so the run never waits on it for ever."""
     try:
-        return subprocess.run(cmd, timeout=limit, **options)
+        return subprocess.run([*_NICE, *cmd], timeout=limit, **options)
     except subprocess.TimeoutExpired:
         return subprocess.CompletedProcess(cmd, -9, stderr=b"it stopped making progress and was ended")
 
@@ -110,7 +108,7 @@ class LiveVideo:
             data = pictures.contiguous().numpy().tobytes()
             while True:
                 args = self.video_args                          # read now: a refusal by the card, seen by an earlier segment, has moved it to the CPU
-                done = _run(build(args), server.encode_limit(n, w, h), input=data, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, preexec_fn=_gently)
+                done = _run(build(args), server.encode_limit(n, w, h), input=data, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
                 if done.returncode == 0 and target.is_file():
                     self.written = True
                     return
@@ -144,7 +142,7 @@ class LiveVideo:
         out = root / f"part{self.sent}.{self.fmt}"
         cmd = [server.ffmpeg_path(), "-loglevel", "error", "-y", "-f", "concat", "-safe", "0", "-i", str(listing), "-c", "copy",
                "-strict", "-2", "-f", self.fmt, str(out)]
-        done = _run(cmd, 600, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, cwd=root, preexec_fn=_gently)
+        done = _run(cmd, 600, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, cwd=root)
         if done.returncode != 0 or not out.is_file():
             raise ValueError("ffmpeg could not join a part of the growing video: " + done.stderr.decode(errors="replace")[-400:])
         self.sent = upto
@@ -193,7 +191,7 @@ class LiveVideo:
             sound.write_bytes(wav)
             cmd += ["-i", str(sound), "-map", "0:v", "-map", "1:a", "-c:a", "aac", "-b:a", "192k", "-t", f"{self.frames / self.fps:.4f}"]
         cmd += ["-c:v", "copy", "-metadata", f"comment=funui_job={self.job}", "-movflags", "+faststart", str(out)]
-        done = _run(cmd, 600, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, cwd=root, preexec_fn=_gently)
+        done = _run(cmd, 600, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, cwd=root)
         if done.returncode != 0 or not out.is_file():
             raise ValueError("ffmpeg could not join the growing video: " + done.stderr.decode(errors="replace")[-400:])
         return out.read_bytes()

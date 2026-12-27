@@ -169,3 +169,17 @@ def test_every_file_reads_on_the_oldest_python_the_installer_takes():
                 elif tok.type == tokenize.FSTRING_END:
                     open_quotes.pop()
     assert not bad, bad
+
+
+def test_no_program_is_started_with_python_code_run_in_the_copied_process():
+    """subprocess's preexec_fn runs Python after a fork. In a process with many threads it can hang for ever before the program
+    starts, and no timeout reaches it. A command in front ("nice") or an option of Popen does the same safely."""
+    root, found = MODULES.parent, []
+    for folder in ("backend", "client", "core", "engine", "modules", "shared"):
+        for path in (root / folder).rglob("*.py"):
+            if "tests" in path.parts:
+                continue
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"), filename=str(path))):
+                if isinstance(node, ast.keyword) and node.arg == "preexec_fn":
+                    found.append(f"{path.relative_to(root)}:{node.value.lineno}")
+    assert not found, found
