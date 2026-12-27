@@ -14,7 +14,7 @@ import torch
 
 from backend import attention, pictures, weights
 from backend.hooks import UNSPLIT
-from backend.quant import DRAFT_CALLS, draft_stage, install_quantized
+from backend.quant import DRAFT_CALLS, draft_stage, install_quantized, ran_reset
 from engine.models.h3.server import _place_lora_weights, _say, convert_weights, slow_weights, _speed_notes, timed
 from shared.samplers import LTX_SAMPLERS, LTX_SCHEDULERS
 
@@ -562,6 +562,7 @@ def _run(manifest, ctx) -> dict:
 
         step_hooks = hooks.stepper(before, after, sampling=ms, seed=manifest["seed"])
         drafted = DRAFT_CALLS[0]
+        ran_reset()
 
         def run_stage(shape, x, sig, sampler, stage_hooks, first_frame):
             """One pass of the sampler over the packed latent x, the picture at `shape`, the first frame held at `first_frame`."""

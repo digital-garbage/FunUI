@@ -995,8 +995,8 @@ def _place_lora_weights(ctx, key, name, state):
 
 def _speed_notes(ctx, title: str, weights: str, drafted: int) -> None:
     """After sampling: what of the speed-ups asked for did not run."""
-    from backend.quant import draft_report, turned_off_report
-    said = [draft_report(drafted) if weights.endswith("fp4") else "", turned_off_report()]
+    from backend.quant import draft_report, ran_report, turned_off_report
+    said = [ran_report(), draft_report(drafted) if weights.endswith("fp4") else "", turned_off_report()]
     for line in filter(None, said):
         ctx.note(title, line)
         if not log_policy.alert(line):                                    # the backend's own log too (a problem is put there by the note itself)
@@ -1308,8 +1308,9 @@ def _run(manifest, ctx) -> dict:
         _say(ctx, f"the denoiser lives on the card ({ctx.memory.parts[names['h3.dit']].bytes / 2**30:.0f} GiB), with no copy in host memory{_host('host memory')}")
     if streaming is not None and stages_in is not None and getattr(stages_in, "steppe", None) is not None:
         raise ValueError("Two stages with the Steppe upscaler does not work with Streaming. Turn one off.")
-    from backend.quant import DRAFT_CALLS
+    from backend.quant import DRAFT_CALLS, ran_reset
     drafted = DRAFT_CALLS[0]
+    ran_reset()
     if streaming is not None:
         from . import stream
         made_in_chunks = stream.run(stream.Env(

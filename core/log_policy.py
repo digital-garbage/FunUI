@@ -31,4 +31,4 @@ def steering_report(text):
 
 
 def generation_report(text):
-    return steering_report(text) or text.startswith(("Camera applied,", "Camera unchanged,", "Camera skipped,", "Ideas added", "Idea words", "Ideas: ", "State persistence"))
+    return steering_report(text) or text.startswith(("Camera applied,", "Camera unchanged,", "Camera skipped,", "Layers: ", "Ideas added", "Idea words", "Ideas: ", "State persistence"))

@@ -308,3 +308,19 @@ def test_int8_without_the_kernel_package_is_said(monkeypatch):
     monkeypatch.setattr(quant, "kitchen", lambda: None)
     assert any("comfy-kitchen" in line for line in slow_weights("int8", "cuda"))
     assert not any("comfy-kitchen" in line for line in slow_weights("int8", "cpu"))
+
+
+def test_the_run_says_how_many_layers_ran_on_each_path():
+    from backend import quant
+    plain = [quant.int8_rot_from_linear(torch.nn.Linear(32, 8), 16) for _ in range(3)]
+    plain[0].add_fp4_draft()
+    quant.ran_reset()
+    assert quant.ran_report() == ""
+    for _ in range(2):                                    # counted as layers, not as calls
+        for layer in plain:
+            layer(torch.randn(4, 32))
+    assert quant.ran_report() == "Layers: int8 0 on the fast kernel, 3 on the plain path, which is slower"
+    quant.ran_reset()
+    with quant.draft_stage(True):
+        plain[0](torch.randn(4, 32))
+    assert quant.ran_report() == "Layers: fp4 0 on the fast kernel, 1 on the plain path, which is slower"

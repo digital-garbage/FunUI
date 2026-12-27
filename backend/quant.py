@@ -162,6 +162,7 @@ class Int8RotLinear(nn.Module):
         if self.draft is not None and _DRAFT["on"]:
             return self._drafted(x)
         if self.exact_input:
+            _ran(self, "int8 plain")
             dtype = torch.float32 if x.device.type == "cpu" or x.dtype not in (torch.bfloat16, torch.float16) else x.dtype
             xr = self.rotate(x.to(dtype))
             y = F.linear(xr, self.weight.to(dtype)) * self.weight_scale.reshape(-1).to(dtype)
@@ -171,7 +172,10 @@ class Int8RotLinear(nn.Module):
         shape = x.shape
         fused = self._fused(x)
         if fused is not None:
+            _ran(self, "int8 fused")
             return fused
+        if not Int8RotLinear._fused_off:                      # not the reference run of a kernel's own first-call check
+            _ran(self, "int8 plain")
         xr = self.rotate(x).reshape(-1, shape[-1])
         q, row_scale = quantize_rows(xr)
         acc = int8_matmul(q, self.weight.t().contiguous() if self.weight.device.type != "cpu" else self.weight.t())
@@ -224,7 +228,9 @@ class Int8RotLinear(nn.Module):
                     _turn_off("int8_swiglu", "its answer differed from the plain steps")
                     return plain(h)
                 _CHECKED.add("int8_swiglu")
-            return call(h)
+            got = call(h)
+            _ran(self, "int8 fused")
+            return got
         except Exception as exc:                                    # noqa: BLE001
             _turn_off("int8_swiglu", f"{type(exc).__name__}: {exc}")
             return plain(h)
@@ -440,11 +446,13 @@ class NVFP4Linear(nn.Module):
                         _BROKEN.discard("nvfp4-checked")
                         _turn_off("scaled_mm_nvfp4", f"it differs from the reference by {float(err):.2f}")
                         return F.linear(h, self.dequantized(dtype), None if self.bias is None else self.bias.to(dtype)).to(x.dtype)
+                _ran(self, "fp4 fast")
                 return y.reshape(*shape[:-1], self.out_features).to(x.dtype)
             except Exception as exc:                              # noqa: BLE001 -- any failure: the unpacked path, said once
                 if "OutOfMemory" in type(exc).__name__:
                     _BROKEN.discard("nvfp4-checked")              # the check did not run: it runs on the next call
                 _turn_off("scaled_mm_nvfp4", f"{type(exc).__name__}: {exc}")
+        _ran(self, "fp4 unpacked")
         y = F.linear(h, self.dequantized(dtype), None if self.bias is None else self.bias.to(dtype))
         return y.to(x.dtype)
 
@@ -515,6 +523,27 @@ _CHECKED: set = set()         # fast paths that passed their first-call check
 _BROKEN: set = set()          # fast paths that failed or disagreed with the reference once: they stay off for this process
 _TURNED_OFF: Dict[str, str] = {}    # the ones that failed (not the "checked" marks above), with why
 DRAFT_CALLS = [0]                   # how many layer calls the fp4 first-stage copy has served since the process started
+
+
+RAN: Dict[str, set] = {}          # path -> the layers that took it since `ran_reset()`
+
+
+def ran_reset() -> None:
+    RAN.clear()
+
+
+def _ran(layer, path: str) -> None:
+    RAN.setdefault(path, set()).add(id(layer.__dict__.get("counted_as", layer)))       # a packed layer's one-call stand-in counts as the layer
+
+
+def ran_report() -> str:
+    """How many int8 and fp4 layers ran on the fast kernels and how many on a slower path; '' when none ran."""
+    said = []
+    for kind, fast, slow in (("int8", "int8 fused", "int8 plain"), ("fp4", "fp4 fast", "fp4 unpacked")):
+        a, b = len(RAN.get(fast, ())), len(RAN.get(slow, ()))
+        if a or b:
+            said.append(f"{kind} {a} on the fast kernel" + (f", {b} on the plain path, which is slower" if b else ""))
+    return "Layers: " + "; ".join(said) if said else ""
 
 
 def turned_off_report() -> str:
@@ -878,6 +907,7 @@ class PackedInt8Linear(LazyInt8Linear):
         layer = Int8RotLinear(self.in_features, self.out_features, False, self.group, device="meta")
         layer.weight, layer.weight_scale = self.packed().unpack()
         layer.bias, layer.exact_input = self.bias, self.exact_input
+        layer.__dict__["counted_as"] = self
         return layer
 
     @_trainable
