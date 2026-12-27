@@ -57,9 +57,6 @@ SETTINGS = {
     "interpret": {"type": "bool", "default": False, "label": "Learned interpretation", "trait": "h3_blocks",
                   "hint": "Varies how H3 understands the same words. Ratings guide both strength and exploration. Can change sound too.",
                   "when": {"enabled": True, "force": False}},
-    "motion_taste": {"type": "bool", "default": False, "label": "Motion taste", "trait": "h3_blocks",
-                     "hint": "Tries variations of camera and local movement from liked clips across prompts. Needs at least 12 usable ratings across different prompts and some exploration.",
-                     "when": {"enabled": True, "force": False, "interpret": True}},
     "manual_strength": {"type": "bool", "default": False, "label": "Set interpretation strength by hand", "trait": "h3_blocks",
                         "when": {"enabled": True, "force": False, "interpret": True}},
     "interpret_strength": {"type": "float", "default": .35, "min": 0., "max": 2., "step": .05, "ui": "slider",
@@ -72,6 +69,9 @@ SETTINGS = {
                               "label": "Exploration", "trait": "h3_blocks",
                               "hint": "Higher values try more directions with different seeds. Agreement between ratings narrows the search even at the same setting.",
                               "when": {"enabled": True, "force": False, "interpret": True, "manual_exploration": True}},
+    "motion_taste": {"type": "bool", "default": False, "label": "Motion taste", "trait": "h3_blocks",
+                     "hint": "Tries variations of camera and local movement from liked clips across prompts. Needs at least 12 usable ratings across different prompts and some exploration.",
+                     "when": {"enabled": True, "force": False, "interpret": True}},
 }
 
 # Both directions can vary independently. Include single-control trials too.
