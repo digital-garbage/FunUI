@@ -384,9 +384,12 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
   const setGuidanceOff = (on) => setModuleValue("_off", "guidance", Boolean(on));
   /** For one run only: these (copied) slots with module `id` on, whatever the project turned off. */
   const keepOn = (copied, id) => switched(copied, { keep: [id] });
-  /** For one run only: these (copied) slots with every enhancement off. How the file is saved, with its look and watermark, is no enhancement:
-   *  it stays as it is, unless it is off or held back itself. The project keeps what it has. */
-  const plainRun = (copied) => switched(copied, { all: true, ...(modulesById.output_save && !isOff("output_save") && !isQuarantined("output_save") ? { keep: ["output_save"] } : {}) });
+  /** For one run only: these (copied) slots with every enhancement off. The speed settings (SLA, Compile, Two stages) and how the file is saved,
+   *  with its look and watermark, are no enhancements: they stay as they are, unless off or held back themselves. The project keeps what it has. */
+  const plainRun = (copied) => {
+    const keep = ["sla", "compile_model", "two_stage", "output_save"].filter((id) => modulesById[id] && !isOff(id) && !isQuarantined(id));
+    return switched(copied, { all: true, ...(keep.length ? { keep } : {}) });
+  };
   function switched(copied, patch) {
     (copied || []).forEach((slot) => (sinks || []).forEach((k) => { if (k.node === slot.node && (slot.inputs ||= {})[k.input] === undefined) slot.inputs[k.input] = "{}"; }));
     (copied || []).forEach((slot) => Object.entries(slot.inputs || {}).forEach(([key, v]) => {

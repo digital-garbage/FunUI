@@ -90,7 +90,7 @@ How does it do it?
 - **Movement infusion:** camera moves, cut times, views and focus are written into your prompt for you.
 - **Reference sheet:** combine several pictures into one labelled sheet and use it as a single reference.
 - **Helper:** say in plain words what to change, and a language model changes the project for you. It asks before each change, and every change can be undone. Switch it on under **Editor** in Settings.
-- **Quick A/B:** make a clip again without the enhancements, at the same seed, and compare both side by side. Put it on the picker wheel in **Settings > Editor** to use it.
+- **Quick A/B:** make a clip again without the enhancements (SLA, Compile and Two stages stay as you set them), at the same seed, and compare both side by side. Put it on the picker wheel in **Settings > Editor** to use it.
 - **Projects:** switch between different pipelines in one click.
 - **Controls:** fast access to sampler settings, project settings and customizable picker wheel - what's most used is most accessible.
 - **Features:** lots of operations such as upscaling, inference speedup techniques, mixed precision - already built-in or can be activated and installed within 3 clicks.

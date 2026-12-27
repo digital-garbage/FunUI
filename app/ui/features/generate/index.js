@@ -264,7 +264,7 @@ export default {
       } finally { waits(pid, []); turn = null; runOf = null; putAside(); busy = false; draw(); }
     }
     app.runner.units = (units, times) => runUnits(units, times);
-    /** Quick A/B: the picked scene(s) once more with every enhancement off and the seed each one's clip was made with, so the two clips differ only by the enhancements. Nothing stays changed. */
+    /** Quick A/B: the picked scene(s) once more with every enhancement off (the speed settings stay) and the seed each one's clip was made with, so the two clips differ only by the enhancements. Nothing stays changed. */
     app.runner.quickAB = async () => {
       if (busy) { tell("A run is already going: wait for it, or Stop it."); return; }
       if (!p.project) return;

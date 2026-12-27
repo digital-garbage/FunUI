@@ -1050,3 +1050,14 @@ test("what another model's settings were comes back with the project", async () 
   await PS.adopt([{ id: "model", node: "Loader", inputs: { file: "a" }, by_family: held }]);
   assert.deepStrictEqual(PS.slots().find((s) => s.id === "model").by_family, held);
 });
+
+test("a run without enhancements keeps the speed settings that are on", async () => {
+  const PS = load([]);
+  lastApi.modules = async () => ({ modules: ["sharpen", "sla", "compile_model", "two_stage"].map((id) => ({ id, settings: {} })), control: {} });
+  await PS.ensureLoaded();
+  await PS.adopt([{ id: "model", node: "Loader", inputs: { file: "" } }, { id: "cfg", node: "Settings", inputs: { values: "{\"_off\":{}}" } }]);
+  const off = () => JSON.parse(PS.plainRun(structuredClone(PS.slots())).find((x) => x.id === "cfg").inputs.values)._off;
+  assert.deepStrictEqual(off().keep, ["sla", "compile_model", "two_stage"]);
+  await PS.setOff("sla", true);
+  assert.deepStrictEqual(off().keep, ["compile_model", "two_stage"], "one that is off stays off");
+});

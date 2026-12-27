@@ -19,8 +19,8 @@ export function showCompare({ pairs, back }) {
   });
   const win = c.modal.generic({ title: "Quick A/B", size: "xl", body: c.region.stack({ gap: "md", children: [...rows, c.hint.default({ text: pairs.some((x) => x.changed) ? "Same seed, but the prompt or the length was changed since the earlier clip: this shows not only the enhancements. Generate first, then use Quick A/B. The earlier clip is kept in the takes."
     : pairs.some((x) => x.worked) ? "Same seed, but the earlier clip was upscaled or interpolated afterwards and the new one was not: a sharper or smoother picture on the left comes from that too. The new clip is on the scene now, the earlier one is kept in its takes."
-    : pairs.some((x) => x.swapped) ? "Both clips come from the same seed and are shown as the model made them, without the upscale or interpolation the earlier one got afterwards; only the enhancements differ. The new clip is on the scene now, the earlier one is kept in its takes."
-    : "Both clips come from the same seed; only the enhancements differ. The new clip is on the scene now, the earlier one is kept in its takes." })] }) });
+    : pairs.some((x) => x.swapped) ? "Both clips come from the same seed and are shown as the model made them, without the upscale or interpolation the earlier one got afterwards; only the enhancements differ; SLA, Compile and Two stages stay as set. The new clip is on the scene now, the earlier one is kept in its takes."
+    : "Both clips come from the same seed; only the enhancements differ; SLA, Compile and Two stages stay as set. The new clip is on the scene now, the earlier one is kept in its takes." })] }) });
   win.setFooter({ actions: [...(several ? [] : plays), c.button.sm({ label: several ? "Put all earlier clips back" : "Put the earlier clip back", tone: "neutral", onClick: () => { back(pairs); win.close("done"); } }), c.button.sm({ label: "Close", tone: "ghost", onClick: () => win.close("done") })] });
   return win;
 }
