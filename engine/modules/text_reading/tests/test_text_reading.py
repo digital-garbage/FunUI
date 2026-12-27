@@ -64,7 +64,7 @@ def test_broken_values(given, read):
 
 def test_it_is_listed_in_the_sampler_window(bench):
     listed = {m["id"]: m for m in stations.ui_manifest(bench.caps())["modules"]}["text_reading"]
-    assert listed["category"] == "sampling" and set(listed["settings"]) == {"enabled", "reading", "unstamp", "memory", *DIALS}            # the Sampler window lists this kind
+    assert listed["category"] == "sampling" and set(listed["settings"]) == {"enabled", "reading", "memory", *DIALS}            # the Sampler window lists this kind
 
 
 def test_memory_reaches_the_model_and_leaves_no_trace(bench):
@@ -138,31 +138,3 @@ def test_all_words_at_once_opens_only_the_prompt(bench):
     assert torch.equal(whole.plain, once.embeds) and torch.equal(whole.token_tags, once.token_tags)
     assert torch.allclose(whole.embeds[:, :-n], once.embeds[:, :-n], atol=1e-4)
     assert (read(other, at_once=True).embeds[0, -n] - whole.embeds[0, -n]).abs().max() > 1e-3
-
-
-@pytest.mark.parametrize("reading", ["twice", "imagine"])
-def test_the_repeat_stamp_switch_reaches_the_model_and_leaves_no_trace(bench, reading):
-    twice = clip(bench, reading=reading)
-    clean = clip(bench, reading=reading, unstamp=True)
-    assert any("stamp was removed" in str(note) for note in clean.notes) and not same(twice, clean)
-    assert same(twice, clip(bench, reading=reading))
-    for other in ({}, {"reading": "once"}, {"reading": "at_once"}):                        # nothing was repeated there
-        assert same(clip(bench, **other), clip(bench, unstamp=True, **other))
-
-
-def test_removing_the_stamp_leaves_what_differs_between_the_words(bench):
-    clip(bench)
-    model, text = bench.model(), "a red fox runs over the snow"
-    n = len(model.tokenizer.encode_text(text))
-    for images in ([], [torch.rand(1, 64, 64, 3)]):
-        read = lambda **how: model.text_encoder.encode(model.tokenizer, text, images=images, between="x", **how)
-        twice, clean = read(), read(unstamp=True)
-        words = slice(-n + (not images), None)
-        before, after = ((e.embeds - e.plain)[0].float() for e in (twice, clean))
-        assert torch.allclose(after[words].mean(0), torch.zeros(after.shape[1]), atol=1e-3)
-        assert torch.allclose(after[words], before[words] - before[words].mean(0), atol=1e-3)
-        assert torch.equal(clean.embeds[:, :-n], twice.embeds[:, :-n]) and torch.equal(clean.plain, twice.plain)
-        if not images:
-            assert torch.equal(clean.embeds[:, 0], twice.embeds[:, 0])
-    for short in ("", "fox"):
-        assert torch.isfinite(model.text_encoder.encode(model.tokenizer, short, between="x", unstamp=True).embeds).all()

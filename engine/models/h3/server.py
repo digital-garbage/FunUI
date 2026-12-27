@@ -314,7 +314,6 @@ class H3:
 
     family = "h3"
     reading = "once"                   # how the prompt is read, set for each run (Text reading)
-    unstamp = False
 
     def parts(self) -> Dict[str, torch.nn.Module]:
         return {"h3.text": self.text_encoder, "h3.dit": self.denoiser,
@@ -338,7 +337,7 @@ class H3:
         self.text_encoder.compute_dtype = TEXT_PRECISIONS[precision]
         with torch.no_grad():
             return self.text_encoder.encode(self.tokenizer, prompt, images=list(images), ref_items=ref_items,
-                                            between=READINGS.get(self.reading), at_once=self.reading == "at_once", unstamp=self.unstamp)
+                                            between=READINGS.get(self.reading), at_once=self.reading == "at_once")
 
     def encode_video_frames(self, frames, device):
         """Frames [N, H, W, 3] in 0..1 as a clip latent [1, 24, T, h, w] (reference pictures and clips)."""
@@ -1088,7 +1087,6 @@ def _run(manifest, ctx) -> dict:
     ctx.join("prepare", model=model, values=prepared)
     asked = (manifest.get("settings") or {}).get("text_reading") or {}
     model.reading = str(asked.get("reading") or "once") if asked.get("enabled") else "once"          # the model stays loaded between runs: set by every one of them
-    model.unstamp = bool(asked.get("unstamp"))
     markup, spoken = None, prepared["prompt"]
     if prepared.get("markup"):                                        # Prompt markup: (word:1.5) and [a|b] come out before the encoder reads the text
         from shared import markup as mk

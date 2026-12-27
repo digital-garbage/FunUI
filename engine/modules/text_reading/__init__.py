@@ -36,9 +36,6 @@ SETTINGS = {
         {"value": "at_once", "label": "All words at once"}],
         "hint": "Twice: every word is understood with the whole prompt in mind. Imagining the scene: also with what naturally happens around the action. "
                 "All words at once: the reader was not trained for it, so it may break the clip. Your prompt stays as written.", "when": {"enabled": True}},
-    "unstamp": {"type": "bool", "default": False, "label": "Remove the repeat stamp",
-                "hint": "Reading the prompt twice marks every word as repeated text, and the clip may speak your prompt aloud. This takes the mark out again.",
-                "when": {"enabled": True, "reading": ["twice", "imagine"]}},
     "memory": {"type": "float", "default": 0.0, "min": 0.0, "max": 1.0, "step": 0.05, "label": "Words remember the last step", "ui": "slider",
                "hint": "Carries what your words picked up from the clip into the next step. 0 = every step starts fresh. Start around 0.2.",
                "when": {"enabled": True}},

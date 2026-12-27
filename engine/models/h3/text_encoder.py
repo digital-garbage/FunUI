@@ -708,11 +708,10 @@ class H3TextEncoder(nn.Module):
         out = self.text_connector(tapped.float()) if taps is not None else last
         return H3Conditioning(out.float(), token_tags(seq, spans))
 
-    def encode(self, tokenizer, text, images=(), ref_items=None, picture_label="<Picture %d>: ", attend=None, between=None, at_once=False, unstamp=False):
+    def encode(self, tokenizer, text, images=(), ref_items=None, picture_label="<Picture %d>: ", attend=None, between=None, at_once=False):
         """`between`: the prompt is read, then this text, then the prompt again, and only the rows of the second reading are kept. This model
         reads left to right, so there every word is understood in the light of the whole prompt. The answer has the rows of one reading.
-        `at_once`: one reading in which every word of the prompt also sees the words after it.
-        `unstamp`: what a second reading adds to all words alike is taken off again. It says "this text is repeated", not what the scene is."""
+        `at_once`: one reading in which every word of the prompt also sees the words after it."""
         entries = present_prompt(tokenizer.encode_text, text, images, ref_items, picture_label)
         n = len(tokenizer.encode_text(text)) if (between is not None or at_once) and text else 0
         if not n:
@@ -725,12 +724,6 @@ class H3TextEncoder(nn.Module):
             embeds, tags, _ = self.encode_entries(entries + middle + entries[-n:], attend)
             first = embeds.shape[1] - n - len(middle)
             plain, tags = embeds[:, :first], tags[:first]
-            if unstamp:
-                words = slice(max(0, 1 - (first - n)), n)            # without the anchor row, which stays as it is
-                change = embeds[:, -n:][:, words].float() - plain[:, -n:][:, words].float()
-                if change.shape[1] > 1:                              # with a single word there is nothing to tell the two apart by
-                    embeds = embeds.clone()
-                    embeds[:, -n:][:, words] = (plain[:, -n:][:, words].float() + change - change.mean(1, keepdim=True)).to(embeds.dtype)
         rows = torch.cat((plain[:, :-n], embeds[:, -n:]), 1)
         # The first row of any text is an anchor about fifty times larger than the rest, and the video model was trained with it in place.
         rows[:, 0] = plain[:, 0]
