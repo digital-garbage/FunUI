@@ -138,8 +138,15 @@ test("over a divider a dragged clip shows where it goes in between, and is put t
 test("a lane that is only a plan can be picked and says its note, but not dragged or trimmed", () => {
   const seen = [], view = composer.timeline.stage({ pxPerSecond: 80, lanes: [{ id: "s", kind: "scene", label: "Scenes", note: "What a new video does.", clips: [{ id: "a", start: 0, dur: 5, title: "one" }] }], onMove: (...a) => seen.push(a), onSelect: (id) => seen.push(id) });
   document.body.append(view.node);
+  const mark = view.node.querySelector(".cx-nle-gutter .cx-hintmark");
+  mark.click();
+  assert.match(document.body.textContent, /What a new video does\./);
+  view.setLanes([{ id: "s", kind: "scene", label: "Scenes", note: "What a new video does.", clips: [{ id: "b", start: 0, dur: 5, title: "one" }] }]);
+  view.setLanes([{ id: "s", kind: "scene", label: "Scenes", note: "What a new video does.", clips: [{ id: "a", start: 0, dur: 5, title: "one" }] }]);
+  assert.equal(view.node.querySelector(".cx-nle-gutter .cx-hintmark"), mark, "a redraw keeps the open note's button");
+  mark.click();
+  assert.doesNotMatch(document.body.textContent, /What a new video does\./);
   const cell = view.node.querySelector('[data-id="a"]');
-  assert.match(view.node.textContent, /What a new video does\./);
   assert.equal(view.node.querySelector("[data-trim]"), null);
   press(cell, "pointerdown", 100); press(cell, "pointermove", 300);
   assert.equal(cell.style.transform, "");

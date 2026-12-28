@@ -9,22 +9,28 @@ const LABELS = ".cx-settings-label, .cx-check-label, .cx-label";
 /** The "?" itself, alone: a small dim round button. */
 export const markNode = (label, title) => el("button", { cls: ["cx-hintmark", "cx-focusable"], text: "?", attrs: { type: "button", "aria-label": label, title } });
 
-function foldHint(hint) {
-  const box = hint.parentElement, label = box && [...box.children].find((n) => n.matches(LABELS));
-  if (!box || !label || hint.hidden) return;
+/** A "?" that shows `text()` on hover or focus, and keeps it open when clicked. `close` puts the note away. */
+export function hintButton(name, text) {
   let pop = null, pinned = false;
   const close = () => { if (pop) pop.close(); };
   const open = () => {
-    const text = hint.textContent;
-    if (pop || !text.trim()) return;
-    pop = lookup("popover", "anchored")({ anchor: mark, side: "bottom", align: "start", onClose: () => { pop = null; pinned = false; }, body: { node: el("p", { cls: "cx-hintpop", text }), destroy() { this.node.remove(); } } });
+    const words = text();
+    if (pop || !words.trim()) return;
+    pop = lookup("popover", "anchored")({ anchor: mark, side: "bottom", align: "start", onClose: () => { pop = null; pinned = false; }, body: { node: el("p", { cls: "cx-hintpop", text: words }), destroy() { this.node.remove(); } } });
   };
-  const mark = markNode(`About ${label.textContent}`);
+  const mark = markNode(`About ${name}`);
   mark.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); if (pinned) close(); else { open(); pinned = true; } });          // a mark inside a toggle's label must not flip the toggle
   mark.addEventListener("pointerenter", open);
   mark.addEventListener("pointerleave", () => { if (!pinned) close(); });
   mark.addEventListener("focus", open);
   mark.addEventListener("blur", () => { if (!pinned) close(); });
+  return { node: mark, close };
+}
+
+function foldHint(hint) {
+  const box = hint.parentElement, label = box && [...box.children].find((n) => n.matches(LABELS));
+  if (!box || !label || hint.hidden) return;
+  const mark = hintButton(label.textContent, () => hint.textContent).node;
   const line = el("span", { cls: "cx-hintline" });
   label.replaceWith(line);
   line.append(label, mark);

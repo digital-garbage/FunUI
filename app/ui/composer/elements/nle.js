@@ -2,7 +2,7 @@
 // playhead through all of it. Draws and reports -- what a clip IS, and what a drag MEANS, belong to the feature.
 //
 //   lanes: [{ id, label, kind: "video" | "scene" | "audio" | "overlay", move?, slip?, note?, insertAt?, clips: [clip] }]
-//          `note`: a line that stays under the lane; `insertAt(ids, sec, reach)`: the divider near `sec` where the dragged clips would go in between, or null
+//          `note`: what the "?" beside the lane's name says; `insertAt(ids, sec, reach)`: the divider near `sec` where the dragged clips would go in between, or null
 //   clip:  { id, start, dur, title?, head?: [text], badge?, body?, thumbs?: [url],
 //            actions?: [{ label, title, onClick, disabled? }], selected?, focus?, excluded?, rating?, trim?, room?: [sec, sec], wave?: [0..1] }
 //          `room`: how far its start and its end can be pulled out
@@ -12,6 +12,7 @@
 import { define } from "../internals/register.js";
 import { el } from "../internals/el.js";
 import { drag } from "../internals/drag.js";
+import { hintButton } from "../internals/hintmark.js";
 import { snapDelta } from "../internals/snap.js";
 
 const NICE = [0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600];
@@ -68,6 +69,15 @@ define("timeline", "stage", ({ pxPerSecond = 80, label = "Timeline", lanes: init
   const laneBox = el("div", { cls: "cx-nle-lanes" });
   const grip = el("div", { cls: "cx-nle-playhead-grip", attrs: { "aria-label": "Drag playhead to scrub", title: "Drag to scrub" } });
   const head = el("div", { cls: "cx-nle-playhead", children: [grip] });
+  const marks = new Map();       // the "?" of each lane with a note: kept over redraws, so an open note stays open
+  const markOf = (lane) => {
+    const had = marks.get(lane.id);
+    if (had && had.note === lane.note) return had.node;
+    if (had) had.close();
+    const made = { ...hintButton(lane.label, () => lane.note), note: lane.note };
+    marks.set(lane.id, made);
+    return made.node;
+  };
   const seamMark = el("div", { cls: "cx-nle-insert", attrs: { "aria-hidden": "true" } });
   seamMark.hidden = true;
   const content = el("div", { cls: "cx-nle-content", children: [ruler, laneBox, seamMark, head] });
@@ -232,12 +242,9 @@ define("timeline", "stage", ({ pxPerSecond = 80, label = "Timeline", lanes: init
     gutter.replaceChildren(el("div", { cls: "cx-nle-gutter-ruler" }));
     laneBox.replaceChildren();
     for (const lane of lanes) {
-      gutter.append(el("div", { cls: ["cx-nle-gutter-lane", `cx-nle-lane-${lane.kind}`], text: lane.label }));
+      gutter.append(el("div", { cls: ["cx-nle-gutter-lane", `cx-nle-lane-${lane.kind}`], children: [el("span", { text: lane.label }), lane.note && markOf(lane)].filter(Boolean) }));
       const row = el("div", { cls: ["cx-nle-lane", `cx-nle-lane-${lane.kind}`], attrs: { role: "listbox", "aria-label": lane.label, "data-lane": lane.id }, children: lane.clips.map((c) => clipNode(lane, c)) });
       laneBox.append(row);
-      if (!lane.note) continue;
-      gutter.append(el("div", { cls: "cx-nle-note" }));
-      laneBox.append(el("div", { cls: "cx-nle-note", children: [el("p", { cls: "cx-nle-note-text", text: lane.note, attrs: { title: lane.note } })] }));
     }
     head.style.transform = `translateX(${Math.max(0, playhead) * px}px)`;
   }
@@ -293,6 +300,6 @@ define("timeline", "stage", ({ pxPerSecond = 80, label = "Timeline", lanes: init
       const to = `translateX(${Math.round(Math.max(0, seconds) * px * 2) / 2}px)`;
       if (head.style.transform !== to) head.style.transform = to;
     },
-    destroy() { window.removeEventListener("pointerup", release, true); window.removeEventListener("pointercancel", release, true); window.removeEventListener("blur", release); waits = false; stopRuler(); stopGrip(); disposers.forEach((d) => d()); if (observer) observer.disconnect(); node.remove(); },
+    destroy() { window.removeEventListener("pointerup", release, true); window.removeEventListener("pointercancel", release, true); window.removeEventListener("blur", release); waits = false; stopRuler(); stopGrip(); disposers.forEach((d) => d()); if (observer) observer.disconnect(); marks.forEach((m) => m.close()); node.remove(); },
   };
 });

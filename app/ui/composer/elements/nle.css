@@ -7,7 +7,7 @@
 }
 .cx-nle-gutter-ruler { block-size: var(--sp-9); border-block-end: var(--bw) solid var(--line); }
 .cx-nle-gutter-lane {
-  display: flex; align-items: center; justify-content: flex-end; padding-inline-end: var(--sp-3); white-space: nowrap;
+  display: flex; align-items: center; justify-content: flex-end; gap: var(--sp-2); padding-inline-end: var(--sp-3); white-space: nowrap;
   font-size: var(--fs-6); color: var(--faint); border-block-end: var(--bw) solid var(--line);
 }
 .cx-nle-lane-video { block-size: var(--lane-h-video); }
@@ -42,15 +42,6 @@
 .cx-nle-clip-scene.cx-on { background: var(--accent-soft); }
 .cx-nle-clip-scene .cx-nle-strip { max-inline-size: 30%; }
 .cx-nle-clip-scene .cx-nle-clip-title { white-space: nowrap; display: block; }
-
-/* a line that stays in sight under its lane, however far the lanes are scrolled */
-.cx-nle { container: nle / inline-size; }
-.cx-nle-note { block-size: var(--sp-8); box-sizing: border-box; border-block-end: var(--bw) solid var(--line); }
-.cx-nle-note-text {
-  position: sticky; inset-inline-start: calc(var(--lane-gutter-w) + var(--sp-3)); inline-size: max-content; max-inline-size: calc(100cqi - var(--lane-gutter-w) - 2 * var(--sp-4)); max-block-size: 100%;
-  margin: 0; overflow: hidden; font-size: var(--fs-6); line-height: var(--sp-8); color: var(--muted);
-}
-@container nle (max-inline-size: 48rem) { .cx-nle-note { block-size: calc(2 * var(--sp-8)); } }
 
 /* where a dragged clip would go in between two others */
 .cx-nle-insert { position: absolute; z-index: 2; inline-size: var(--sp-2); margin-inline-start: calc(-0.5 * var(--sp-2)); border-radius: var(--r-2); background: var(--accent-hi); pointer-events: none; }
