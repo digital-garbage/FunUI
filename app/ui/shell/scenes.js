@@ -107,3 +107,6 @@ export function clock(sec) {
   const two = (n) => String(n).padStart(2, "0");
   return h ? `${two(h)}:${two(m)}:${two(s)}` : `${two(m)}:${two(s)}`;
 }
+
+/** Scene 1: what an action on a clip works on while nothing is picked on the timeline. */
+export const firstScene = (project) => orderedScenes(project).find(isGenerative) || null;

@@ -1,6 +1,6 @@
 // Generate / Selected / Stop: queue generated units one after another and put each result on its clips.
 import { composer as c } from "../../composer/composer.js";
-import { isGenerative, isVideoClip, genUnitId, isSubclip, unitOf, unitRoot, effFps, effFrames, orderedScenes, sceneNo } from "../../shell/scenes.js";
+import { isGenerative, isVideoClip, genUnitId, isSubclip, unitOf, unitRoot, effFps, effFrames, orderedScenes, sceneNo, firstScene } from "../../shell/scenes.js";
 import { dropMedia } from "../../shell/edits.js";
 import { partsOf, pickTake, renderFor, takesOf } from "../../shell/takes.js";
 import { QUEUED, RUNNING } from "../../shell/run.js";
@@ -156,6 +156,8 @@ export default {
       if (!may) return;
       if (!p.project || p.project.id !== pid) { tell("Not started: another project was opened."); draw(); return; }
       busy = true; draw();
+      const one = firstScene(p.project);          // a run that starts with nothing picked picks Scene 1
+      if (one && app.selection && !app.selection.ids.length) app.selection.pick(one.id);
       if (owed && owed.units.every((u) => units.includes(u))) owed.note.remove();
       runOf = { id: pid, name: p.project.name || "Untitled" };
       let made = 0, moved = false, undone = [];
@@ -272,7 +274,6 @@ export default {
       const renderOf = (u) => { const h = headOf(u), r = h && (p.project.scene_renders || {})[h.id]; return r && r.media ? { media: r.media, render: r, seed: r.seed, scene: h.id } : null; };
       const picked = unitsOf(pickedScenes()), before = new Map(picked.map((u) => [u, renderOf(u)]));
       const units = picked.filter((u) => Number.isInteger((before.get(u) || {}).seed));
-      if (!picked.length) { tell("Quick A/B: pick a clip on the timeline first."); return; }
       if (!units.length) { tell("Quick A/B needs a clip to compare with, and the seed it was made with: generate the scene once first."); return; }
       const pid = p.project.id;
       // The finished prompt of the clip too, while its text is unchanged: expanding it again may draw other variants, and then not only the enhancements differ.
@@ -326,7 +327,7 @@ export default {
         return { error: end === g.CANCELLED ? "The preview was stopped." : e && e.message ? `The preview failed${e.module ? ` in ${modName(e.module)}` : ""}: ${e.message}` : "The preview finished without a result." };
       } finally { busy = false; draw(); }
     };
-    const pickedScenes = () => { const ids = new Set(app.selection.ids); const hit = p.scenes.filter((s) => ids.has(s.id)); return hit; };       // every clip picked on the timeline
+    const pickedScenes = () => { const ids = new Set(app.selection.ids); const hit = p.scenes.filter((s) => ids.has(s.id)); return hit.length ? hit : [p.project && firstScene(p.project)].filter(Boolean); };       // every picked clip, else Scene 1
     /** What is made of these scenes, in the order the timeline plays them: a scene can go on from the clip before it only when that one is made first. */
     const unitsOf = (scenes) => { const ids = new Set(scenes.map((s) => s.id)); return [...new Set(orderedScenes(p.project || {}).filter((s) => ids.has(s.id)).map(genUnitId))]; };
 
@@ -430,7 +431,7 @@ export default {
     const offApp = app.on((what) => { sayAside(); if (what === "generate.scene" && p.selected) runUnits(unitsOf([p.selected]));
       else if (what === "generate.selected" && pickedScenes().length) runUnits(unitsOf(pickedScenes())); else draw(); });
     const offers = [offer(app, { id: "generate-all", hint: "Makes every scene of the timeline.", label: "Generate", icon: "play", run: () => { if (p.project) runUnits(unitsOf(p.scenes)); } }),
-      offer(app, { id: "generate-selected", hint: "Makes only the picked scenes.", label: "Generate selected", icon: "playOne", when: () => pickedScenes().length > 0, run: () => { if (pickedScenes().length) runUnits(unitsOf(pickedScenes())); } })];
+      offer(app, { id: "generate-selected", hint: "Makes only the picked scenes.", label: "Generate selected", icon: "playOne", run: () => { if (pickedScenes().length) runUnits(unitsOf(pickedScenes())); } })];
     return () => { clearInterval(toolTimer); offRun(); offJobs(); offApp(); offers.forEach((f) => f()); };
   },
 };

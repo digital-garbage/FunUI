@@ -43,13 +43,13 @@ export function mediaMenu({ app, items, picked, slotOf, say, warn, redraw, refre
     guide: (item) => {
       const sc = picked(), have = sc.guide_frames || [], on = !guided(sc, item.id), rate = modelRate(app.pipeline.slots()) || effFps(sc, project());
       const next = on ? withGuides(have, [item.id], effFrames(sc, project()) / rate) : have.filter((g) => g.media !== item.id);
-      p.setScene(p.selected.id, "guide_frames", next);
+      p.setScene(picked().id, "guide_frames", next);
       if (on) say("Guide frame added in the middle of the clip. Set its time in the Scene tab, under Pictures.");
       redraw();
     },
     ref: (item) => {
       const have = picked().references || [];
-      p.setScene(p.selected.id, "references", have.includes(item.id) ? have.filter((r) => r !== item.id) : [...have, item.id]);
+      p.setScene(picked().id, "references", have.includes(item.id) ? have.filter((r) => r !== item.id) : [...have, item.id]);
     },
     refall: (item) => {
       let r = null;
@@ -72,7 +72,7 @@ export function mediaMenu({ app, items, picked, slotOf, say, warn, redraw, refre
     sameTags: (item) => showTags(item.tags || []),
   };
   for (const [key, label] of PICTURES) {
-    run[key] = (item) => { p.setScene(p.selected.id, key, picked()[key] === item.id ? (key === "source_image" ? "" : null) : item.id); redraw(); };
+    run[key] = (item) => { p.setScene(picked().id, key, picked()[key] === item.id ? (key === "source_image" ? "" : null) : item.id); redraw(); };
     run[`${key}:all`] = (item) => {
       let r = null;
       p.edit((pr) => { r = useForAll(pr, key, item.id); return true; });

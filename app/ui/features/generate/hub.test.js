@@ -15,7 +15,7 @@ const rig = (phase, extra = {}, api = {}) => {
     waitForTerminal: () => Object.assign(Promise.resolve("done"), { cancel() {} }), ...extra };
   const project = { project: doc, get scenes() { return doc.scenes; }, selected: null,
     edit: (fn) => fn(doc), addMade: (fn) => fn(doc), addMadeTo: async (_id, fn) => fn(doc), pref: (k, d) => ((doc.editor_settings || {})[k] ?? d) };
-  const app = { dom: createDom(), project, selection: { ids: [] }, lastRun: { n: 0 }, runner: {}, pipeline: { slots: () => [{ id: "s", roles: [{ at: "generation.seed", input: "seed" }], inputs: {} }] }, generate: g, api: { newTasteGeneration: () => Promise.resolve({}), ...api }, on: () => () => {} };
+  const app = { dom: createDom(), project, selection: { ids: [], pick(id) { this.ids = [id]; } }, lastRun: { n: 0 }, runner: {}, pipeline: { slots: () => [{ id: "s", roles: [{ at: "generation.seed", input: "seed" }], inputs: {} }] }, generate: g, api: { newTasteGeneration: () => Promise.resolve({}), ...api }, on: () => () => {} };
   const host = document.createElement("div");
   hub.setup({ host, app });
   return { handlers, doc, host, app };
@@ -819,4 +819,13 @@ test("Quick A/B of several scenes names each one, plays one sound and puts back 
   same = true; app.selection.ids = ["a"]; app.generate.run.state.phase = "done"; app.generate.run.state.promptId = "p2";
   await app.runner.quickAB();
   assert.match(document.body.textContent, /the very same video/);
+});
+
+test("a run started with nothing picked picks Scene 1, and one with a pick keeps it", async () => {
+  const { app } = rig("idle", { generate: async () => true });
+  await app.runner.units(["a"], 1);
+  assert.deepEqual(app.selection.ids, ["a"]);
+  app.selection.ids = ["b"];
+  await app.runner.units(["a"], 1);
+  assert.deepEqual(app.selection.ids, ["b"]);
 });
