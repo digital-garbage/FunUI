@@ -7,6 +7,7 @@ import { foldMemory } from "../../shell/folds.js";
 import { bin } from "../../shell/bin.js";
 import { projectRows, homed } from "./project.js";
 import { gridOf, learnGrid, makesPictures } from "../../shell/frame_grid.js";
+import { shownClip } from "../../shell/selection.js";
 
 export default {
   id: "inspector",
@@ -21,8 +22,10 @@ export default {
       onChange: (v) => { tab = v; draw(true); } });
     host.append(tabs.node, body.node);
 
+    // The Scene tab shows the clip picked on the timeline, and none while nothing is picked there.
+    const shown = () => (!app.selection ? p.selected : shownClip(app) ? p.selected : null);
     const titled = () => {
-      const sc = p.selected;
+      const sc = shown();
       if (tab === "project" || !sc) return app.title && app.title("inspector", tab === "project" ? "Project" : "Scene");
       const unit = p.scenes.filter((s) => genUnitId(s) === genUnitId(sc));
       app.title && app.title("inspector", `Scene · ${sceneNo(p.project, sc.id)}${unit.length > 1 ? ` · cut ${unit.indexOf(sc) + 1}/${unit.length}` : ""}`);
@@ -37,20 +40,25 @@ export default {
     // between its mouse-down and mouse-up dropped the click; the change it makes redraws afterwards anyway.
     body.node.addEventListener("focusout", (e) => { if (!(e.relatedTarget && body.node.contains(e.relatedTarget))) setTimeout(() => { if (!typing()) draw(); }); });
     function draw(force) {      // not on every keystroke: that would rebuild the box being typed in
-      const sc = p.selected, open = p.project, slots = app.pipeline && (app.pipeline.view || app.pipeline.slots)();
+      const sc = shown(), open = p.project, slots = app.pipeline && (app.pipeline.view || app.pipeline.slots)();
       learnGrid(app.api, slots).then((learned) => { if (learned) draw(true); });      // the length arrows follow the model's frame grid once its node is described
-      const next = `${tab}|${open && open.id}|${p.selectedId}|${JSON.stringify(gridOf(slots))}|${makesPictures(slots)}|${((fitSlot(slots) || {}).inputs || {}).fit}|${((fitSlot(slots) || {}).inputs || {}).align}|${Object.keys((app.pipeline && app.pipeline.skipped && app.pipeline.skipped()) || {}).join()}|${tab === "project" && open ? [typing() ? shownWords : (shownWords = words(open)), (open.editor_settings || {}).shot_numbers, open.num_frames_per_scene, open.frame_rate, JSON.stringify(open.video || {}), JSON.stringify(open.video_input || {}), open.video_input_from, open.postfix_enabled !== false, JSON.stringify(homed(app)), open.export_size_from, open.width, open.height, open.resolution_basis, open.scenes.map((s) => s.frames_mode === "custom"), Object.keys(open.scene_renders || {}), open.scenes.length] : ""}|${tab === "scene" && sc && open ? [effFrames(sc, open), effFps(sc, open), p.scenes.indexOf(sc), sc.frames_mode, sc.fps_mode, p.scenes.length, sc.source_image, sc.first_frame, sc.last_frame, JSON.stringify(sc.guide_frames || []), (sc.references || []).join(), JSON.stringify(open.fixed_references || {}), sc.source_in, sc.source_dur, JSON.stringify(sc.video_input || {}), JSON.stringify(open.video_input || {}), open.video_input_from, sc.removed_from_plan, (sc.source || {}).type, sc.excluded, typeof sc.anchor, typing() ? shownText : (shownText = JSON.stringify([sc.text, sc.anchor])), ((open.scene_renders || {})[sc.id] || {}).durationSec, Boolean(((open.scene_renders || {})[sc.id] || {}).media), bin.version, ...sections.map((s) => { try { return s.key(sc, open); } catch { return ""; } })] : ""}`;
+      const next = `${tab}|${open && open.id}|${sc && sc.id}|${JSON.stringify(gridOf(slots))}|${makesPictures(slots)}|${((fitSlot(slots) || {}).inputs || {}).fit}|${((fitSlot(slots) || {}).inputs || {}).align}|${Object.keys((app.pipeline && app.pipeline.skipped && app.pipeline.skipped()) || {}).join()}|${tab === "project" && open ? [typing() ? shownWords : (shownWords = words(open)), (open.editor_settings || {}).shot_numbers, open.num_frames_per_scene, open.frame_rate, JSON.stringify(open.video || {}), JSON.stringify(open.video_input || {}), open.video_input_from, open.postfix_enabled !== false, JSON.stringify(homed(app)), open.export_size_from, open.width, open.height, open.resolution_basis, open.scenes.map((s) => s.frames_mode === "custom"), Object.keys(open.scene_renders || {}), open.scenes.length] : ""}|${tab === "scene" && sc && open ? [effFrames(sc, open), effFps(sc, open), p.scenes.indexOf(sc), sc.frames_mode, sc.fps_mode, p.scenes.length, sc.source_image, sc.first_frame, sc.last_frame, JSON.stringify(sc.guide_frames || []), (sc.references || []).join(), JSON.stringify(open.fixed_references || {}), sc.source_in, sc.source_dur, JSON.stringify(sc.video_input || {}), JSON.stringify(open.video_input || {}), open.video_input_from, sc.removed_from_plan, (sc.source || {}).type, sc.excluded, typeof sc.anchor, typing() ? shownText : (shownText = JSON.stringify([sc.text, sc.anchor])), ((open.scene_renders || {})[sc.id] || {}).durationSec, Boolean(((open.scene_renders || {})[sc.id] || {}).media), bin.version, ...sections.map((s) => { try { return s.key(sc, open); } catch { return ""; } })] : ""}`;
       titled();
       if (!force && next === key) return;
       key = next;
-      body.set((tab === "scene" ? [...sceneRows(p, app), ...(p.selected ? sections.flatMap((s) => { try { return s.rows(p.selected, p.project); } catch (err) { console.error(err); return []; } }) : [])] : projectRows(p, slots, app.api, app))); 
+      body.set(tab !== "scene" ? projectRows(p, slots, app.api, app) : !sc && p.selected ? [c.emptyState.default({ icon: "film", title: "No clip picked", hint: "Click a clip on the timeline to see its settings." })]
+        : [...sceneRows(p, app), ...(sc ? sections.flatMap((s) => { try { return s.rows(sc, p.project); } catch (err) { console.error(err); return []; } }) : [])]);
     }
     draw(true);
     const offSlots = app.pipeline && app.pipeline.subscribe ? app.pipeline.subscribe(() => draw(true)) : null;     // the pipeline arrives after the project
     const offApp = app.on((what) => {
-      if (what === "tour.start" && tab !== "scene") { tab = "scene"; tabs.setValue("scene"); return draw(true); }          // the tour begins at the scene's Prompt box
+      if (what === "tour.start") {                                      // the tour begins at the scene's Prompt box, so a clip is picked for it
+        if (app.selection && p.selected && !shown()) app.selection.pick(p.selectedId);
+        if (tab !== "scene") { tab = "scene"; tabs.setValue("scene"); return draw(true); }
+      }          // the tour begins at the scene's Prompt box
       draw(what === "open" || what === "step");
     });
-    return () => { offApp(); if (offSlots) offSlots(); };
+    const offSel = app.selection && app.selection.on ? app.selection.on(() => draw()) : null;                      // picking and unpicking on the timeline
+    return () => { offApp(); if (offSlots) offSlots(); if (offSel) offSel(); };
   },
 };

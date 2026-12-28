@@ -1,5 +1,6 @@
 // Takes: "Takes ×N" makes the picked scene N times with only the seed changing; the Scene tab steps through them.
 // Rate each as it is on the clip: taste learns from the comparison, the best stays.
+import { shownClip } from "../../shell/selection.js";
 import { composer as c } from "../../composer/composer.js";
 import { genUnitId, isGenerative } from "../../shell/scenes.js";
 import { fold } from "../inspector/fold.js";
@@ -17,7 +18,7 @@ export default {
     const p = app.project;
     const many = c.button.sm({ label: "Takes ×N", tone: "ghost", title: "Generate this many variations of the same prompt with different seeds",
       onClick: async () => {
-        const sc = p.selected;
+        const sc = shownClip(app);
         if (!sc || !isGenerative(sc)) return c.toast.warn({ text: "Pick a generated scene first." });
         const n = await c.modal.choice({ title: "How many takes?", subtitle: `Of “${(sc.text || "").trim().split("\n")[0].slice(0, 60) || "the picked scene, which has no prompt yet"}”`, items: COUNTS.map((k) => ({ id: String(k), label: `${k} takes`, hint: k > 4 ? "Takes a while." : "" })) }).result;
         if (n) app.runner.units([genUnitId(sc)], Number(n));

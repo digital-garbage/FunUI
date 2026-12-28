@@ -175,7 +175,7 @@ export function forgetGone(p, gone) {
 /** The finished videos of the picked clips, one for each generation unit: what a clip tool's button works on. */
 export function pickedRenders(project, sel) {
   const found = new Map();
-  for (const id of (sel.ids || []).length ? sel.ids : [sel.focus]) {
+  for (const id of sel.ids || []) {
     const sc = project && project.scenes.find((s) => s.id === id);
     const root = sc && isGenerative(sc) ? unitRoot(project, genUnitId(sc)) : null;
     const r = root && (project.scene_renders || {})[root.id];

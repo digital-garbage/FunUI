@@ -1,4 +1,5 @@
 // The media bin: files brought in (reference images, clips), kept apart from what runs produce.
+import { shownClip } from "../../shell/selection.js";
 import { composer as c } from "../../composer/composer.js";
 import { learn } from "../../shell/bin.js";
 import { referenceNumbers, sceneReferences } from "../../shell/reference_wiring.js";
@@ -38,7 +39,7 @@ export default {
     let selecting = false;
     const chosen = new Set();
     const peek = (it) => { const item = items.find((m) => m.id === it.id); if (!item) return; app.mediaPeek.item = item; app.say("media.peek"); };       // a click looks at it on the monitor
-    const picked = () => p.selected && ownerOf(p.project, p.selected);        // a cut's pictures are the whole uncut scene's
+    const picked = () => { const s = !app.selection || shownClip(app) ? p.selected : null; return s && ownerOf(p.project, s); };       // the clip picked on the timeline; a cut's pictures are the whole uncut scene's
     const inform = (text) => c.toast.info({ text });
     /** The slot number this picture holds in the selected scene, and whether it is pinned there: null when it is not one of its references. */
     const slotOf = (id) => {

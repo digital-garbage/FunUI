@@ -272,6 +272,7 @@ export default {
       const renderOf = (u) => { const h = headOf(u), r = h && (p.project.scene_renders || {})[h.id]; return r && r.media ? { media: r.media, render: r, seed: r.seed, scene: h.id } : null; };
       const picked = unitsOf(pickedScenes()), before = new Map(picked.map((u) => [u, renderOf(u)]));
       const units = picked.filter((u) => Number.isInteger((before.get(u) || {}).seed));
+      if (!picked.length) { tell("Quick A/B: pick a clip on the timeline first."); return; }
       if (!units.length) { tell("Quick A/B needs a clip to compare with, and the seed it was made with: generate the scene once first."); return; }
       const pid = p.project.id;
       // The finished prompt of the clip too, while its text is unchanged: expanding it again may draw other variants, and then not only the enhancements differ.
@@ -325,7 +326,7 @@ export default {
         return { error: end === g.CANCELLED ? "The preview was stopped." : e && e.message ? `The preview failed${e.module ? ` in ${modName(e.module)}` : ""}: ${e.message}` : "The preview finished without a result." };
       } finally { busy = false; draw(); }
     };
-    const pickedScenes = () => { const ids = new Set(app.selection.ids); const hit = p.scenes.filter((s) => ids.has(s.id)); return hit.length ? hit : p.selected ? [p.selected] : []; };       // every picked clip, else the one in focus
+    const pickedScenes = () => { const ids = new Set(app.selection.ids); const hit = p.scenes.filter((s) => ids.has(s.id)); return hit; };       // every clip picked on the timeline
     /** What is made of these scenes, in the order the timeline plays them: a scene can go on from the clip before it only when that one is made first. */
     const unitsOf = (scenes) => { const ids = new Set(scenes.map((s) => s.id)); return [...new Set(orderedScenes(p.project || {}).filter((s) => ids.has(s.id)).map(genUnitId))]; };
 
@@ -429,7 +430,7 @@ export default {
     const offApp = app.on((what) => { sayAside(); if (what === "generate.scene" && p.selected) runUnits(unitsOf([p.selected]));
       else if (what === "generate.selected" && pickedScenes().length) runUnits(unitsOf(pickedScenes())); else draw(); });
     const offers = [offer(app, { id: "generate-all", hint: "Makes every scene of the timeline.", label: "Generate", icon: "play", run: () => { if (p.project) runUnits(unitsOf(p.scenes)); } }),
-      offer(app, { id: "generate-selected", hint: "Makes only the picked scenes.", label: "Generate selected", icon: "playOne", run: () => { if (pickedScenes().length) runUnits(unitsOf(pickedScenes())); } })];
+      offer(app, { id: "generate-selected", hint: "Makes only the picked scenes.", label: "Generate selected", icon: "playOne", when: () => pickedScenes().length > 0, run: () => { if (pickedScenes().length) runUnits(unitsOf(pickedScenes())); } })];
     return () => { clearInterval(toolTimer); offRun(); offJobs(); offApp(); offers.forEach((f) => f()); };
   },
 };
