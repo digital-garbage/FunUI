@@ -38,8 +38,8 @@ test("what a clip has now, in the units of the list", () => {
   assert.equal(effectNow({}, "blur"), null);
 });
 
-test("a transition needs a playing clip after it: on the last one it is not shown", () => {
-  const p = { scenes: [{ id: "a", video_transition: "fade" }, { id: "b", video_transition: "fade" }, { id: "c", excluded: true }] };
-  assert.deepEqual(p.scenes.map((s) => hasNext(p, s)), [true, false, false]);
-  assert.deepEqual([tags(p.scenes[0], p), tags(p.scenes[1], p)], [["→ fade"], []]);
+test("a transition needs a playing clip after it: on the last one or before a pause, it is not shown", () => {
+  const p = { video_clips: [{ id: "a", start_sec: 0, dur_sec: 2, video_transition: "fade" }, { id: "b", start_sec: 2, dur_sec: 2, video_transition: "fade" }, { id: "c", start_sec: 5, dur_sec: 1 }] };
+  assert.deepEqual(p.video_clips.map((s) => hasNext(p, s)), [true, false, false]);
+  assert.deepEqual([tags(p.video_clips[0], p), tags(p.video_clips[1], p)], [["→ fade"], []]);
 });

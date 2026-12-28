@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { setupDom, teardownDom } from "../../composer/tests/_dom.js";
 import { _resetNotices } from "../../composer/elements/notice.js";
 import { createDom } from "../../shell/dom.js";
-import { split } from "../../shell/edits.js";
+import { split } from "../../shell/clips.js";
 import { stepTake } from "../../shell/takes.js";
 
 let hub;
@@ -93,10 +93,11 @@ function always(doc) {
 test("Always upscales a finished render, not a clip that was split or a take stepped back to", async () => {
   const file = (filename) => ({ filename, subfolder: "", type: "temp" });
   const doc = { id: "P", frame_rate: 24, num_frames_per_scene: 97, editor_settings: { upscaleMode: "always", upscaleModel: "m" }, scenes: [{ id: "a", text: "x" }],
-    scene_renders: { a: { media: file("t2.mp4"), promptId: "p2" } }, scene_variants: { a: [{ media: file("t1.mp4"), promptId: "p1" }, { media: file("t2.mp4"), promptId: "p2" }] } };
+    scene_renders: { a: { media: file("t2.mp4"), promptId: "p2" } }, scene_variants: { a: [{ media: file("t1.mp4"), promptId: "p1" }, { media: file("t2.mp4"), promptId: "p2" }] },
+    video_clips: [{ id: "v", scene_id: "a", media: file("t2.mp4"), promptId: "p2", start_sec: 0, dur_sec: 4, in_sec: 0, file_sec: 4 }] };
   const { asked, change } = always(doc);
   await change();
-  split(doc, "a", 49, { step: 8, base: 1 });
+  assert.ok(split(doc, "v", 2));
   await change();
   stepTake(doc, doc.scenes[0], -1);
   await change();

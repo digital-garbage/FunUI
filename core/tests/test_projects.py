@@ -279,9 +279,9 @@ def test_a_downloaded_project_imports_back_as_a_new_one(server):
 
 def test_importing_a_damaged_project_says_what_was_left_out(server):
     status, imported = _request(server, "POST", "/fun/api/projects/import",
-                                {"name": "Hurt", "timeline_order": "abc", "scenes": [{"text": "one", "references": {"a": 5}}, {"text": "two"}]})
+                                {"name": "Hurt", "overlay_tracks": "abc", "scenes": [{"text": "one", "references": {"a": 5}}, {"text": "two"}]})
     assert status == 200
-    assert imported["unread"] == ["timeline_order", "scene 1 references"]
+    assert imported["unread"] == ["overlay_tracks", "scene 1 references"]
     assert [s["text"] for s in imported["scenes"]] == ["one", "two"]
 
 
@@ -561,30 +561,34 @@ def test_a_v4_project_comes_back_whole():
     # settings of v4 that nothing in the app reads, the Story (derived from the scenes now), and removed scenes, which leave nothing behind
     unread = {"global_prompt", "scene_ghosts", "created_at", "seed", "max_scenes", "intro_transition", "negative_prompt", "conditioning_slot", "sampler_slot",
               "generation_mode", "studio_inputs", "sampler_inputs", "h3_references", "refinement_key", "keep_original_audio", "guide_settings",
-              "continuity_settings", "generation_meta"}
+              "continuity_settings", "generation_meta", "timeline_order", "timeline_manually_ordered"}
     unread_scene = {"transition_to_next", "width", "height", "guides", "scene_archive"}
     raw = _v4()
     back = projects.Project.from_dict(raw).to_dict()
     gone = {k for k in raw if k not in back}
     assert gone <= unread, gone - unread
     for key in raw:
-        if key in gone or key in ("id", "updated_at", "scenes", "editor_settings"):
+        if key in gone or key in ("id", "updated_at", "scenes", "editor_settings", "scene_renders"):
             continue
         assert back[key] == raw[key], key
     assert back["editor_settings"] == raw["editor_settings"]
-    for mine, theirs in zip(back["scenes"], raw["scenes"]):
-        for key, want in theirs.items():
-            if key == "source":
-                want = {k: want.get(k) for k in ("type", "media_ref")}
-            elif key in unread_scene:
-                continue
-            assert mine[key] == want, (theirs["id"], key)
+    [scene], theirs = back["scenes"], raw["scenes"][0]              # its two cuts are one scene; what was done to them is on their videos
+    for key, want in theirs.items():
+        if key == "source":
+            want = {k: want.get(k) for k in ("type", "media_ref")}
+        elif key in unread_scene or key in projects.scene_videos.CLIP_FIELDS or key in ("frames", "frames_mode"):
+            continue
+        assert scene[key] == want, key
+    [video] = back["video_clips"]                                    # the second cut had no video
+    assert (video["scene_id"], video["media"], video["start_sec"], video["in_sec"]) == ("s1abc", raw["scene_renders"]["s1abc"]["media"], 97 / 25, 1.25)
+    assert all(video[key] == theirs[key] for key in ("effects", "video_transition", "transition_frames", "audio_volume", "excluded"))
+    assert projects.Project.from_dict(back).to_dict()["video_clips"] == back["video_clips"]
 
 
 def test_a_clients_own_scene_ids_are_kept_so_renders_still_point_at_their_scenes():
     back = projects.Project.from_dict(_v4())
-    assert [s.id for s in back.scenes] == ["s1abc", "s2xyz"]
-    assert set(back.scene_renders) == {"s1abc"} and back.timeline_order == ["s2xyz", "s1abc"]
+    assert [s.id for s in back.scenes] == ["s1abc"] == list(back.scene_renders)
+    assert back.video_clips[0]["scene_id"] == "s1abc"
 
 
 def test_a_scene_id_that_could_be_a_path_is_replaced():
@@ -595,33 +599,31 @@ def test_a_scene_id_that_could_be_a_path_is_replaced():
 
 def test_timeline_fields_are_checked_not_trusted():
     s = projects.Scene.from_dict({
-        "audio_volume": "loud", "frames": -3, "fps": 0, "frames_mode": "sideways", "source_in": -1,
-        "source_dur": float("nan"), "gap_after_sec": True, "transition_frames": 1.5e9,
-        "effects": {"blur": 0.2, "x" * 99: 1, "nested": {"a": 1}, "ok": "fill"},
-        "source": {"type": "nope", "media_ref": ["x"]},
-        "gen_unit_id": "../x", "excluded": "yes"})
-    assert (s.audio_volume, s.frames, s.fps, s.frames_mode) == (1.0, None, None, "project")
-    assert (s.source_in, s.source_dur, s.gap_after_sec, s.transition_frames) == (0.0, None, 0.0, None)
-    assert s.effects == {"blur": 0.2, "ok": "fill"}
-    assert s.source == {"type": "carry", "media_ref": None}
-    assert s.gen_unit_id is None and s.excluded is False
-
-
-def test_a_reused_copy_stays_reused_through_a_save():
-    """Copies made by the removed Auto Montage carry `reused`; losing the flag on save would let Generate remake them."""
-    s = projects.Scene.from_dict({"id": "p1", "gen_unit_id": "p1", "reused": True})
-    assert s.reused is True and projects.Scene.from_dict(__import__("dataclasses").asdict(s)).reused is True
-    assert projects.Scene.from_dict({"id": "x", "reused": "yes"}).reused is False
+        "frames": -3, "fps": 0, "frames_mode": "sideways", "source": {"type": "nope", "media_ref": ["x"]}, "excluded": "yes"})
+    assert (s.frames, s.fps, s.frames_mode) == (None, None, "project")
+    assert s.source == {"type": "carry", "media_ref": None} and s.excluded is False
+    render = {"filename": "a.mp4"}
+    bad = {"id": "../x", "scene_id": 5, "start_sec": -1, "in_sec": float("nan"), "dur_sec": 2, "media": render, "audio_volume": "loud", "transition_frames": 1.5e9,
+           "file_sec": True, "fps": 0, "excluded": "yes", "effects": {"blur": 0.2, "x" * 99: 1, "nested": {"a": 1}, "ok": "fill"}, "later": 7}
+    nothing = [{"id": "n", "dur_sec": 2}, {"id": "z", "dur_sec": 0, "media": render}, {"id": "i", "dur_sec": float("inf"), "media": render}, {"id": "m", "dur_sec": 1, "media": {"filename": 3}}, "x", None]
+    raw = {"video_clips": [bad, {"id": "a", "dur_sec": 1, "media_ref": "m"}, {"id": "a", "dur_sec": 1, "media_ref": "m"}, *nothing]}
+    project = projects.Project.from_dict(raw)
+    v, a, b = project.video_clips
+    assert projects.is_token(v["id"]) and v["scene_id"] is None and (v["start_sec"], v["in_sec"], v["dur_sec"]) == (0.0, 0.0, 2)
+    assert (v["audio_volume"], v["transition_frames"], v["file_sec"], v["fps"], v["excluded"]) == (1.0, None, None, None, False)
+    assert v["effects"] == {"blur": 0.2, "ok": "fill"} and v["later"] == 7, "what a newer version wrote is kept"
+    assert a["id"] == "a" != b["id"], "two videos never share an id"
+    assert projects.lost(raw, project) == ["6 of 9 videos"]
 
 
 def test_free_form_project_fields_must_be_the_right_shape_and_size(monkeypatch):
     monkeypatch.setattr(projects, "MAX_BLOB", 4096)
     p = projects.Project.from_dict({
         "audio_tracks": [{"id": "a"}, "x", 3], "overlay_tracks": "nope", "models": [1],
-        "scene_renders": {"s": "x" * 5000}, "timeline_order": ["a", "../b", 4],
+        "scene_renders": {"s": "x" * 5000}, "video_clips": "nope",
         "num_frames_per_scene": 0, "width": "wide", "references": ["m1", "", 7]})
     assert p.audio_tracks == [{"id": "a"}] and p.overlay_tracks == []
-    assert p.models == {"slots": []} and p.scene_renders == {} and p.timeline_order == ["a"]
+    assert p.models == {"slots": []} and p.scene_renders == {} and p.video_clips == []
     assert (p.num_frames_per_scene, p.width, p.references) == (97, 768, ["m1"])
 
 
@@ -692,9 +694,9 @@ def test_a_pinned_source_image_survives_a_round_trip_and_a_bad_one_is_dropped():
 
 def test_a_scene_source_type_that_no_longer_exists_opens_as_carry():
     from core import projects
-    for old in ("image", "empty", "generated_frame", "mixed", "anchor_guide", "nonsense"):
+    for old in ("image", "empty", "generated_frame", "mixed", "anchor_guide", "video", "nonsense"):
         assert projects._clean_source({"type": old})["type"] == "carry"
-    for kept in ("carry", "video", "v2v"):
+    for kept in ("carry", "v2v"):
         assert projects._clean_source({"type": kept})["type"] == kept
 
 
@@ -732,8 +734,7 @@ def test_a_saved_separated_audio_track_keeps_its_position_and_source_when_detach
          "pinned_in_sec": 2, "pinned_dur": 3, "full_dur": 5, "offset_sec": 1},
     ]})
     assert p.audio_tracks == [{"id": "track", "kind": "detached", "start_sec": 4, "pinned_bin_ref": "b" * 12,
-                              "source_in_sec": 2, "source_dur": 3, "source_end_sec": 7}]
-    assert not p.scenes[0].audio_separated and p.scenes[0].audio_volume == 0
+                              "source_in_sec": 2, "source_dur": 3, "source_end_sec": 7, "pinned_media": None}]
     assert projects.Project.from_dict(p.to_dict()).audio_tracks == p.audio_tracks
 
 
@@ -769,7 +770,7 @@ def test_a_value_replaced_by_a_default_and_a_second_damage_both_leave_a_copy(tmp
     projects.get(made.id)
     projects.get(made.id)
     assert copies() == [f"{made.id}.json.bad"], "the same file is copied once"
-    scene = dict(whole["scenes"][0] if whole["scenes"] else {"id": "s1"}, audio_volume="loud")
+    scene = dict(whole["scenes"][0] if whole["scenes"] else {"id": "s1"}, references="loud")
     path.write_text(json.dumps(dict(whole, scenes=[scene])))
     projects.get(made.id)
     assert copies() == [f"{made.id}.json.bad", f"{made.id}.json.bad2"]

@@ -3,7 +3,7 @@
 import { MAX_REFERENCES, referenceNumbers, sceneReferences, wireReferences } from "../../shell/reference_wiring.js";
 import { kinds } from "../../shell/bin.js";
 import { NOT_RATED, RATING_PREFIX, nameOf } from "../rating/choices.js";
-import { anchorOf, DRIVEN, MAX_GUIDES, orderedScenes } from "../../shell/scenes.js";
+import { anchorOf, DRIVEN, MAX_GUIDES } from "../../shell/scenes.js";
 import { activeVideoInput, videoInputJson } from "../../shell/video_input.js";
 
 const TIMED_LINE = /^\s*&\s*((?:\d+:\d{1,2}(?:\.\d+)?|\d+(?:\.\d+)?\s*s?)\s*:\s*\S.*)$/;      // "&" marks it: no prompt line is ever taken for a time
@@ -28,7 +28,7 @@ export function splitTimed(text) {
 
 export const rolesAt = (slots, at) => (slots || []).flatMap((s) => (s.roles || []).filter((r) => r.at === at).map((role) => ({ slot: s, role })));
 
-/** `frames`: how long this unit is (its clips together); a fresh `seed` per call so a re-roll is a different result (`seed: null` keeps the node's own);
+/** `frames`: how long this scene's video is; a fresh `seed` per call so a re-roll is a different result (`seed: null` keeps the node's own);
  *  `words`: the finished prompt of an earlier run, sent again as it was instead of expanding the text (a shortcut would draw other words). */
 export async function buildInputs({ project, scene, slots, expand, frames, words, hooks = [], prefix = [], seed = () => Math.floor(Math.random() * 2 ** 31) }) {
   const raw = {};
@@ -100,7 +100,7 @@ export async function buildInputs({ project, scene, slots, expand, frames, words
     // "Pass the rating": the scene's own rating when it is run again (how its last answer was received), else the scene right before when that was rated,
     const on = (name) => ((raw[e.id] || {})[name] ?? (e.inputs || {})[name]) === true;
     if (on("pass_rating") && on("to_chat")) {          // the rating belongs to the conversation: without it nothing is sent
-      const all = orderedScenes(project), at = all.findIndex((s) => s.id === scene.id), rated = scene.rating ? scene : (all[at - 1] && all[at - 1].rating ? all[at - 1] : null);      // else only the scene right before: its answer is the one the rating goes after
+      const all = project.scenes, at = all.findIndex((s) => s.id === scene.id), rated = scene.rating ? scene : (all[at - 1] && all[at - 1].rating ? all[at - 1] : null);      // else only the scene right before: its answer is the one the rating goes after
       const prefix = String((raw[e.id] || {}).rating_prefix ?? (e.inputs || {}).rating_prefix ?? "").trim() || RATING_PREFIX;
       put(e, "rating_scene", rated ? String(rated.id) : "");
       put(e, "rating_line", rated ? (nameOf(rated.rating) ? `${prefix} ${nameOf(rated.rating)}` : NOT_RATED) : "");

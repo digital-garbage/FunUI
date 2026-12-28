@@ -1,7 +1,8 @@
 // The monitor and its transport: plays the cut, clip after clip, wherever the playhead is. The playhead is the one
 // clock: playing moves it, seeking (scrubber, ruler, picking a clip) moves it, and the picture follows it.
 import { composer as c } from "../../composer/composer.js";
-import { segments, totalSeconds, isVideoClip, isPicture } from "../../shell/scenes.js";
+import { isPicture, plan } from "../../shell/scenes.js";
+import { clipAt, clipById, totalSeconds } from "../../shell/clips.js";
 import { viewUrl } from "../../shell/run.js";
 import { bin, names } from "../../shell/bin.js";
 import { binFile, binVideo, wantCopy } from "../../shell/binvideo.js";
@@ -20,32 +21,31 @@ export function resumeAt(video) {
   return { time, playing: atEnd || !video.paused };
 }
 
-/** Where a clip's picture comes from: {url, from} (`from` = seconds into the file), or null when there is none yet.
- *  A generated clip is played from its whole render, with the clip's window as the start and the end: nothing is encoded for it and a
+/** Where a video's picture comes from: {url, from} (`from` = seconds into the file), or null when it has no file.
+ *  A generated one is played from its whole render, with the clip's window as the start and the end: nothing is encoded for it and a
  *  trim or a split asks for no new file. The server moves the file's index to the front first, or a browser could not seek in it. */
-export function sourceOf(sc, open, dur) {
-  if (isVideoClip(sc) && sc.source && sc.source.media_ref && sc.effects && sc.effects.reverse) {          // a browser cannot play backwards: the server cuts and turns it
-    const q = new URLSearchParams({ bin: sc.source.media_ref, src_in: String(sc.source_in || 0), dur: String(dur) });
-    return { url: `/fun/api/m/render/projects/${encodeURIComponent(open.id)}/preview-segment/${encodeURIComponent(sc.id)}?${q}`, from: 0 };
-  }
-  if (isVideoClip(sc)) return sc.source && sc.source.media_ref ? { url: binVideo(sc.source.media_ref), from: sc.source_in || 0 } : null;
-  const r = (open.scene_renders || {})[sc.id];
-  if (!(r && r.media)) return null;
+export function sourceOf(k, open) {
+  const turned = (q) => {          // a browser cannot play backwards: the server cuts and turns it
+    for (const [key, v] of [["src_in", k.in_sec || 0], ["dur", k.dur_sec]]) q.set(key, String(v));
+    return { url: `/fun/api/m/render/projects/${encodeURIComponent(open.id)}/preview-segment/${encodeURIComponent(k.id)}?${q}`, from: 0 };
+  };
+  const reverse = Boolean(k.effects && k.effects.reverse), m = k.media;
+  if (k.media_ref) return reverse ? turned(new URLSearchParams({ bin: k.media_ref })) : { url: binVideo(k.media_ref), from: k.in_sec || 0 };
+  if (!m) return null;
   // `v` names the run that made the file: a file name alone can come to mean another video (an emptied folder starts numbering again),
   // and an address that did not change is neither loaded again by the player nor asked for again by the browser.
-  if (isPicture(r.media.filename)) return { url: viewUrl(r.media) + (r.promptId ? `&v=${encodeURIComponent(r.promptId)}` : ""), from: 0, picture: true };          // a picture file is shown as it is, never cut as a clip
-  const q = new URLSearchParams({ filename: r.media.filename || "", subfolder: r.media.subfolder || "", type: r.media.type || "output" });
-  if (r.promptId) q.set("v", r.promptId);
-  if (!(sc.effects && sc.effects.reverse)) { q.set("play", "1"); return { url: `/fun/api/m/render/result?${q}`, from: (r.inSec || 0) + (sc.source_in || 0) }; }
-  for (const [k, v] of [["render_in", r.inSec || 0], ["src_in", sc.source_in || 0], ["dur", dur]]) q.set(k, String(v));
-  return { url: `/fun/api/m/render/projects/${encodeURIComponent(open.id)}/preview-segment/${encodeURIComponent(sc.id)}?${q}`, from: 0 };
+  if (isPicture(m.filename)) return { url: viewUrl(m) + (k.promptId ? `&v=${encodeURIComponent(k.promptId)}` : ""), from: 0, picture: true };          // a picture file is shown as it is, never cut as a clip
+  const q = new URLSearchParams({ filename: m.filename || "", subfolder: m.subfolder || "", type: m.type || "output" });
+  if (k.promptId) q.set("v", k.promptId);
+  if (reverse) return turned(q);
+  q.set("play", "1");
+  return { url: `/fun/api/m/render/result?${q}`, from: k.in_sec || 0 };
 }
 
-/** The clip on screen at `t`: a clip owns [start, end), and at the very end of the cut the last one keeps its final frame. */
+/** The video on screen at `t` -> { id, clip, start, dur }, or null in a pause. */
 export function segmentAt(open, t) {
-  const all = segments(open).filter((s) => s.kind === "scene");
-  return all.find((s) => t >= s.start - 1e-6 && t < s.start + s.dur - 1e-6)
-    || (t > 0 && t >= totalSeconds(open) - 1e-6 ? all.find((s) => Math.abs(s.start + s.dur - t) < 1e-3) : null) || null;
+  const k = clipAt(open, t);
+  return k && { id: k.id, clip: k, start: k.start_sec, dur: k.dur_sec };
 }
 
 /** Why the server refuses this clip for good ("" when it does not, or cannot be asked). */
@@ -79,7 +79,7 @@ export default {
     } });
     /** A bin video this browser cannot show plays from a copy the app makes. -> whether that is on its way now. */
     function asCopy() {
-      const sc = seg && seg.scene, id = sc && isVideoClip(sc) && sc.source ? sc.source.media_ref : "";
+      const id = (seg && seg.clip.media_ref) || "";
       if (!id || shown !== binFile(id) || !wantCopy(id)) return false;
       shown = ""; sync();
       retryButton.setLabel("Preparing preview…"); retryButton.node.hidden = false;
@@ -88,7 +88,7 @@ export default {
     const retryButton = c.button.sm({ label: "Retry preview", onClick: () => { retry = { key: "", n: 0 }; retryButton.node.hidden = true; shown = ""; sync(); } });
     retryButton.node.hidden = true;
     const empty = c.emptyState.default({ icon: "clapper", title: "No video yet", hint: "Generate a video or add it from Media bin" });
-    const lost = c.emptyState.default({ icon: "clapper", title: "This clip's file was deleted", hint: "Remove the clip, or put another file from the Media bin in its place" });
+    const lost = c.emptyState.default({ icon: "clapper", title: "This clip's file was deleted", hint: "Remove it from Video 1, or put another file from the Media bin in its place" });
     lost.node.hidden = true;
     const scrub = c.slider.sm({ label: "Playback position", min: 0, max: 1, step: 0.01, onChange: (v) => { if (live) { const lv = video(); if (lv) lv.currentTime = v; } else head.set(v); } });
     const stop = c.iconButton.toolbar({ icon: "stop", label: "Stop", onClick: () => { pause(); if (live) { const lv = video(); if (lv) lv.currentTime = 0; liveTick(); } else head.set(0); } });
@@ -105,9 +105,9 @@ export default {
     const total = () => (open() ? totalSeconds(open()) : 0);
 
     function show(next) {
-      const ref = next && isVideoClip(next.scene) && next.scene.source ? next.scene.source.media_ref : "";
+      const ref = (next && next.clip.media_ref) || "";
       const gone = Boolean(ref) && bin.version > 0 && !names.has(ref);       // the browser may still hold the deleted file: it is not played on
-      const src = next && !gone ? sourceOf(next.scene, open(), next.dur) : null;
+      const src = next && !gone ? sourceOf(next.clip, open()) : null;
       const key = src ? src.url : gone ? "gone" : "";
       moved = Boolean(src) && from !== src.from;
       from = src ? src.from : 0;                         // another clip of the same render, or its start was moved: the same file from another place
@@ -152,7 +152,7 @@ export default {
       head.playing = playing;
       const v = video();
       if (v && seg) {       // the clip's own sound: its volume, nothing when moved to a lane of its own or dropped by the project
-        const sc = seg.scene, vol = sc.audio_separated ? 0 : Math.max(0, Math.min(1, sc.audio_volume != null ? +sc.audio_volume : 1));
+        const own = seg.clip.audio_volume, vol = Math.max(0, Math.min(1, own != null ? +own : 1));
         if (Number.isFinite(vol) && v.volume !== vol) v.volume = vol;
       }
       if (v && seg && !quiet) {
@@ -186,9 +186,10 @@ export default {
       app.say("media");
       c.toast.good({ text: "Frame saved to the media bin." });
     }
-    // Picking a clip puts the playhead at its start, unless the playhead is already inside it.
+    // Picking a video or a scene puts the playhead at its start, unless the playhead is already inside it.
     const onSelect = () => {
-      const s = open() && segments(open()).find((x) => x.kind === "scene" && x.id === sel.focus);
+      const k = open() && sel.clip && clipById(open(), sel.clip), sc = !k && open() && sel.ids.includes(sel.focus) && plan(open()).find((x) => x.id === sel.focus);
+      const s = k ? { start: k.start_sec, dur: k.dur_sec } : sc;
       if (s && !(head.at >= s.start && head.at < s.start + s.dur)) head.set(s.start); else sync();
     };
     sync();

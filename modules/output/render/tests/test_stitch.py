@@ -86,7 +86,7 @@ def test_keep_original_off_drops_the_clips_sound_and_extra_tracks_still_mix():
 
 
 def test_a_reverse_that_cannot_run_names_the_clip():
-    with pytest.raises(stitch.RenderError, match="Clip 2: Reverse needs every frame"):
+    with pytest.raises(stitch.RenderError, match="Video 2: Reverse needs every frame"):
         stitch.build_filter([clip("a.mp4"), clip("b.mp4", dur=90.0, fx={"reverse": True})])
 
 
@@ -372,10 +372,10 @@ def test_export_of_a_window_past_the_end_says_so_and_leaves_nothing(comfy):
     make_clip(comfy.output / "a.mp4", 1.0)
     with pytest.raises(stitch.RenderError, match="shorter than the window|past"):
         stitch.concat([{"filename": "a.mp4", "in": 5, "dur": 1.0}])
-    with pytest.raises(stitch.RenderError, match="Clip 1"):
+    with pytest.raises(stitch.RenderError, match="Video 1"):
         stitch.concat([{"filename": "a.mp4", "in": 0, "dur": 3.0}])
-    with pytest.raises(stitch.RenderError, match="Scene 4 has"):              # the scenes before it have nothing to render: the app says which one this is
-        stitch.concat([{"filename": "a.mp4", "in": 0, "dur": 3.0, "scene_no": 4}])
+    with pytest.raises(stitch.RenderError, match="Video 4 has"):              # the ones before it are left out: the app says which one this is
+        stitch.concat([{"filename": "a.mp4", "in": 0, "dur": 3.0, "clip_no": 4}])
     assert not os.listdir(comfy.temp)
 
 
@@ -448,7 +448,7 @@ def test_a_crossfade_after_a_hard_cut_or_a_gap_renders(comfy):
 @needs_ffmpeg
 def test_a_clip_whose_render_is_shorter_than_its_window_is_refused(comfy):
     make_clip(comfy.output / "a.mp4", 1.0)
-    with pytest.raises(stitch.RenderError, match="Clip 1 has"):
+    with pytest.raises(stitch.RenderError, match="Video 1 has"):
         stitch.render(projects.Project(width=160, height=120), [clip("a.mp4", dur=2.0)])
 
 
@@ -495,38 +495,17 @@ def test_the_render_is_made_at_the_clips_own_size_not_the_projects(comfy):
     make_clip(comfy.output / "b.mp4", 1.0, size="96x96")
     spec = lambda name, **k: clip(name, dur=1.0, w=100, h=100, **k)          # noqa: E731  (scene settings say 100x100)
     size = lambda proj, clips: probe(comfy.temp / stitch.render(proj, clips)["media"]["filename"])[1:3]   # noqa: E731
-    clips = [spec("a.mp4", scene_id="s1"), spec("b.mp4", scene_id="s2")]
+    clips = [spec("a.mp4", clip_id="s1"), spec("b.mp4", clip_id="s2")]
     assert size(projects.Project(width=100, height=100), clips) == (160, 120)              # the first clip
     assert size(projects.Project(width=100, height=100, export_size_from="s2"), clips) == (96, 96)
     assert size(projects.Project(width=100, height=100, export_size_from="project"), clips) == (100, 100)
     assert size(projects.Project(width=100, height=100, export_size_from="gone"), clips) == (160, 120)
 
 
-def test_a_separated_lane_goes_quiet_with_a_clip_that_is_not_in_the_cut():
-    proj = projects.Project(width=160, height=120, audio_tracks=[
-        {"id": "a", "kind": "separated", "scene_id": "gone"}, {"id": "b", "kind": "separated", "scene_id": "here"},
-        {"id": "c", "media_ref": "aaaaaaaaaaaa", "start_sec": 0}])
-    assert [t["id"] for t in stitch._live_tracks(proj, {"here": {}})] == ["b", "c"]
-
-
-def test_a_separated_lane_starts_where_its_clip_is_in_this_render_plus_its_slide(tmp_path, monkeypatch):
-    f = tmp_path / "x.mp4"
-    f.write_bytes(b"")
-    monkeypatch.setattr(stitch.files, "has_audio", lambda p: True)
-    proj = projects.Project(width=160, height=120, audio_tracks=[
-        {"id": "a", "kind": "separated", "scene_id": "s2", "start_sec": 99, "offset_sec": 0.5},       # start_sec is the editor's guess, the render's own timeline wins
-        {"id": "b", "kind": "separated", "scene_id": "s2", "offset_sec": -9}])
-    clips = [{"scene_id": "s1", "dur": 2.0}, {"scene_id": "s2", "dur": 3.0}]
-    by = {c["scene_id"]: c for c in clips}
-    out = stitch._audio_tracks(proj, by, lambda c: str(f), stitch._clip_starts(clips))
-    assert [round(t["start_sec"], 2) for t in out] == [2.5, 0.0]
-
-
 def test_clip_starts_follow_the_renders_own_clock_gaps_and_overlapping_seams():
-    clips = [{"scene_id": "a", "dur": 2.0, "gap_after": 1.0, "transition": "crossfade", "tdur": 0.5},
-             {"scene_id": "b", "dur": 3.0, "transition": "crossfade", "tdur": 0.5},
-             {"scene_id": "c", "dur": 1.0}]
-    assert stitch._clip_starts(clips) == {"a": 0.0, "b": 2.5, "c": 5.0}
+    clips = [{"dur": 2.0, "gap_after": 1.0, "transition": "crossfade", "tdur": 0.5}, {"dur": 3.0, "transition": "crossfade", "tdur": 0.5}, {"dur": 1.0}]
+    assert stitch._starts(clips) == [0.0, 2.5, 5.0]
+    assert stitch._starts([{**clips[0], "lead": 1.5}, *clips[1:]]) == [1.5, 4.0, 6.5]
 
 
 # --- a picture render ----------------------------------------------------------
@@ -595,10 +574,10 @@ def test_a_clip_turned_by_its_metadata_gives_its_shown_size(comfy):
 
 
 def test_a_seam_longer_than_the_clip_before_it_is_a_hard_cut_on_both_clocks():
-    clips = [clip("a.mp4", dur=3.0, scene_id="a"), clip("b.mp4", dur=0.2, transition="crossfade", tdur=1.0, scene_id="b"), clip("c.mp4", scene_id="c")]
+    clips = [clip("a.mp4", dur=3.0), clip("b.mp4", dur=0.2, transition="crossfade", tdur=1.0), clip("c.mp4")]
     g, _ = stitch.build_filter(clips)
     assert "xfade" not in g
-    assert stitch._clip_starts(clips) == pytest.approx({"a": 0, "b": 3.0, "c": 3.2})
+    assert stitch._starts(clips) == pytest.approx([0, 3.0, 3.2])
 
 
 @needs_ffmpeg
@@ -745,9 +724,9 @@ def test_what_lies_on_a_left_out_clip_goes_with_it_the_last_clip_too():
     assert go(8, 12) == (4.0, 6.0), "past the end of the timeline a sound goes on"
     lanes = [{"id": "gone", "kind": "detached", "start_sec": 2, "source_dur": 3}, {"id": "last", "kind": "detached", "start_sec": 7, "source_dur": 3},
              {"id": "music", "kind": "overlay", "start_sec": 0, "source_dur": 60}, {"id": "over", "kind": "detached", "start_sec": 1, "source_dur": 5},
-             {"id": "unknown", "kind": "overlay", "start_sec": 3}, {"id": "own", "kind": "separated", "scene_id": "a", "start_sec": 3, "source_dur": 1}]
-    live = stitch._live_tracks(projects.Project(audio_tracks=lanes), {"a": {}}, go)
-    assert [t["id"] for t in live] == ["music", "over", "unknown", "own"]
+             {"id": "unknown", "kind": "overlay", "start_sec": 3}]
+    live = stitch._live_tracks(projects.Project(audio_tracks=lanes), go)
+    assert [t["id"] for t in live] == ["music", "over", "unknown"]
 
 
 @needs_ffmpeg
@@ -897,5 +876,20 @@ def test_the_timeline_gets_the_outline_of_a_files_sound(comfy):
 
 
 def test_a_missing_file_says_which_clip(comfy):
-    with pytest.raises(stitch.RenderError, match="Scene 3: "):
-        stitch.render(projects.Project(width=160, height=120), [{"filename": "gone.mp4", "scene_no": 3, "dur": 1.0}])
+    with pytest.raises(stitch.RenderError, match="Video 3: "):
+        stitch.render(projects.Project(width=160, height=120), [{"filename": "gone.mp4", "clip_no": 3, "dur": 1.0}])
+
+
+@needs_ffmpeg
+def test_a_video_that_starts_later_has_black_and_silence_before_it_and_the_tracks_stay_in_place(comfy):
+    make_clip(comfy.output / "a.mp4", 2.0)
+    make_sound_window(comfy.output / "tone.mp4", 0.0, 1.0)
+    lane = {"id": "t", "kind": "detached", "pinned_media": {"filename": "tone.mp4", "subfolder": "", "type": "output"}, "start_sec": 0.5, "source_in_sec": 0, "source_dur": 0.6}
+    first, second = clip("a.mp4", dur=1.0, lead=2.0, at=2.0, volume=0.0), clip("a.mp4", dur=1.0, at=3.0, volume=0.0)
+    out = stitch.render(projects.Project(width=160, height=120, audio_tracks=[lane]), [first, second])
+    path = comfy.temp / out["media"]["filename"]
+    assert probe(path)[0] == pytest.approx(4.0, abs=0.1)
+    [(a, b)] = heard(path)
+    assert (a, b) == (pytest.approx(0.5, abs=0.12), pytest.approx(1.1, abs=0.12))
+    light = [files.last_frame(str(path), str(comfy.temp / "f.png"), at, 0.2, 25.0)[0] for at in (0.2, 1.6, 2.2, 3.5)]
+    assert light[0] < 5 and light[1] < 5 and light[2] > 20 and light[3] > 20, light

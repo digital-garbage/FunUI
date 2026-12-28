@@ -31,7 +31,7 @@ Put model files in the backend's `~/FunUI/models` (`checkpoints`, `diffusion_mod
 
 ## 5. Write the story
 
-Click **Composer** (right end of the timeline header) and write all scenes in one box, separated by the cut word (see the Cuts tab). Each piece becomes one clip on the timeline. Composer also keeps `$variables` and shortcuts, and has an optional **Enhance** tab: a language model rewrites each finished prompt. On H3, pick a chat encoder (for example Gemma 4) under Enhance ▸ Engine model ("From the backend's list"), because H3's own encoder cannot write prose.
+Click **Composer** (right end of the timeline header) and write all scenes in one box, separated by the cut word (see the Cuts tab). Each piece becomes one scene on the **Scenes** row of the timeline. Composer also keeps `$variables` and shortcuts, and has an optional **Enhance** tab: a language model rewrites each finished prompt. On H3, pick a chat encoder (for example Gemma 4) under Enhance ▸ Engine model ("From the backend's list"), because H3's own encoder cannot write prose.
 
 ## 6. Generate
 
@@ -45,7 +45,7 @@ Watch the Log window if nothing happens: a feature that fails says why there.
 
 ## 7. Cut, render, export
 
-Trim and split clips on the timeline. The **＋ Add** menu in the timeline toolbar adds a scene, a video clip or audio track from the bin, an effect or transition, or a text or picture overlay. **Render** (timeline header) joins the timeline into one file, and the ▾ on it saves only the sound. Both stay in the media bin under **Exports**; **⤓ Export** (toolbar) downloads the picked clip with its own sound and keeps a copy there too. A clip whose sound was separated is silent in that file: Render mixes it back in.
+**Video 1** holds the finished videos and **Scenes**, right under it, the plan: where each video will land and about how long it will be. Trim, split and move the videos as you like; scenes stay as they are. Drop a video on the line between two others to put it in between, or anywhere else to replace what it covers. A new video starts where its scene starts and replaces what it covers, also another scene's video; nothing else moves. The **＋ Add** menu in the timeline toolbar adds a scene, a video clip or audio track from the bin, an effect or transition, or a text or picture overlay. **Render** (timeline header) joins the timeline into one file, and the ▾ on it saves only the sound. Both stay in the media bin under **Exports**; **⤓ Export** (toolbar) downloads the picked clip with its own sound and keeps a copy there too. A clip whose sound was separated is silent in that file: Render mixes it back in.
 
 ## 8. Features marked experimental
 

@@ -1,11 +1,10 @@
 // The media bin: files brought in (reference images, clips), kept apart from what runs produce.
-import { shownClip } from "../../shell/selection.js";
+import { workScene } from "../../shell/selection.js";
 import { composer as c } from "../../composer/composer.js";
 import { learn } from "../../shell/bin.js";
 import { referenceNumbers, sceneReferences } from "../../shell/reference_wiring.js";
 import { MEDIA_DRAG } from "../../shell/dnd.js";
 import { allReferences, clearReferences, dropMedia } from "../../shell/edits.js";
-import { firstScene, ownerOf } from "../../shell/scenes.js";
 import { allTags, hasTags, matchesText, searchButton, tagFilter } from "./find.js";
 import { mediaMenu } from "./menu.js";
 
@@ -39,7 +38,7 @@ export default {
     let selecting = false;
     const chosen = new Set();
     const peek = (it) => { const item = items.find((m) => m.id === it.id); if (!item) return; app.mediaPeek.item = item; app.say("media.peek"); };       // a click looks at it on the monitor
-    const picked = () => { const s = !app.selection || shownClip(app) ? p.selected : p.project && firstScene(p.project); return s && ownerOf(p.project, s); };       // the clip picked on the timeline, else Scene 1; a cut's pictures are the whole uncut scene's
+    const picked = () => (app.selection ? workScene(app) : p.selected);       // the scene picked on the timeline, or the one that made the picked video; with nothing picked, Scene 1
     const inform = (text) => c.toast.info({ text });
     /** The slot number this picture holds in the selected scene, and whether it is pinned there: null when it is not one of its references. */
     const slotOf = (id) => {
@@ -67,10 +66,10 @@ export default {
     /** What the dialog adds when clips, sounds or pictures on this project's timeline play from these files. */
     const onTimeline = (ids) => {
       const pr = p.project || {}, dead = new Set(ids), from = ids.length === 1 ? "it" : "them";
-      const clips = (pr.scenes || []).filter((sc) => dead.has((sc.source || {}).media_ref)).length;
+      const clips = (pr.video_clips || []).filter((k) => dead.has(k.media_ref)).length;
       const rest = [...(pr.audio_tracks || []), ...(pr.overlay_tracks || [])].filter((x) => dead.has(x.media_ref) || dead.has(x.pinned_bin_ref)).length;
       const say = (n, one, many, then) => (n ? ` ${n === 1 ? `One ${one} on this project's timeline plays` : `${n} ${many} on this project's timeline play`} from ${from}: ${then(n === 1)}` : "");
-      return say(clips, "clip", "clips", (one) => `Render stops there until you remove or replace ${one ? "it" : "them"}.`)
+      return say(clips, "video", "videos", (one) => `Render stops there until you remove or replace ${one ? "it" : "them"}.`)
         + say(rest, "sound or picture", "sounds or pictures", (one) => `Render leaves ${one ? "it" : "them"} out and says so.`);
     };
     /** Delete these from the bin, and nothing in this project may keep pointing at them. */

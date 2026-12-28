@@ -12,7 +12,7 @@ export function waves(ask, again) {
     const had = known.get(key);
     if (had === undefined) {
       known.set(key, null);
-      Promise.resolve().then(() => ask(key)).then((got) => { known.set(key, got || { peaks: [] }); again(); }, () => { known.delete(key); });
+      Promise.resolve().then(() => ask(key)).then((got) => { known.set(key, got && Array.isArray(got.peaks) ? got : { peaks: [] }); again(); }, () => { known.delete(key); });
       return undefined;
     }
     return had && had.peaks.length ? outline(had, sound) : undefined;

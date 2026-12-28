@@ -1,20 +1,12 @@
 // The Story: every generated scene's prompt as one box, a marker word between scenes. Pure half (applyStory) here;
 // the box itself is in index.js. Scene.text stays the truth; the story is a second way to edit it.
 import { removeScene, startsWith } from "./edits.js";
-import { genUnitId, isGenerative, isSubclip } from "./scenes.js";
 
 const norm = (t) => String(t || "").replace(/\s+/g, " ").trim();
 const newId = () => "c" + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
 
-/** The scenes the story shows: one root per generation unit (never video clips, cuts or left-out scenes), in plan order. */
-export const storyRoots = (p) => {
-  const seen = new Set(), out = [];
-  for (const sc of p.scenes || []) {
-    if (sc.excluded || !isGenerative(sc) || isSubclip(sc) || seen.has(genUnitId(sc))) continue;
-    seen.add(genUnitId(sc)); out.push(sc);
-  }
-  return out;
-};
+/** The scenes the story shows: all but the left-out ones, in plan order. */
+export const storyRoots = (p) => (p.scenes || []).filter((sc) => !sc.excluded);
 
 export const joinStory = (p, marker = "qcut") => {
   const roots = storyRoots(p);
@@ -68,13 +60,13 @@ export const clash = (p, words) => {
 export function clearStory(p, shown = null, seen = []) {
   const base = shown && shown.length ? shown : shownStory(p), roots = storyRoots(p).filter((r) => base.some((b) => b.id === r.id));
   const said = roots.filter((r) => (r.text || "").trim());
-  said.forEach((r) => p.scenes.forEach((s) => { if (genUnitId(s) === genUnitId(r) && !isSubclip(s)) s.text = ""; }));
+  said.forEach((r) => { r.text = ""; });
   seen.push(...roots.map((r) => ({ id: r.id, text: "" })));
   return said.length;
 }
 
-/** Make the plan say `parts` (the story split at its markers). Roots that no part owns are removed WITH their cuts
- *  and clips, as Remove does (Undo brings them back); parts nothing owns become new scenes. Plan order only moves when the parts were reordered.
+/** Make the plan say `parts` (the story split at its markers). Scenes that no part owns are removed,
+ *  as Remove does (their videos stay on the timeline); parts nothing owns become new scenes. Plan order only moves when the parts were reordered.
  *  `shown` may be older than the plan (another window changed it): a scene it does not know is left alone, and a part that still says what
  *  was shown does not write over a newer text. `seen` is filled with what the box shows from now on. -> true when anything changed. */
 export function applyStory(p, parts, shown = null, seen = []) {
@@ -86,41 +78,26 @@ export function applyStory(p, parts, shown = null, seen = []) {
   const base = shown && shown.length ? shown : shownStory(p);
   const hit = match(parts.map(norm), base.map((r) => norm(r.text)));
   const owner = hit.map((k) => (k < 0 ? -1 : roots.findIndex((r) => r.id === base[k].id)));
-  const unitOf = (r) => p.scenes.filter((s) => genUnitId(s) === genUnitId(r));
-  roots.forEach((r, i) => { if (!owner.includes(i) && base.some((b) => b.id === r.id)) unitOf(r).sort((a, b) => (b.cut_offset_frames || 0) - (a.cut_offset_frames || 0)).forEach((s) => removeScene(p, s.id)); });
+  roots.forEach((r, i) => { if (!owner.includes(i) && base.some((b) => b.id === r.id)) removeScene(p, r.id); });
   const kept = parts.map((_, i) => (owner[i] >= 0 ? roots[owner[i]] : null));
-  kept.forEach((r, i) => { if (r && (r.text || "").trim() !== parts[i] && (base[hit[i]].text || "").trim() !== parts[i]) unitOf(r).forEach((s) => { if (!isSubclip(s)) s.text = parts[i]; }); });      // a cut's first piece shares the prompt
+  kept.forEach((r, i) => { if (r && (r.text || "").trim() !== parts[i] && (base[hit[i]].text || "").trim() !== parts[i]) r.text = parts[i]; });
   const made = new Map();
   parts.forEach((text, i) => { if (!kept[i]) made.set(i, { id: newId(), text, source: { type: "carry" }, excluded: false, frames_mode: "project", fps_mode: "project", ...startsWith(p) }); });
   seen.push(...parts.map((text, i) => ({ id: (kept[i] || made.get(i)).id, text })));
   const owned = owner.filter((o) => o >= 0);
-  if (owned.some((o, k) => k && o < owned[k - 1])) {                 // the parts were reordered: whole units move, into the slots the story's scenes held
-    const fill = parts.flatMap((_, i) => (kept[i] ? unitOf(kept[i]) : [made.get(i)]));
-    const keep = new Set(kept.filter(Boolean).flatMap(unitOf).map((s) => s.id));
+  if (owned.some((o, k) => k && o < owned[k - 1])) {                 // the parts were reordered: the scenes move, into the slots the story's scenes held
+    const fill = parts.map((_, i) => kept[i] || made.get(i));
+    const keep = new Set(kept.filter(Boolean).map((s) => s.id));
     const out = []; let n = 0;
     for (const s of p.scenes) { if (keep.has(s.id)) { if (n < fill.length) out.push(fill[n++]); } else out.push(s); }
     p.scenes = out.concat(fill.slice(n)).filter((s, k, all) => all.indexOf(s) === k);
   } else {
-    parts.forEach((_, i) => {                                         // new scenes go right after the previous part's last scene
+    parts.forEach((_, i) => {                                         // new scenes go right after the previous part's scene
       if (!made.has(i)) return;
       const prev = parts.slice(0, i).map((__, k) => k).reverse().find((k) => kept[k] || made.has(k));
-      const anchor = prev === undefined ? -1 : p.scenes.indexOf(kept[prev] ? unitOf(kept[prev]).pop() : made.get(prev));
+      const anchor = prev === undefined ? -1 : p.scenes.indexOf(kept[prev] || made.get(prev));
       p.scenes.splice(anchor + 1, 0, made.get(i));
     });
-  }
-  if (p.timeline_manually_ordered && Array.isArray(p.timeline_order)) {
-    // A new scene sits where the story puts it: right after the nearest earlier part's last scene on the timeline, else
-    // right before the nearest later part's first one (appending would turn a new first scene into the last).
-    const order = p.timeline_order.filter((id) => p.scenes.some((s) => s.id === id));
-    const idsOf = (i) => (kept[i] ? unitOf(kept[i]).map((s) => s.id) : [made.get(i).id]).filter((id) => order.includes(id));
-    parts.forEach((_, i) => {
-      if (!made.has(i) || order.includes(made.get(i).id)) return;
-      let at = -1;
-      for (let k = i - 1; k >= 0 && at < 0; k -= 1) { const ids = idsOf(k); if (ids.length) at = Math.max(...ids.map((id) => order.indexOf(id))) + 1; }
-      for (let k = i + 1; k < parts.length && at < 0; k += 1) { const ids = idsOf(k); if (ids.length) at = Math.min(...ids.map((id) => order.indexOf(id))); }
-      order.splice(at < 0 ? order.length : at, 0, made.get(i).id);
-    });
-    p.timeline_order = order;
   }
   return JSON.stringify(p) !== before;
 }

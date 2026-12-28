@@ -11,7 +11,6 @@ import { api } from "./shell/api.js";
 import { createSelection } from "./shell/selection.js";
 import { createPlayhead } from "./shell/playhead.js";
 import { createMaintenance, watchRestarts } from "./shell/maintenance.js";
-import { syncSeparated } from "./shell/audio.js";
 import { createKeys } from "./shell/keys.js";
 import { createDom } from "./shell/dom.js";
 import { steady } from "./shell/steady.js";
@@ -47,7 +46,7 @@ function notSaved(err, first) {
   if (err.status === 404) c.toast.warn({ text: "This project was deleted in another window, so it is no longer saved here. Open another one, or make a new one." });
   else if (first) c.toast.warn({ text: `The project could not be saved: ${err.message} ${err.away ? "Keep this page open: your edits are saved when it is back." : "FunUI keeps trying."}` });
 }
-const project = createProject({ keepConsistent: syncSeparated, onSaved: (id) => windows && windows.postMessage(id), onChange: () => say("change"), onOpen: () => say("open"), onStep: () => say("step"), onJoined: () => link.adopt(), onError: notSaved, beforeSwitch: () => pipeline.settled() });
+const project = createProject({ onSaved: (id) => windows && windows.postMessage(id), onChange: () => say("change"), onOpen: () => say("open"), onStep: () => say("step"), onJoined: () => link.adopt(), onError: notSaved, beforeSwitch: () => pipeline.settled() });
 const catchUp = (id) => project.catchUp(id).then((moved) => moved && link.adopt()).catch(() => {});          // its pipeline too
 if (windows) windows.onmessage = (e) => catchUp(e.data);
 // A window of another browser or another machine cannot be heard: coming back to this one looks whether the project moved on.

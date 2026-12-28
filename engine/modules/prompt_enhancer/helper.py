@@ -17,7 +17,7 @@ MAX_TEXT = 4000
 FIND_PAGE = 40
 TEXTS = {"anchor": "the anchor", "postfix": "the postfix", "negative": "the negative prompt", "postfix_enabled": "the postfix switch"}
 ALIASES = {"prefix": "anchor", "main_prompt": "anchor", "negative_prompt": "negative", "postfix_on": "postfix_enabled", "postfix_switch": "postfix_enabled"}
-EXTRA = ("share_reference", "run_action", "set_story", "cut_scene", "set_cut_words", "set_node_inputs", "set_project_text", "set_variable", "remove_variable", "save_shortcut", "remove_shortcut", "edit_shortcuts")
+EXTRA = ("share_reference", "run_action", "set_story", "cut_video", "set_cut_words", "set_node_inputs", "set_project_text", "set_variable", "remove_variable", "save_shortcut", "remove_shortcut", "edit_shortcuts")
 MANY_AT = 5                     # more calls of the same kind than this in one request are refused: they go in one batch call, one question
 BATCH_OF = {"save_shortcut": "edit_shortcuts", "remove_shortcut": "edit_shortcuts"}       # the batch tool of a single tool (change_many for the rest)
 SINGLE = ("edit_scene", "set_variable", "remove_variable", "set_setting", "set_project_text", "copy_reference", "set_clip_length")
@@ -60,7 +60,7 @@ def system_text(sheet, given=None, text_mode=False, prompts=None, macros=None) -
                                    "RULES_SHEET": rules.sheet(given) if given else "(none can be read now)", "MACRO_LIST": ", ".join(f"[[{k}]]" for k in en.MACROS)})
 
 
-GROUPS = {"scenes": ("edit_scene", "add_scene", "copy_reference", "set_clip_length", "set_story", "cut_scene", "set_cut_words", "share_reference"),
+GROUPS = {"scenes": ("edit_scene", "add_scene", "copy_reference", "set_clip_length", "set_story", "cut_video", "set_cut_words", "share_reference"),
           "text": ("set_project_text",),
           "variables": ("set_variable", "remove_variable"),
           "shortcuts": ("find_shortcuts", "save_shortcut", "remove_shortcut", "edit_shortcuts"),
@@ -161,7 +161,7 @@ def _tools() -> list:
             fn("share_reference", "Give every scene the same reference pictures as one scene (what the media bin calls adding a reference to all scenes).", {"from_scene": {"type": "integer", "description": "The scene number to take the references from."}, "reason": reason}, ["from_scene", "reason"]),
             fn("run_action", "Start one of the app's actions (listed in the project), such as generating or rendering. Optionally pick scenes first.", {"action": {"type": "string", "description": "The id of the action."}, "scenes": {"type": "array", "items": {"type": "integer"}, "description": "Scene numbers to pick first, for actions that work on the picked scenes."}, "reason": reason}, ["action", "reason"]),
             fn("set_story", "Rewrite the whole global prompt (all scene prompts in one text, scenes separated by the cut word on its own line). Scenes are matched to the earlier ones by order.", {"text": {"type": "string"}, "reason": reason}, ["text", "reason"]),
-            fn("cut_scene", "Cut a scene in two on the timeline. Both halves stay one generated clip.", {"scene": scene, "at_seconds": {"type": "number", "description": "Where to cut, in seconds from the start of the scene. The middle when left out."}, "reason": reason}, ["scene", "reason"]),
+            fn("cut_video", "Cut the finished video of a scene in two on the timeline (a scene itself cannot be cut).", {"scene": scene, "at_seconds": {"type": "number", "description": "Where to cut, in seconds from the start of its video. The middle when left out."}, "reason": reason}, ["scene", "reason"]),
             fn("set_cut_words", "Replace the cut words of the global prompt (a whole word typed in it starts a new scene).", {"words": {"type": "array", "items": {"type": "string"}}, "reason": reason}, ["words", "reason"]),
             fn("find_node_inputs", "Look up inputs of the pipeline's nodes by words (a node, a group, an input such as steps or sampler). Answers with each match: slot, input, allowed values and the value now.", {"query": {"type": "string"}}, ["query"]),
             fn("set_node_inputs", "Change inputs of pipeline nodes, all under one question to the user.", {"changes": {"type": "array", "items": {"type": "object", "properties": {"slot": {"type": "string"}, "input": {"type": "string"}, "value": {"type": ["string", "number", "boolean"]}}, "required": ["slot", "input", "value"]}}, "reason": reason}, ["changes", "reason"]),
@@ -191,8 +191,8 @@ def describe(name, args) -> str:
         return f"Run: {args.get('label') or args.get('action')}" + (f" on scene{'s' if len(picked) > 1 else ''} {', '.join(map(str, picked))}" if picked else "")
     if name == "set_story":
         return "Rewrite the global prompt (all scenes): " + str(args.get("text")).strip()
-    if name == "cut_scene":
-        return f"Cut scene {args.get('scene')} in two" + (f" at {args['at_seconds']} seconds" if isinstance(args.get("at_seconds"), (int, float)) else " in the middle")
+    if name == "cut_video":
+        return f"Cut the video of scene {args.get('scene')} in two" + (f" at {args['at_seconds']} seconds" if isinstance(args.get("at_seconds"), (int, float)) else " in the middle")
     if name == "set_cut_words":
         return "Set the cut words of the global prompt to: " + ", ".join(args.get("words") or [])
     if name == "set_node_inputs":
@@ -417,7 +417,7 @@ class Actions:
             return None
         if name == "set_story":
             return None if text(args.get("text"), 20000) and args["text"].strip() else "Error: text must be the whole new Story, at most 20000 characters."
-        if name == "cut_scene":
+        if name == "cut_video":
             if not isinstance(args.get("scene"), int) or not 1 <= args["scene"] <= self.scenes:
                 return f"Error: scene must be a number from 1 to {self.scenes}."
             at = args.get("at_seconds")
@@ -670,7 +670,7 @@ class Actions:
                         self.variables.discard(c["args"]["name"])
             if slot.get("scenes") is not None:
                 self.scenes = slot["scenes"]
-            elif name in ("add_scene", "cut_scene"):
+            elif name == "add_scene":
                 self.scenes += 1
             if name == "set_variable":
                 self.variables.add(args["name"])
@@ -726,7 +726,7 @@ def node_line(x) -> str:
 
 
 NUDGE = app_note("You described a change but did not call a tool, so nothing happened. Call the tool now, with the full arguments, and write nothing else.")
-_TOOL_WORDS = re.compile(r"\b(" + "|".join(["edit_scene", "add_scene", "copy_reference", "set_clip_length", "set_story", "cut_scene", "set_cut_words", "set_project_text", "set_variable", "remove_variable",
+_TOOL_WORDS = re.compile(r"\b(" + "|".join(["edit_scene", "add_scene", "copy_reference", "set_clip_length", "set_story", "cut_video", "set_cut_words", "set_project_text", "set_variable", "remove_variable",
                                               "save_shortcut", "remove_shortcut", "edit_shortcuts", "set_setting", "set_node_inputs", "run_action"]) + r")\b|\bI (?:will|would|propose|suggest)\b", re.I)
 
 

@@ -1,9 +1,10 @@
-// v4's editing keys: undo/redo, delete the selected scene, +/- zoom the timeline, space/K/L play and pause, J back a second, S split. Scene keys do nothing in Simple mode, where no timeline shows.
+// v4's editing keys: undo/redo, delete what is selected, +/- zoom the timeline, space/K/L play and pause, J back a second, S split. Scene keys do nothing in Simple mode, where no timeline shows.
 import * as edits from "../../shell/edits.js";
 import { removeTrack } from "../../shell/audio.js";
 import { remove as removeOverlay } from "../../shell/overlays.js";
-import { shownClip } from "../../shell/selection.js";
-import { segments } from "../../shell/scenes.js";
+import { shownScene, shownVideo } from "../../shell/selection.js";
+import { endOf, removeClips } from "../../shell/clips.js";
+import { plan } from "../../shell/scenes.js";
 
 export default {
   id: "keys",
@@ -15,9 +16,10 @@ export default {
     const frame = () => (p.project && p.project.frame_rate) || 25;
     const step = (dir) => scene((e) => (e && e.target && e.target.closest && e.target.closest("button, a, [role=slider], [role=tab], [role=radio], [role=option], [role=menuitem], [role=separator]") ? false : app.playhead.set(app.playhead.at + dir / frame())));       // a widget that uses the arrows keeps them
     const edge = (which) => {       // I / O: the playhead to the picked clip's in / out point
-      const at = shownClip(app), s = at && segments(p.project).find((x) => x.kind === "scene" && x.id === at.id);
-      if (!s) return false;
-      app.playhead.set(which === "start" ? s.start : s.start + s.dur);
+      const video = shownVideo(app), sc = !video && shownScene(app), at = sc && plan(p.project).find((x) => x.id === sc.id);
+      const [from, to] = video ? [video.start_sec, endOf(video)] : at ? [at.start, at.start + at.dur] : [];
+      if (from === undefined) return false;
+      app.playhead.set(which === "start" ? from : to);
     };
     const remove = scene(() => {
       const audio = app.timelineSelection.audio;
@@ -32,7 +34,8 @@ export default {
         app.timelineSelection.overlay = null; app.say("timeline.overlay.select");
         return;
       }
-      const ids = [...sel.ids];
+      const ids = [...sel.ids], videos = sel.clips;
+      if (videos.length) return p.edit((pr) => removeClips(pr, videos));
       return ids.length ? p.edit((pr) => ids.map((id) => edits.removeScene(pr, id)).some(Boolean)) : false;          // one edit: one Undo brings them all back
     });
     const off = [

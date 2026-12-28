@@ -1,35 +1,31 @@
-// The cutting-room timeline. One hub, several features: the stage (clips you trim, reorder, split), the buttons
-// that act on the cut, the zoom controls, and the count in the zone's head. They share only the app's
+// The cutting-room timeline. One hub, several features: the stage (the videos you trim, move and split, and the scenes they come from), the
+// buttons that act on the cut, the zoom controls, and the count in the zone's head. They share only the app's
 // selection, playhead and message bus.
 import { composer as c } from "../../composer/composer.js";
-import { segments, totalSeconds, clock, isVideoClip, LTX_GRID } from "../../shell/scenes.js";
-
-const TRIM_GRID = LTX_GRID;       // trims and cuts move in short steps on every model: a made clip is longer and is played up to its cut
+import { clock } from "../../shell/scenes.js";
+import * as clips from "../../shell/clips.js";
 import { inPlace } from "../../shell/place.js";
-import * as edits from "../../shell/edits.js";
+import { addScene, removeScene } from "../../shell/edits.js";
 import { splitTrack } from "../../shell/audio.js";
 import { split as splitOverlay } from "../../shell/overlays.js";
-import { videoLane, framesAt } from "./lanes.js";
+import { sceneLane, videoLane } from "./lanes.js";
 import { waves } from "./wave.js";
 
-export const clipAtPlayhead = (project, time) => segments(project).find((s) => s.kind === "scene" && time > s.start && time < s.start + s.dur);
+const { totalSeconds } = clips;
 
-export function splitAtSelection(project, time, { audio, overlay, ids, grid }) {
+/** Split at `time`: the picked sound, overlay or video; a picked scene stands for the video under the playhead; with nothing picked, everything there. */
+export function splitAtSelection(project, time, { audio, overlay, clips: picked = [], scenes = [] }) {
   if (audio?.startsWith("t:")) return Boolean(splitTrack(project, audio.slice(2), time));
   if (overlay?.startsWith("o:")) return splitOverlay(project, overlay.slice(2), time);
-  const video = clipAtPlayhead(project, time);
-  const selectedVideos = ids;
-  let changed = Boolean(video && (!selectedVideos.length || selectedVideos.includes(video.id)) &&
-    edits.split(project, video.id, framesAt(video.scene, project, time - video.start), isVideoClip(video.scene) ? { step: 1, base: 1 } : grid));
-  if (selectedVideos.length) return changed;
+  const video = clips.clipAt(project, time);
+  let changed = Boolean(video && (!picked.length || picked.includes(video.id)) && clips.split(project, video.id, time));
+  if (picked.length || scenes.length) return changed;
   for (const track of [...(project.audio_tracks || [])]) if (splitTrack(project, track.id, time)) changed = true;
   for (const item of [...(project.overlay_tracks || [])]) if (splitOverlay(project, item.id, time)) changed = true;
   return changed;
 }
 
 const ZOOM = [1, 2, 5, 10, 20, 40, 80, 160, 320];       // pixels a second: the smallest fits a cut of about 20 minutes
-const sceneIds = (p) => segments(p).filter((s) => s.kind === "scene").map((s) => s.id);
-
 const stage = {
   id: "timeline",
   mount: "timeline",
@@ -51,31 +47,28 @@ const stage = {
         app.timelineSelection.overlay = null;
         app.timelineSelection.audio = null;
         const own = owner(id);
-        if (own) own.select(id); else sel.pick(id, current ? {} : how, sceneIds(p.project));
+        if (own) own.select(id);
+        else if (clips.clipById(p.project, id)) sel.pickClip(id, current ? {} : how, clips.clipsOf(p.project).map((k) => k.id));
+        else sel.pick(id, current ? {} : how);
       },
       onActivate: (id) => { const own = owner(id); if (own?.activate) own.activate(id); },
-      onMove: (id, d) => { const own = owner(id); if (own) own.move(id, d); },
+      onMove: (id, d, ids) => { const own = owner(id); if (own) own.move(id, d); else edit((pr) => clips.move(pr, ids, d)); },
+      onInsert: (id, at, ids) => edit((pr) => clips.insert(pr, ids, at)),
       onTrim: (id, edge, d) => {
         const own = owner(id);
         if (own) return own.trim(id, edge, d);
-        if (edge === "slip") return edit((pr) => Boolean(((pr.scene_renders || {})[id] || {}).media) && edits.slip(pr, id, d));       // slides what plays; only a rendered clip has more to show
-        const dur = segments(p.project).find((s) => s.id === id).dur;
-        edit((pr) => edge === "out" ? edits.resize(pr, id, dur + d, TRIM_GRID) : d > 0 && edits.trimLeft(pr, id, d, TRIM_GRID));   // the left edge only cuts in
+        return edit((pr) => (edge === "slip" ? clips.slip(pr, id, d) : clips.trim(pr, id, edge, d)));       // slip slides what plays, not the length
       },
-      onNudge: (id, sec) => edit((pr) => edits.nudge(pr, id, sec)),
-      onReorder: (id, index, ids = [id]) => edit((pr) => {      // the stage counts pauses too; the cut counts scenes
-        const all = segments(pr).filter((s) => !ids.includes(s.id));
-        return edits.reorder(pr, ids, all.slice(0, index).filter((s) => s.kind === "scene").length, sceneIds(pr));
-      }),
     });
     const wave = waves(app.api && app.api.soundPeaks, () => draw());
-    const clipActions = (sc) => [{ label: "Remove", title: "Remove this clip", onClick: () => edit((pr) => edits.removeScene(pr, sc.id)) }];
+    const clipActions = (k) => [{ label: "Remove", title: "Take this video off the timeline. Its scene keeps it as a take.", onClick: () => edit((pr) => clips.removeClips(pr, [k.id])) }];
+    const sceneActions = (sc) => [{ label: "Remove", title: "Remove this scene. A video it already made stays on Video 1.", onClick: () => edit((pr) => removeScene(pr, sc.id)) }];
     const draw = () => {
       const open = p.project, { audio, overlay } = app.timelineSelection;
       if (!open) return view.setLanes([]);
-      const picked = audio || overlay ? [] : sel.ids;
-      const focus = picked.includes(sel.focus) ? sel.focus : null;
-      const lanes = [videoLane(open, picked, focus, clipActions, (sc) => (app.clipTags || []).flatMap((f) => { try { return f(sc); } catch { return []; } })),
+      const shown = !(audio || overlay), picked = shown ? sel.ids : [];
+      const lanes = [videoLane(open, shown ? sel.clips : [], shown ? sel.clip : null, clipActions, (k) => (app.clipTags || []).flatMap((f) => { try { return f(k); } catch { return []; } })),
+        sceneLane(open, picked, picked.includes(sel.focus) ? sel.focus : null, sceneActions),
         ...extra.flatMap((e) => { try { return e.lanes(open); } catch { return []; } })].filter(Boolean);
       view.setLanes(lanes.map((lane) => ({ ...lane, clips: lane.clips.map((k) => (k.sound ? { ...k, wave: wave(k.sound) } : k)) })));
     };
@@ -84,7 +77,7 @@ const stage = {
     const keepInside = () => { const total = p.project ? totalSeconds(p.project) : 0, was = long; long = total; if (head.at > total && head.at <= was + 0.001) head.set(total); };
     const setZoom = (z) => { zoom = Math.min(ZOOM.length - 1, Math.max(0, z)); view.setZoom(ZOOM[zoom]); };
     host.append(view.node);
-    if (app.timelineView) app.timelineView.timeAt = view.timeAt;       // so a drop can say where on the timeline it landed
+    if (app.timelineView) Object.assign(app.timelineView, { timeAt: view.timeAt, markInsert: view.markInsert, reach: () => 10 / ZOOM[zoom] });       // so a drop can say where on the timeline it landed, and show where it would go in between
     const offRun = app.generate && app.generate.subscribe ? app.generate.subscribe(draw) : null;
     const off = [app.on((what) => {
       if (what === "open" || what === "select") { app.timelineSelection.audio = null; app.timelineSelection.overlay = null; }
@@ -113,14 +106,14 @@ const tools = {
     const put = inPlace(host);
     const split = () => {
       if (!p.project) return;
-      const target = { ...app.timelineSelection, ids: sel.ids, grid: TRIM_GRID };
-      if (!p.edit((pr) => splitAtSelection(pr, head.at, target))) c.toast.warn({ text: sel.ids.length && !target.audio && !target.overlay ? "Split cuts the picked clip: move the playhead inside it, or pick the clip under the playhead." : "Place the playhead inside a clip or track you can split." });
+      const target = { ...app.timelineSelection, clips: sel.clips, scenes: sel.ids };
+      if (!p.edit((pr) => splitAtSelection(pr, head.at, target))) c.toast.warn({ text: target.audio || target.overlay ? "Place the playhead inside the picked track to split it." : sel.clips.length ? "Split cuts the picked video: move the playhead inside it, or pick the video under the playhead." : "Place the playhead inside a video or track you can split." });
     };
-    const splitButton = c.button.sm({ label: "Split", tone: "ghost", title: "Split the picked clip at the playhead (S). With nothing picked: everything under the playhead.", onClick: split });
+    const splitButton = c.button.sm({ label: "Split", tone: "ghost", title: "Split the picked video at the playhead (S). With nothing picked: everything under the playhead.", onClick: split });
     // One "Add" for everything that can go on the timeline: a scene, a clip or sound from the bin, an effect, an overlay.
     const addButton = c.button.menu({ icon: "plus", label: "Add", tone: "ghost", onClick: () => {
       const groups = [...(app.addMenu || [])].sort((a, b) => a.order - b.order).map((g) => { try { return g.items(); } catch { return []; } }).filter((g) => g.length);
-      const items = [{ id: "scene", label: "Scene", disabled: !p.project, run: () => { const sc = p.edit((pr) => edits.addScene(pr)); if (sc) sel.pick(sc.id); } },
+      const items = [{ id: "scene", label: "Scene", disabled: !p.project, run: () => { const sc = p.edit((pr) => addScene(pr)); if (sc) sel.pick(sc.id); } },
         ...groups.flatMap((g) => [{ separator: true }, ...g])];
       c.menu.dropdown({ anchor: addButton, items, onPick: (id) => { const hit = items.find((i) => i.id === id); if (hit && hit.run) hit.run(); } });
     } });
@@ -140,7 +133,7 @@ const tools = {
 };
 
 // The shortcut help (a "?" that opens a pop-up) and the zoom controls, at the end of the same row.
-const KEYS = [["J", "Back 1 s"], ["K", "Pause"], ["L", "Play"], ["S", "Split at the playhead"], ["I / O", "Jump to clip start / end"], ["+ / −", "Zoom"]];
+const KEYS = [["J", "Back 1 s"], ["K", "Pause"], ["L", "Play"], ["S", "Split at the playhead"], ["I / O", "Jump to start / end of the picked clip"], ["+ / −", "Zoom"]];
 const zoom = {
   id: "timeline-zoom",
   mount: "timeline.toolbar.end",
@@ -158,7 +151,7 @@ const zoom = {
   },
 };
 
-// "4 clips · 3 active" in the row with the hint and zoom. The selection and the total time are already in the tools row.
+// "4 scenes · 3 videos" in the row with the hint and zoom. The selection and the total time are already in the tools row.
 const count = {
   id: "timeline-count",
   mount: "timeline.toolbar.end",
@@ -167,8 +160,8 @@ const count = {
     const p = app.project;
     const put = inPlace(host);
     const draw = () => {
-      const open = p.project, scenes = open ? open.scenes : [];
-      put(c.hint.default({ text: `${scenes.length} ${scenes.length === 1 ? "clip" : "clips"}` }).node);
+      const open = p.project, count = (list, one) => { const n = (list || []).length; return `${n} ${one}${n === 1 ? "" : "s"}`; };
+      put(c.hint.default({ text: open ? `${count(open.scenes, "scene")} · ${count(open.video_clips, "video")}` : "" }).node);
     };
     draw();
     return app.on(draw);

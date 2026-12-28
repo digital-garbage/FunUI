@@ -1,15 +1,16 @@
-// Which clip a shot continues from: the one right before its generation unit on the timeline.
-import { segments, genUnitId, isVideoClip } from "./scenes.js";
+// Which video a shot continues from: the one of the scene right before it.
+import { endOf, clipsOf } from "./clips.js";
+import { sameTake } from "./renders.js";
+import { planSeconds } from "./scenes.js";
 
-/** -> { sceneId, render, dur, srcIn } for the clip a shot should continue from, or { why } when there is nothing to continue from. */
+/** -> { sceneId, render: { media, inSec }, dur, reverse } for the video a shot should continue from, or { why } when there is nothing to continue from.
+ *  It is the current take of the scene before, up to where its last piece on Video 1 ends; a take that is not on Video 1 is used whole. */
 export function previousClip(p, scene) {
-  const unit = genUnitId(scene), segs = segments(p).filter((s) => s.kind === "scene");
-  const first = segs.findIndex((s) => genUnitId(s.scene) === unit);
-  if (first <= 0) return { why: "it is the first clip", quiet: true };
-  const prev = segs[first - 1];
-  if (prev.scene.excluded) return { why: "the clip before it is left out" };
-  if (isVideoClip(prev.scene)) return { why: "the clip before it is an imported video" };
-  const render = (p.scene_renders || {})[prev.scene.id];
-  if (!(render && render.media)) return { why: "the clip before it has no render yet" };
-  return { sceneId: prev.scene.id, render: { media: render.media, inSec: render.inSec || 0 }, dur: prev.dur, srcIn: prev.scene.source_in || 0, reverse: Boolean((prev.scene.effects || {}).reverse) };       // a reversed clip ends on its render's first picture
+  const at = (p.scenes || []).findIndex((s) => s.id === scene.id), prev = p.scenes[at - 1];
+  if (at <= 0) return { why: "it is the first scene", quiet: true };
+  if (prev.excluded) return { why: "the scene before it is left out" };
+  const render = (p.scene_renders || {})[prev.id];
+  if (!(render && render.media)) return { why: "the scene before it has no video yet" };
+  const piece = clipsOf(p).filter((k) => k.scene_id === prev.id && sameTake(k, render)).sort((a, b) => endOf(a) - endOf(b)).at(-1);
+  return { sceneId: prev.id, render: { media: render.media, inSec: piece ? piece.in_sec : 0 }, dur: piece ? piece.dur_sec : render.durationSec ?? planSeconds(prev, p), reverse: Boolean(piece && (piece.effects || {}).reverse) };       // a reversed clip ends on its render's first picture
 }

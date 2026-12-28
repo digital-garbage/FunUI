@@ -138,6 +138,9 @@ def test_the_monitor_waits_for_a_file_still_being_written(comfy, server):
 # --- clips that play backwards --------------------------------------------------------
 
 
+WINDOW = "filename=a.mp4&subfolder=&type=output&src_in=1&dur=2"           # the part of the file a video on the timeline shows: all of it is in the address
+
+
 def _project(comfy, **scene):
     proj = projects.Project(frame_rate=25, num_frames_per_scene=25, scenes=[projects.Scene(id="s1", **scene)],
                             scene_renders={"s1": {"media": {"filename": "a.mp4", "subfolder": "", "type": "output"},
@@ -147,21 +150,22 @@ def _project(comfy, **scene):
 
 
 @needs_ffmpeg
-def test_a_scene_segment_is_exactly_the_window_the_export_would_use(comfy, server):
+def test_a_segment_is_exactly_the_window_the_export_would_use(comfy, server):
     moov_at_end(comfy.output / "a.mp4", 4.0)
-    proj = _project(comfy, source_in=0.5, frames=50, frames_mode="timeline")     # 2 s at 25 fps, from 0.5 + 0.5
-    status, headers, body = get(server, f"{BASE}/projects/{proj.id}/preview-segment/s1")
+    proj = _project(comfy)
+    url = f"{BASE}/projects/{proj.id}/preview-segment/v1?{WINDOW}"
+    status, headers, body = get(server, url)
     assert status == 200 and headers["Cache-Control"] == "private, no-cache", "known by file name alone: the browser asks again each time"
     assert re.fullmatch(r'inline; filename="[0-9a-f]{12}\.mp4"', headers["Content-Disposition"]), "Save video as: a hash, not ComfyUI's name"
-    assert get(server, f"{BASE}/projects/{proj.id}/preview-segment/s1")[1]["Content-Disposition"] == headers["Content-Disposition"], "the same video keeps its name"
+    assert get(server, url)[1]["Content-Disposition"] == headers["Content-Disposition"], "the same video keeps its name"
     (comfy.root / "seg.mp4").write_bytes(body)
     assert files.moov_position(str(comfy.root / "seg.mp4")) == "front"
     assert probe(comfy.root / "seg.mp4")[0] == pytest.approx(2.0, abs=0.2)
-    assert get(server, f"{BASE}/projects/{proj.id}/preview-segment/s1")[2] == body        # cached: same bytes
+    assert get(server, url)[2] == body        # cached: same bytes
 
 
 @needs_ffmpeg
-def test_a_ghost_has_no_scene_so_the_window_comes_from_the_query(comfy, server):
+def test_a_video_whose_scene_is_gone_is_played_from_its_own_window(comfy, server):
     make_clip(comfy.output / "a.mp4", 4.0)
     proj = _project(comfy)
     url = (f"{BASE}/projects/{proj.id}/preview-segment/gone?filename=a.mp4&subfolder=&type=output"
@@ -176,19 +180,16 @@ def test_a_ghost_has_no_scene_so_the_window_comes_from_the_query(comfy, server):
 @needs_ffmpeg
 def test_a_long_reversed_clip_is_refused(comfy, server):
     make_clip(comfy.output / "a.mp4", 2.0)
-    long = _project(comfy, source_dur=90.0)
-    status, _h, body = get(server, f"{BASE}/projects/{long.id}/preview-segment/s1")
+    long = _project(comfy)
+    status, _h, body = get(server, f"{BASE}/projects/{long.id}/preview-segment/v1?{WINDOW}00")
     assert status == 400 and b"every frame in memory" in body
 
 
 def test_segment_edge_cases_are_answered_not_crashed(comfy, server):
     proj = _project(comfy)
-    assert get(server, f"{BASE}/projects/{proj.id}/preview-segment/s1")[0] == 400          # source not on disk
-    assert get(server, f"{BASE}/projects/aaaaaaaaaaaa/preview-segment/s1")[0] == 404       # no such project
-    excluded = projects.Project(scenes=[projects.Scene(id="s1", excluded=True)],
-                                scene_renders={"s1": {"media": {"filename": "a.mp4"}}})
-    projects.save(excluded)
-    assert get(server, f"{BASE}/projects/{excluded.id}/preview-segment/s1")[0] == 404
+    assert get(server, f"{BASE}/projects/{proj.id}/preview-segment/v1?{WINDOW}")[0] == 400          # source not on disk
+    assert get(server, f"{BASE}/projects/{proj.id}/preview-segment/v1")[0] == 404                   # nothing says which file
+    assert get(server, f"{BASE}/projects/aaaaaaaaaaaa/preview-segment/v1?{WINDOW}")[0] == 404       # no such project
 
 
 @needs_ffmpeg
@@ -205,20 +206,7 @@ def test_the_cache_deletes_the_oldest_files_past_its_cap(comfy, monkeypatch):
 
 
 @needs_ffmpeg
-def test_the_url_window_wins_over_a_project_that_has_not_been_saved_yet(comfy, server):
-    moov_at_end(comfy.output / "a.mp4", 4.0)
-    proj = _project(comfy, source_in=0.0, frames=25, frames_mode="timeline")      # saved: 1 s
-    status, _h, body = get(server, f"{BASE}/projects/{proj.id}/preview-segment/s1?dur=2.5&src_in=1")
-    assert status == 200
-    (comfy.root / "seg.mp4").write_bytes(body)
-    assert probe(comfy.root / "seg.mp4")[0] == pytest.approx(2.5, abs=0.2)
-    # a different head trim is a different segment, not the cached one
-    other = get(server, f"{BASE}/projects/{proj.id}/preview-segment/s1?dur=2.5&src_in=0")[2]
-    assert other != body
-
-
-@needs_ffmpeg
-def test_a_ghost_whose_scene_is_not_saved_yet_still_gets_its_in_point(comfy, server):
+def test_another_start_in_the_file_is_another_segment(comfy, server):
     make_clip(comfy.output / "a.mp4", 4.0)
     proj = _project(comfy)
     url = (f"{BASE}/projects/{proj.id}/preview-segment/new?filename=a.mp4&subfolder=&type=output"
@@ -262,21 +250,21 @@ def _post(port, path, body):
 def test_last_frame_route_saves_a_picture_to_the_temp_folder_once_and_flags_a_fade_to_black(comfy, server):
     from core import media
     moov_at_end(comfy.output / "a.mp4", 4.0)
-    proj = _project(comfy, frames=50, frames_mode="timeline")
+    proj = _project(comfy, frames=50, frames_mode="custom")
     serving._frames.clear()
     status, a = _post(server, f"{BASE}/projects/{proj.id}/last-frame", {"scene_id": "s1"})
     assert status == 200 and a["dark"] is False and media.path_for(a["media_id"])
     assert media.path_for(a["media_id"]).parent == comfy.temp and a["media_id"] not in [m["id"] for m in media.listing()]      # a working file in temp, never in the user's bin
     assert _post(server, f"{BASE}/projects/{proj.id}/last-frame", {"scene_id": "s1"})[1]["media_id"] == a["media_id"]     # same window: same file
     subprocess.run(["ffmpeg", "-y", "-f", "lavfi", "-i", "color=c=black:s=160x120:d=2:r=25", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(comfy.output / "black.mp4")], check=True, capture_output=True)
-    dark = _project(comfy, frames=50, frames_mode="timeline")
+    dark = _project(comfy, frames=50, frames_mode="custom")
     dark.scene_renders["s1"] = {"media": {"filename": "black.mp4", "subfolder": "", "type": "output"}, "inSec": 0}
     projects.save(dark)
     assert _post(server, f"{BASE}/projects/{dark.id}/last-frame", {"scene_id": "s1"})[1]["dark"] is True
     assert _post(server, f"{BASE}/projects/{dark.id}/last-frame", {"scene_id": "nope"})[0] == 404
     fresh = {"scene_id": "not_saved_yet", "render": {"media": {"filename": "a.mp4", "subfolder": "", "type": "output"}, "inSec": 0}}
     assert _post(server, f"{BASE}/projects/{proj.id}/last-frame", {**fresh, "dur": 2.0})[0] == 200          # the page is ahead of the saved project
-    assert _post(server, f"{BASE}/projects/{proj.id}/last-frame", fresh)[0] == 404                          # without its length there is nothing to go by
+    assert _post(server, f"{BASE}/projects/{proj.id}/last-frame", fresh)[0] == 200                          # without its length: as long as the project makes one
     assert _post(server, f"{BASE}/projects/{dark.id}/last-frame", {})[0] == 400
     middle = _post(server, f"{BASE}/projects/{proj.id}/last-frame", {"scene_id": "s1", "at": 0.5})
     assert middle[0] == 200 and media.path_for(middle[1]["media_id"]) and middle[1]["media_id"] != a["media_id"]      # its own picture, not the last one
@@ -296,7 +284,7 @@ def test_a_poster_is_a_small_still_made_once_and_a_missing_file_is_a_404(comfy, 
 def test_carry_log_route_records_the_slot_in_the_log_and_refuses_junk(comfy, server, monkeypatch):
     from core import log, log_policy, media
     monkeypatch.setattr(log_policy, "xverbose", True)
-    proj = _project(comfy, frames=50, frames_mode="timeline")
+    proj = _project(comfy, frames=50, frames_mode="custom")
     entry = media.save_scratch("last_frame_s1.png", b"\x89PNG\r\n\x1a\n", comfy.temp)
     log._reset()
     status, out = _post(server, f"{BASE}/projects/{proj.id}/carry-log", {"scene_id": "s2", "media_id": entry["id"], "reference": 3})
@@ -310,8 +298,8 @@ def test_carry_log_route_records_the_slot_in_the_log_and_refuses_junk(comfy, ser
 def test_a_new_video_under_a_deleted_videos_name_is_what_plays_and_the_browser_is_told_to_ask(comfy, server):
     """The output folder was emptied and ComfyUI numbered from 00001 again: the name the project holds now means another video."""
     make_clip(comfy.output / "a.mp4", 4.0, size="160x120")
-    proj = _project(comfy, source_in=0.5, frames=50, frames_mode="timeline")
-    url = f"{BASE}/projects/{proj.id}/preview-segment/s1"
+    proj = _project(comfy)
+    url = f"{BASE}/projects/{proj.id}/preview-segment/v1?{WINDOW}"
     status, headers, old = get(server, url)
     assert status == 200 and headers["Cache-Control"] == "private, no-cache"
     assert get(server, url, headers={"If-None-Match": headers["Etag"]})[0] == 304, "an unchanged video costs one short answer"
@@ -331,8 +319,8 @@ def test_a_new_video_under_a_deleted_videos_name_is_what_plays_and_the_browser_i
 @needs_ffmpeg
 def test_an_address_that_names_the_run_may_be_kept_by_the_browser(comfy, server):
     make_clip(comfy.output / "a.mp4", 4.0)
-    proj = _project(comfy, source_in=0.5, frames=50, frames_mode="timeline")
-    assert get(server, f"{BASE}/projects/{proj.id}/preview-segment/s1?v=run1")[1]["Cache-Control"] == "private, max-age=3600"
+    proj = _project(comfy)
+    assert get(server, f"{BASE}/projects/{proj.id}/preview-segment/v1?{WINDOW}&v=run1")[1]["Cache-Control"] == "private, max-age=3600"
     assert get(server, f"{BASE}/poster?filename=a.mp4&type=output&v=run1")[1]["Cache-Control"] == "private, max-age=86400"
 
 

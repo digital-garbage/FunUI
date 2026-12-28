@@ -1,7 +1,9 @@
-// Per-clip effects (stored on scene.effects) and the transition on a clip's outgoing edge. The render reads these as they are.
+import { nextTo } from "./clips.js";
+
+// Effects of a video on Video 1 (stored on clip.effects) and the transition on a clip's outgoing edge. The render reads these as they are.
 const ZOOM = { zoom_ratio: 0.15, zoom_frames: 25, zoom_start_frame: 0 };
 
-/** Apply a library effect to a scene. Zooms, flips, fill and reverse are switches: applying again turns them off. -> false if the id is unknown. */
+/** Apply a library effect to a video. Zooms, flips, fill and reverse are switches: applying again turns them off. -> false if the id is unknown. */
 export function applyEffect(sc, id, value) {
   const fx = { ...(sc.effects || {}) };
   const zoom = (way) => (fx.zoom === way ? Object.keys(ZOOM).concat("zoom").forEach((k) => delete fx[k]) : Object.assign(fx, { zoom: way, zoom_ratio: fx.zoom_ratio ?? ZOOM.zoom_ratio, zoom_frames: fx.zoom_frames ?? ZOOM.zoom_frames, zoom_start_frame: fx.zoom_start_frame ?? ZOOM.zoom_start_frame }));
@@ -44,11 +46,8 @@ const LABELS = [
   ["fade_in", (v) => (v > 0 ? `fade in ${v}s` : null)], ["fade_out", (v) => (v > 0 ? `fade out ${v}s` : null)],
 ];
 
-/** Whether the render has a clip after this one, for a transition to blend into. */
-export function hasNext(p, sc) {
-  const at = p.scenes.indexOf(sc);
-  return p.scenes.slice(at + 1).some((s) => !s.excluded || s.removed_from_plan);
-}
+/** Whether a video follows right after this one, for a transition to blend into. */
+export const hasNext = (p, k) => { const next = nextTo(p, k); return Boolean(next && !next.excluded); };
 
 /** What is on this clip, as short tags (so a switch can be seen to be on). A transition with no clip after it does nothing, so it is not shown. */
 export function tags(sc, p = null) {

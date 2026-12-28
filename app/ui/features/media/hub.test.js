@@ -395,14 +395,14 @@ test("the first tile of the bin is a pinned plus tile that opens the file choose
 });
 
 test("deleting a file the timeline plays from says so before it is gone", async () => {
-  const doc = { fixed_references: {}, scenes: [{ id: "s1", references: [], source: { type: "video", media_ref: "m1" } }],
+  const doc = { fixed_references: {}, scenes: [{ id: "s1", references: [] }], video_clips: [{ id: "v1", media_ref: "m1", start_sec: 0, dur_sec: 2, in_sec: 0 }],
     audio_tracks: [{ media_ref: "m3" }, { pinned_bin_ref: "m3" }], overlay_tracks: [{ media_ref: "m4" }] };
   const project = { selected: doc.scenes[0], project: doc, setScene: () => {}, edit: (fn) => fn(doc), addMade: (fn) => fn(doc) };
   const api = { media: async () => ({ media: [{ id: "m1", name: "cat.mp4", kind: "video" }, { id: "m2", name: "dog.png", kind: "image" }, { id: "m3", name: "rain.wav", kind: "audio" }, { id: "m4", name: "logo.png", kind: "image" }] }) };
   const host = document.createElement("div");
   hub.setup({ host, app: { project, api, mediaPeek: {}, say: () => {}, on: () => () => {} } });
   await new Promise((r) => setTimeout(r, 10));
-  for (const [name, words] of [["cat.mp4", "One clip on this project's timeline plays from it: Render stops there until you remove or replace it."], ["dog.png", ""],
+  for (const [name, words] of [["cat.mp4", "One video on this project's timeline plays from it: Render stops there until you remove or replace it."], ["dog.png", ""],
     ["rain.wav", "2 sounds or pictures on this project's timeline play from it: Render leaves them out and says so."], ["logo.png", "One sound or picture on this project's timeline plays from it: Render leaves it out and says so."]]) {
     document.querySelectorAll(".cx-popover").forEach((n) => n.remove());
     [...host.querySelectorAll(".cx-cell:not(.cx-cell-add)")].find((x) => x.textContent.includes(name))

@@ -1,11 +1,9 @@
 // The menubar: File, Edit, View, Help.
 import { composer as c } from "../../composer/composer.js";
 import { list, remove } from "../../shell/project.js";
-import { segments } from "../../shell/scenes.js";
-import { shownClip } from "../../shell/selection.js";
+import { clipById, clipsOf, removeClips, swapPlaces } from "../../shell/clips.js";
+import { shownScene, shownVideo } from "../../shell/selection.js";
 import * as edits from "../../shell/edits.js";
-
-const sceneIds = (p) => segments(p).filter((s) => s.kind === "scene").map((s) => s.id);
 
 export default {
   id: "menus",
@@ -14,7 +12,7 @@ export default {
   setup({ host, app }) {
     const p = app.project, sel = app.selection;
     const ask = (title, value, confirmLabel) => c.modal.prompt({ title, label: "Name", value, confirmLabel }).result;
-    const move = (by) => p.edit((pr) => { const order = sceneIds(pr), at = order.indexOf(sel.focus); return at >= 0 && edits.reorder(pr, sel.focus, at + by, order); });
+    const move = (by) => p.edit((pr) => swapPlaces(pr, sel.clip, by));
 
     // A file is chosen in a small window with a drop zone: the kit's own picker, no hidden input of ours.
     const choose = (title, hint, accept, multiple, onFiles) => {
@@ -80,7 +78,7 @@ export default {
       },
       undo: () => p.undo(), redo: () => p.redo(),
       add: () => { const sc = p.edit((pr) => edits.addScene(pr)); if (sc) sel.pick(sc.id); },
-      del: () => { const ids = [...sel.ids]; p.edit((pr) => ids.map((id) => edits.removeScene(pr, id)).some(Boolean)); },
+      del: () => { const ids = [...sel.ids], videos = sel.clips; if (videos.length) p.edit((pr) => removeClips(pr, videos)); else p.edit((pr) => ids.map((id) => edits.removeScene(pr, id)).some(Boolean)); },
       left: () => move(-1), right: () => move(1),
       refresh: () => app.say("preview.refresh"),
       wizard: () => app.say("wizard.open"),
@@ -88,9 +86,10 @@ export default {
       reset: () => app.resetLayout(),
       welcome: () => app.say("welcome.open"),
       exclude: () => {                       // all that are picked, as Delete: left out while one of them is still in, else taken back
-        if (!shownClip(app)) return;
-        const ids = new Set(sel.ids), out = p.project.scenes.some((s) => ids.has(s.id) && !s.excluded);
-        p.edit((pr) => { pr.scenes.forEach((s) => { if (ids.has(s.id)) s.excluded = out; }); return true; });
+        if (onTrack()) return;
+        const of = (pr) => (sel.clips.length ? sel.clips.map((id) => clipById(pr, id)) : pr.scenes.filter((s) => sel.ids.includes(s.id)));
+        const out = of(p.project).some((x) => !x.excluded);
+        p.edit((pr) => { const all = of(pr); all.forEach((x) => { x.excluded = out; }); return all.length > 0; });
       },
     };
     const menus = {
@@ -106,10 +105,11 @@ export default {
         Promise.resolve().then(() => app.api.backend()).then((b) => b.phase === "connected").catch(() => false).then((found) => { live = found; update(rows()); });
         return rows();
       },
-      Edit: () => { const sc = shownClip(app), order = p.project ? sceneIds(p.project) : [], at = sc ? order.indexOf(sc.id) : -1, none = sc ? undefined : "Pick a clip on the timeline first."; return [{ id: "undo", label: "Undo", hint: app.dom.mac ? "⌘Z" : "Ctrl+Z", disabled: !p.canUndo }, { id: "redo", label: "Redo", hint: app.dom.mac ? "⇧⌘Z" : "Ctrl+Shift+Z", disabled: !p.canRedo }, { separator: true },
-        { id: "add", label: "Add Scene", disabled: !p.project }, { id: "del", label: sel.ids.length > 1 ? `Delete ${sel.ids.length} Scenes` : "Delete Scene", disabled: !sel.ids.length || onTrack() }, { separator: true },
-        { id: "left", label: "Move Clip Left", hint: "earlier", disabled: at < 1, title: none || (at < 1 ? "It is the first clip already." : undefined) }, { id: "right", label: "Move Clip Right", hint: "later", disabled: at < 0 || at === order.length - 1, title: none || (at === order.length - 1 ? "It is the last clip already." : undefined) }, { separator: true },
-        { id: "exclude", label: sel.ids.length > 1 ? `Toggle Exclude of ${sel.ids.length} Scenes` : "Toggle Exclude", disabled: !sc, title: none }]; },
+      Edit: () => { const video = shownVideo(app), order = clipsOf(p.project), at = video ? order.indexOf(video) : -1, none = video ? undefined : "Pick a video on Video 1 first.";
+        const one = sel.clips.length ? "Video" : "Scene", n = (sel.clips.length || sel.ids.length), nothing = onTrack() || !(video || shownScene(app)) ? "Pick a scene or a video on the timeline first." : undefined, count = n > 1 ? `${n} ${one}s` : one; return [{ id: "undo", label: "Undo", hint: app.dom.mac ? "⌘Z" : "Ctrl+Z", disabled: !p.canUndo }, { id: "redo", label: "Redo", hint: app.dom.mac ? "⇧⌘Z" : "Ctrl+Shift+Z", disabled: !p.canRedo }, { separator: true },
+        { id: "add", label: "Add Scene", disabled: !p.project }, { id: "del", label: `Delete ${count}`, disabled: Boolean(nothing), title: nothing }, { separator: true },
+        { id: "left", label: "Move Video Left", hint: "earlier", disabled: at < 1, title: none || (at < 1 ? "It is the first video already." : undefined) }, { id: "right", label: "Move Video Right", hint: "later", disabled: at < 0 || at === order.length - 1, title: none || (at === order.length - 1 ? "It is the last video already." : undefined) }, { separator: true },
+        { id: "exclude", label: n > 1 ? `Toggle Exclude of ${count}` : "Toggle Exclude", disabled: Boolean(nothing), title: nothing || (one === "Video" ? "Render leaves this video out" : "Generate leaves this scene out") }]; },
       View: () => [{ id: "refresh", label: "Refresh Preview" }, { id: "reset", label: "Reset Layout" }],
       Help: () => {
         const running = app.has.has("tour.running");

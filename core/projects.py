@@ -1,7 +1,8 @@
-"""Projects: an ordered list of scenes, one JSON file each.
+"""Projects: an ordered list of scenes and the videos on the timeline, one JSON file each.
 
-A project is the editor's whole saved state: the scenes and what a person did to
-them on the timeline (trims, seams, effects, audio, overlays), the pipeline they
+A project is the editor's whole saved state: the scenes (the plan: what is to be
+generated, in which order), the videos on the timeline and what a person did to
+them there (place, trims, seams, effects), audio and overlays, the pipeline they
 configured, and the renders each scene last produced. It is the one thing in the
 app that outlives the code that wrote it, so everything read back is checked --
 each field by type and range, the free-form ones (effects, audio and overlay
@@ -10,8 +11,8 @@ whatever consumes them. A field this module does not name is DROPPED on save:
 that is how a hand-edited file or a hostile body is kept out of a path or a
 command line, and it is also why a new editor feature must add its field here.
 
-A scene's frames/fps follow the PROJECT until trimmed ("frames_mode"): a stale
-per-scene value never overrides a project length change.
+A scene's frames/fps follow the PROJECT until it has its own ("frames_mode"): a
+stale per-scene value never overrides a project length change.
 
 Synchronous, one file per project, stdlib json. Projects are small.
 """
@@ -24,7 +25,7 @@ import time
 import uuid
 from dataclasses import asdict, dataclass, field, fields
 
-from . import aside, config, legacy, media
+from . import aside, config, legacy, media, scene_videos
 
 #: A generated id, never a user-supplied name, is what reaches the filesystem.
 _ID = re.compile(r"\A[0-9a-f]{12}\Z")
@@ -54,8 +55,8 @@ MAX_GUIDES = 8
 _TOKEN = re.compile(r"\A[A-Za-z0-9_-]{1,64}\Z")
 #: What a free-form field (effects, tracks, pipeline settings) may weigh once it is JSON.
 MAX_BLOB = 256 * 1024 * 1024       # far above what 100 scenes with all their takes hold: a field over it is dropped
-FRAME_MODES = ("project", "timeline", "custom")
-SOURCE_TYPES = ("carry", "video", "v2v")        # the scene Source choice is gone: only the clips that play a file keep a type; every older value opens as "carry"
+FRAME_MODES = ("project", "custom")
+SOURCE_TYPES = ("carry", "v2v")        # the scene Source choice is gone: every other value opens as "carry"
 
 
 def is_token(value) -> bool:
@@ -196,14 +197,6 @@ class Scene:
     #: for the same reason source_image is: a reference is about THIS shot.
     references: list[str] = field(default_factory=list)
     #: {media id: slot number}: a reference pinned to its reference slot (R2 stays R2 when R1 is switched off).
-    #: The pixel transition at the seam AFTER this scene (length in frames), made from the finished pictures.
-    transition_frames: int | None = None
-    video_transition: str = ""
-    #: Per-clip pixel effects, flat: blur, fades, zoom, flips, crop, fit, reverse.
-    effects: dict = field(default_factory=dict)
-    #: Gain on this clip's own sound; separated = its sound lives on an audio track.
-    audio_volume: float = 1.0
-    audio_separated: bool = False
     #: Length and fps, used only in the "timeline"/"custom" modes; "project" follows the project.
     frames: int | None = None
     fps: int | None = None
@@ -214,30 +207,18 @@ class Scene:
     #: How this scene's reference videos are prepared; used when the project says "scene" (or "auto" and its own is off).
     video_input: dict = field(default_factory=lambda: _clean_video_input(None))
     excluded: bool = False
-    #: Timeline cuts of one generated clip share the root scene's id; only the root
-    #: (cut_offset_frames == 0) owns prompt, rating and source.
-    gen_unit_id: str | None = None
-    cut_offset_frames: int = 0
-    #: A copy of already-rendered media (copies made by an older version's Auto Montage, still loaded from saved projects): never generated, never part of another clip's unit.
-    reused: bool = False
-    #: Slip edit: where in the generated media this clip starts and how long it runs.
-    source_in: float = 0.0
-    source_dur: float | None = None
-    gap_after_sec: float = 0.0
-    #: Gone from the plan but its generated clip stays on the timeline.
-    removed_from_plan: bool = False
     #: Fields of the file that this version does not know (a newer FunUI wrote them): saved again as they came, so going back a version loses nothing.
     newer: dict = field(default_factory=dict)
 
     def eff_frames(self, project: "Project") -> int:
         """How many frames this clip runs. Only the "timeline"/"custom" modes use the scene's
         own number: in "project" mode a stale `frames` is ignored so the clip tracks the project."""
-        if self.frames_mode in ("timeline", "custom") and self.frames is not None:
+        if self.frames_mode == "custom" and self.frames is not None:
             return self.frames
         return project.num_frames_per_scene
 
     def eff_fps(self, project: "Project") -> int:
-        if self.fps_mode in ("timeline", "custom") and self.fps is not None:
+        if self.fps_mode == "custom" and self.fps is not None:
             return self.fps
         return project.frame_rate
 
@@ -249,7 +230,6 @@ class Scene:
         source_image = d.get("source_image")
         first_frame, last_frame = d.get("first_frame"), d.get("last_frame")
         raw_refs = d.get("references")
-        guide = d.get("gen_unit_id")
         return Scene(
             id=sid if is_token(sid) else _new_id(),
             text=_str(d.get("text")),
@@ -261,11 +241,6 @@ class Scene:
             last_frame=last_frame if media.is_id(last_frame) else None,
             guide_frames=_clean_guides(d.get("guide_frames")),
             references=[r for r in raw_refs if media.is_id(r)] if isinstance(raw_refs, list) else [],
-            transition_frames=_int(d.get("transition_frames"), None, 0, MAX_SETTING),
-            video_transition=_str(d.get("video_transition"), "", 40),
-            effects=_clean_effects(d.get("effects")),
-            audio_volume=_num(d.get("audio_volume"), 1.0, 0.0, 10.0),
-            audio_separated=_bool(d.get("audio_separated")),
             frames=_int(d.get("frames"), None, 1, MAX_SETTING),
             fps=_int(d.get("fps"), None, 1, 1000),
             frames_mode=d.get("frames_mode") if d.get("frames_mode") in FRAME_MODES else "project",
@@ -273,15 +248,33 @@ class Scene:
             source=_clean_source(d.get("source")),
             video_input=_clean_video_input(d.get("video_input")),
             excluded=_bool(d.get("excluded")),
-            gen_unit_id=guide if is_token(guide) else None,
-            cut_offset_frames=_int(d.get("cut_offset_frames"), 0, 0, 10 ** 7),
-            reused=_bool(d.get("reused")),
-            source_in=_num(d.get("source_in"), 0.0, 0.0, 10 ** 6),
-            source_dur=_num(d.get("source_dur"), None, 0.0, 10 ** 6),
-            gap_after_sec=_num(d.get("gap_after_sec"), 0.0, 0.0, 10 ** 5),
-            removed_from_plan=_bool(d.get("removed_from_plan")),
             newer=_newer(d, Scene),
         )
+
+
+def _clean_clips(raw) -> list:
+    """The videos on the timeline, each with its own place in time: {id, start_sec, dur_sec, in_sec (where in its file it starts), media (a
+    render) or media_ref (a file of the media bin), scene_id (the scene that made it), promptId, seed, file_sec (how long its file is), fps, effects,
+    video_transition and transition_frames (the seam after it), audio_volume, excluded}. One with nothing to play or no length is dropped."""
+    out, seen = [], set()
+    for d in _dicts(raw):
+        ref, render = d.get("media_ref"), d.get("media")
+        ref = ref[:200] if isinstance(ref, str) and ref else None
+        render = _blob(render, dict) if isinstance(render, dict) and isinstance(render.get("filename"), str) and render["filename"] else None
+        dur = _num(d.get("dur_sec"), 0.0, 0.0, 10 ** 6)
+        if not (ref or render) or dur <= 0:
+            continue
+        cid = d.get("id") if is_token(d.get("id")) and d.get("id") not in seen else _new_id()
+        seen.add(cid)
+        known = {"id": cid, "scene_id": d.get("scene_id") if is_token(d.get("scene_id")) else None,
+                 "start_sec": _num(d.get("start_sec"), 0.0, 0.0, 10 ** 6), "dur_sec": dur, "in_sec": _num(d.get("in_sec"), 0.0, 0.0, 10 ** 6),
+                 "media_ref": ref, "media": None if ref else render, "promptId": _str(d.get("promptId"), None, 200) or None, "seed": _int(d.get("seed")),
+                 "file_sec": _num(d.get("file_sec"), None, 0.0, 10 ** 6), "fps": _int(d.get("fps"), None, 1, 1000),
+                 "effects": _clean_effects(d.get("effects")), "video_transition": _str(d.get("video_transition"), "", 40),
+                 "transition_frames": _int(d.get("transition_frames"), None, 0, MAX_SETTING), "audio_volume": _num(d.get("audio_volume"), 1.0, 0.0, 10.0),
+                 "excluded": _bool(d.get("excluded"))}
+        out.append({**{k: v for k, v in d.items() if isinstance(k, str) and k not in known}, **known})
+    return out
 
 
 def _clean_video(raw) -> dict:
@@ -420,9 +413,11 @@ class Project:
     resolution_basis: str = "short"
     #: Media ids marked "R", in mark order (R1, R2, ...): the order IS the identity.
     references: list = field(default_factory=list)
-    #: Which clip's own resolution the final render takes: "" = the first clip on the timeline,
-    #: "project" = the project's Width x Height, otherwise a scene id.
+    #: Which video's own resolution the final render takes: "" = the first one on the timeline,
+    #: "project" = the project's Width x Height, otherwise the id of a video on the timeline.
     export_size_from: str = ""
+    #: What plays: the videos on the timeline, each with its own start. They are independent of the scenes that made them (see _clean_clips).
+    video_clips: list = field(default_factory=list)
     audio_tracks: list = field(default_factory=list)
     overlay_lanes: list = field(default_factory=list)
     overlay_tracks: list = field(default_factory=list)
@@ -443,42 +438,19 @@ class Project:
     #: otherwise the scene's; "project" / "scene" = that one only.
     video_input: dict = field(default_factory=lambda: _clean_video_input(None))
     video_input_from: str = "auto"
-    #: What each scene last rendered ({media, inSec, promptId}) and the removed scenes whose
-    #: clip still previews: a reload shows the timeline the person left.
+    #: The take each scene has now: {media, promptId, durationSec, frames (the length it was planned at)}. Its videos on the timeline are in `video_clips`.
     scene_renders: dict = field(default_factory=dict)
-    #: Earlier takes of a scene: {scene id: [{media, promptId, rating}]}, newest last; the one on the clip is scene_renders'.
+    #: Earlier takes of a scene: {scene id: [{media, promptId, rating}]}, newest last; the scene's current one is scene_renders'.
     scene_variants: dict = field(default_factory=dict)
     #: Ratings of renders whose files are gone (generated files do not outlive a the backend restart): [{rating, rated: {text, at}, promptId}].
     #: A rating is about the prompt it was given to, so it is kept without the video.
     past_ratings: list = field(default_factory=list)
-    #: Cut order (scene ids in TIMELINE order), empty = follow the plan; True once reordered by hand.
-    timeline_order: list = field(default_factory=list)
-    timeline_manually_ordered: bool = False
     #: As in Scene: what a newer FunUI wrote into the file.
     newer: dict = field(default_factory=dict)
 
-    def _detach_saved_audio(self) -> None:
-        """Keep the source and absolute position of tracks separated in older versions."""
-        scenes = {scene.id: scene for scene in self.scenes}
-        for track in self.audio_tracks:
-            if track.get("kind") != "separated" or not (track.get("pinned_media") or track.get("pinned_bin_ref")):
-                continue
-            duration = _num(track.get("pinned_dur", track.get("source_dur")), 0.0, 0.0)
-            if duration <= 0:
-                continue
-            start_in = _num(track.get("pinned_in_sec", track.get("source_in_sec")), 0.0, 0.0)
-            owner = track.pop("scene_id", None)
-            scene = scenes.get(owner) if isinstance(owner, str) else None
-            if scene is not None:
-                scene.audio_separated, scene.audio_volume = False, 0.0
-            track.update(kind="detached", source_in_sec=start_in, source_dur=duration,
-                         source_end_sec=start_in + max(duration, _num(track.get("full_dur"), duration, duration)))
-            for key in ("pinned_in_sec", "pinned_dur", "full_dur", "user_dur", "offset_sec"):
-                track.pop(key, None)
-
     @staticmethod
     def from_dict(d) -> "Project":
-        d = legacy.data(d) if isinstance(d, dict) else {}
+        d = scene_videos.split(legacy.data(d)) if isinstance(d, dict) else {}
         pid = d.get("id")
         raw = d.get("scenes")
         negative = d.get("negative")
@@ -509,6 +481,7 @@ class Project:
             resolution_basis=d.get("resolution_basis") if d.get("resolution_basis") in RESOLUTION_BASES else "area",
             references=[r for r in _blob(d.get("references"), list) if isinstance(r, str) and r][:256],
             export_size_from=_str(d.get("export_size_from"), "", 128),
+            video_clips=_clean_clips(d.get("video_clips")),
             audio_tracks=_dicts(d.get("audio_tracks")),
             overlay_lanes=_dicts(d.get("overlay_lanes")),
             overlay_tracks=_dicts(d.get("overlay_tracks")),
@@ -522,8 +495,6 @@ class Project:
             scene_renders={k: v for k, v in _blob(d.get("scene_renders"), dict).items() if isinstance(v, dict)},
             scene_variants={k: [t for t in v if isinstance(t, dict)] for k, v in _blob(d.get("scene_variants"), dict).items() if isinstance(v, list)},
             past_ratings=_dicts(d.get("past_ratings")),
-            timeline_order=[i for i in _blob(d.get("timeline_order"), list) if is_token(i)],
-            timeline_manually_ordered=_bool(d.get("timeline_manually_ordered")),
             newer=_newer(d, Project),
         )
         seen = set()
@@ -531,7 +502,6 @@ class Project:
             if scene.id in seen:
                 scene.id = _new_id()
             seen.add(scene.id)
-        project._detach_saved_audio()
         return project
 
     def to_dict(self) -> dict:
@@ -611,8 +581,8 @@ def get(project_id: str) -> Project | None:
 
 
 def lost(raw, project: Project) -> list[str]:
-    """What the file held that the project read from it does not: "timeline_order", "scene 2 references"."""
-    fields = raw if isinstance(raw, dict) else {}
+    """What the file held that the project read from it does not: "overlay_tracks", "scene 2 references"."""
+    fields = scene_videos.split(raw) if isinstance(raw, dict) else {}
     out = [k for k, v in fields.items() if k != "id" and _not_kept(v, getattr(project, k, v))]
     scenes = fields.get("scenes")
     if isinstance(scenes, list) and len(scenes) == len(project.scenes):
@@ -620,6 +590,9 @@ def lost(raw, project: Project) -> list[str]:
                 for k, v in was.items() if _not_kept(v, getattr(now, k, v))]
     elif isinstance(scenes, list) and scenes:
         out.append(f"{max(0, len(scenes) - len(project.scenes))} of {len(scenes)} scenes")
+    clips = fields.get("video_clips")
+    if isinstance(clips, list) and len(clips) > len(project.video_clips) > 0:
+        out.append(f"{len(clips) - len(project.video_clips)} of {len(clips)} videos")
     return out
 
 

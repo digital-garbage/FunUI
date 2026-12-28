@@ -1,18 +1,19 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { seconds, planSeconds, snapFrames, segments, orderedScenes, totalSeconds, clock, genUnitId, anchorOf, LTX_GRID } from "../scenes.js";
+import { LTX_GRID, anchorOf, clock, plan, planSeconds, planTotal, sceneNo, snapFrames, startOf } from "../scenes.js";
 
-const P = { num_frames_per_scene: 97, frame_rate: 25, scenes: [{ id: "a" }, { id: "b" }, { id: "c", gap_after_sec: 1 }], scene_renders: {} };
+const P = { num_frames_per_scene: 97, frame_rate: 25, scenes: [{ id: "a" }, { id: "b" }, { id: "c" }], scene_renders: {} };
 
-test("a scene follows the project's length until trimmed", () => {
+test("a scene follows the project's length until it has one of its own", () => {
   assert.equal(planSeconds(P.scenes[0], P), 97 / 25);
-  assert.equal(planSeconds({ id: "x", frames_mode: "timeline", frames: 49 }, P), 49 / 25);
+  assert.equal(planSeconds({ id: "x", frames_mode: "custom", frames: 49 }, P), 49 / 25);
 });
 
-test("a render keeps the length it was made at when the project changes", () => {
-  const p = { ...P, scene_renders: { a: { durationSec: 5 } } };
-  assert.equal(seconds(p.scenes[0], p), 5);
-  assert.equal(seconds({ id: "a", frames_mode: "timeline", frames: 25 }, p), 1, "an explicit trim wins over the frozen length");
+test("the plan uses the rate the model really played a video at, its own video first", () => {
+  const p = { ...P, scene_renders: { a: { durationSec: 5, frames: 100, fps: 25 }, b: { durationSec: 2, frames: 100, fps: 25 } } };
+  assert.deepEqual(p.scenes.map((s) => planSeconds(s, p)), [4.85, 1.94, 4.85]);
+  assert.equal(planSeconds({ id: "x", fps_mode: "custom", fps: 50 }, p), 97 / 50, "asked for at another rate says nothing");
+  assert.equal(planSeconds(P.scenes[0], { ...P, scene_renders: { a: { durationSec: 5 } } }), 97 / 25, "a video of unknown frames says nothing");
 });
 
 test("frames snap onto the model's grid, never below one step", () => {
@@ -20,26 +21,15 @@ test("frames snap onto the model's grid, never below one step", () => {
   assert.equal(snapFrames(100, "ceil"), 105);
   assert.equal(snapFrames(1), 9);
   assert.equal(snapFrames(40, "round", { step: 17, base: 5 }), 39);
-});
-
-test("the cut follows the plan until a person orders it, then keeps their order and heals around deletions", () => {
-  assert.deepEqual(orderedScenes(P).map((s) => s.id), ["a", "b", "c"]);
-  const p = { ...P, timeline_manually_ordered: true, timeline_order: ["c", "gone", "a"] };
-  assert.deepEqual(orderedScenes(p).map((s) => s.id), ["c", "a", "b"]);
-});
-
-test("segments lay scenes and pauses end to end", () => {
-  const segs = segments(P);
-  assert.deepEqual(segs.map((s) => s.id), ["a", "b", "c", "gap:c"]);
-  assert.equal(segs[1].start, 97 / 25);
-  assert.equal(totalSeconds(P), 3 * (97 / 25) + 1);
-});
-
-test("a gen unit is its own id unless a cut says otherwise", () => {
-  assert.equal(genUnitId({ id: "a" }), "a");
-  assert.equal(genUnitId({ id: "b", gen_unit_id: "a" }), "a");
-  assert.equal(clock(125), "02:05");
   assert.deepEqual(LTX_GRID, { step: 8, base: 1, fps: null });
+});
+
+test("the Scenes row lays every scene end to end in the plan's order, a left-out one in its place", () => {
+  const p = { ...P, scenes: [{ id: "a" }, { id: "b", excluded: true }, { id: "c", frames_mode: "custom", frames: 25 }] };
+  assert.deepEqual(plan(p).map((s) => [s.id, s.start, s.dur]), [["a", 0, 3.88], ["b", 3.88, 3.88], ["c", 7.76, 1]]);
+  assert.deepEqual([startOf(p, "c"), startOf(p, "gone"), planTotal(p), sceneNo(p, "c"), sceneNo(p, "gone")], [7.76, 0, 8.76, 3, 0]);
+  assert.deepEqual([plan({}), planTotal({})], [[], 0]);
+  assert.equal(clock(125), "02:05");
 });
 
 test("a scene's own prefix replaces the project's anchor, even an empty one", () => {

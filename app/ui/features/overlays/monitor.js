@@ -4,14 +4,15 @@ import * as ov from "../../shell/overlays.js";
 import { clipSpecs } from "../render/clips.js";
 import { sizes } from "../../shell/bin.js";
 import { viewUrl } from "../../shell/run.js";
-import { isPicture, totalSeconds } from "../../shell/scenes.js";
+import { isPicture } from "../../shell/scenes.js";
+import { totalSeconds } from "../../shell/clips.js";
 import { sizeOf } from "../../shell/frame_grid.js";
 
 /** The clip whose size the final render gets ("Final render size"): the chosen one, else the first; null when that is the project's own size. */
 export function sizingClip(open) {
   if (open.export_size_from === "project") return null;
-  const { clips } = clipSpecs(open);
-  return clips.find((x) => open.export_size_from && x.scene_id === open.export_size_from) || clips[0] || null;
+  const clips = clipSpecs(open);
+  return clips.find((x) => open.export_size_from && x.clip_id === open.export_size_from) || clips[0] || null;
 }
 
 const shapes = new Map();        // address -> [width, height] of a finished clip; null while the browser reads it, or when it cannot

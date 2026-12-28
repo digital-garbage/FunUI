@@ -1,4 +1,4 @@
-// Export and Save to media bin: the picked clips, joined in timeline order, as one file. Nothing else is applied.
+// Export and Save to media bin: the picked videos, joined in timeline order, as one file. Nothing else is applied.
 import { composer as c } from "../../composer/composer.js";
 import { viewUrl } from "../../shell/run.js";
 import { inPlace } from "../../shell/place.js";
@@ -19,9 +19,8 @@ export default {
 
     // -> the joined file ({media, kept: its entry in the bin, under Exports}), or null (already told why)
     async function join() {
-      const open = p.project, { clips, missing } = clipSpecs(open, new Set(sel.ids));
-      if (!clips.length) return tell("Generate the picked clip(s) first, or pick a video clip that has media."), null;
-      if (missing && !(await c.modal.dialogue({ title: "Some clips have no render", message: `${missing} picked clip(s) have no render yet and will be skipped. Continue with ${clips.length}?`, confirmLabel: "Continue" }).result)) return null;
+      const open = p.project, clips = clipSpecs(open, new Set(sel.clips));
+      if (!clips.length) return tell("Pick a video on Video 1 first."), null;
       await p.stored();
       const state = await runJob(`${RENDER}/projects/${open.id}/export-clips`, { clips });
       return state.state === "done" ? state : (failed(state.detail || "The export failed."), null);
@@ -58,9 +57,9 @@ export default {
       if (done) told(done.kept);
     });
     function draw() {
-      const off = busy || !p.project || !sel.ids.length, lane = sound(), why = busy ? "Working on the last one…" : !p.project ? "Open a project first." : !sel.ids.length ? "Pick a clip on the timeline first." : undefined;
-      put(c.button.sm({ label: "⤓ Export", tone: "ghost", disabled: off, onClick: exportIt, title: why || "Join the picked clips and download them (as they are: no effects, transitions or overlays, and a clip whose sound was separated is silent. Render makes the full cut)" }).node,
-        c.iconButton.toolbar({ icon: "archive", label: lane ? "Keep the selected audio in the media bin, under Exports" : "Keep the selected clips in the media bin, under Exports", title: lane ? (lane.pinned_bin_ref ? undefined : "This track has no sound file of its own to keep.") : why, disabled: lane ? busy || !lane.pinned_bin_ref : off, onClick: toBin }).node,
+      const off = busy || !p.project || !sel.clips.length, lane = sound(), why = busy ? "Working on the last one…" : !p.project ? "Open a project first." : !sel.clips.length ? "Pick a video on Video 1 first." : undefined;
+      put(c.button.sm({ label: "⤓ Export", tone: "ghost", disabled: off, onClick: exportIt, title: why || "Join the picked videos and download them (as they are: no effects, transitions or overlays, and a video whose sound was separated is silent. Render makes the full cut)" }).node,
+        c.iconButton.toolbar({ icon: "archive", label: lane ? "Keep the selected audio in the media bin, under Exports" : "Keep the selected videos in the media bin, under Exports", title: lane ? (lane.pinned_bin_ref ? undefined : "This track has no sound file of its own to keep.") : why, disabled: lane ? busy || !lane.pinned_bin_ref : off, onClick: toBin }).node,
         c.iconButton.toolbar({ icon: "camera", label: "Save the current frame to media bin", title: app.monitor?.canSaveFrame?.() ? undefined : "There is no picture in the preview to save.", disabled: !app.monitor?.canSaveFrame?.(), onClick: () => app.monitor?.saveFrame?.() }).node);
     }
     draw();

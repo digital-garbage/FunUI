@@ -89,7 +89,7 @@
      Everything below the first breakpoint is built to wrap, never to clip. */
   --win-margin: var(--sp-7);          /* the room a window or popover keeps from the viewport edge */
   --lane-gutter-w: 64px;              /* timeline: label column */
-  --lane-h-video: 96px;  --lane-h-audio: 44px;  --lane-h-overlay: 40px;
+  --lane-h-video: 96px;  --lane-h-scene: 56px;  --lane-h-audio: 44px;  --lane-h-overlay: 40px;
 
   /* ── component sizes ─────────────────────────────────────────────────
      What is not a step of the spacing scale but is still one number in one

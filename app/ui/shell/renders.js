@@ -1,12 +1,11 @@
 // What the steps that rewrite a finished render (upscale, interpolate) share: naming a file, waiting for its background job, swapping it under every
 // scene that plays it, and remembering which steps a file has been through so two "always" modes can never feed each other forever. Pure of the page.
-import { firstScene, genUnitId, isGenerative, unitRoot } from "./scenes.js";
 
 export const keyOf = (m) => `${m.type || "output"}/${m.subfolder || ""}/${m.filename}`;
 
 /** For the "always" modes: a function to call at every change of the open project, that answers the media rendered since the last call. What was there
- *  when a project was first opened is left alone, and so is a file that is already on a clip or among the takes: a split, or stepping to another
- *  take, makes no video. A render that arrived while another project was open is answered when its project is opened again. */
+ *  when a project was first opened is left alone, and so is a file that is already the scene's or among its takes: stepping to another take
+ *  makes no video. A render that arrived while another project was open is answered when its project is opened again. */
 export function freshRenders() {
   const left = new Map();                                      // project id -> the files it had when it was left
   let seen = null, obj = null, id = "";
@@ -69,20 +68,21 @@ export function takeAt(takes, now) {
   return exact >= 0 || !now.promptId ? exact : takes.findIndex(run);
 }
 
-/** Every scene render that plays `from` gets `to` (one file backs a whole chain run); `from` stays as a take of its own beside it. -> how many were swapped. */
-/** Whether a clip plays `media` now (a finished job's file may have gone to a take that is not on the clip). */
-export const plays = (p, media) => Object.values((p || {}).scene_renders || {}).some((r) => r && r.media && keyOf(r.media) === keyOf(media));
+/** Whether a scene has `media` as its take now, or a video on the timeline plays it (a finished job's file may have gone to another take). */
+export const plays = (p, media) => [...Object.values((p || {}).scene_renders || {}), ...((p || {}).video_clips || [])].some((r) => r && r.media && keyOf(r.media) === keyOf(media));
 
+/** Every scene render and every video on the timeline that plays `from` gets `to` (one file backs a whole chain run); `from` stays as a take of its own beside it. -> how many were swapped. */
 export function swap(p, from, to) {
   const same = (m) => !!m && keyOf(m) === keyOf(from);
   let n = 0;
   const onClip = new Set();
   for (const s of p.scenes || []) {                              // a render from before takes were kept: the original becomes the first one
     const r = (p.scene_renders || {})[s.id];
-    if (r && same(r.media) && !(s.cut_offset_frames > 0) && !((p.scene_variants || {})[s.id] || []).length)
-      (p.scene_variants ||= {})[s.id] = [{ media: r.media, ...(r.promptId ? { promptId: r.promptId } : {}), rating: s.rating || "", rated: s.rated || {}, ...(r.durationSec ? { secs: r.durationSec } : {}), ...(Number.isInteger(r.seed) ? { seed: r.seed } : {}), ...(r.text !== undefined ? { text: r.text } : {}), ...(r.expandedText !== undefined ? { expandedText: r.expandedText } : {}) }];
+    if (r && same(r.media) && !((p.scene_variants || {})[s.id] || []).length)
+      (p.scene_variants ||= {})[s.id] = [{ media: r.media, ...(r.promptId ? { promptId: r.promptId } : {}), rating: s.rating || "", rated: s.rated || {}, ...(r.durationSec ? { secs: r.durationSec } : {}), ...(r.frames ? { frames: r.frames } : {}), ...(Number.isInteger(r.seed) ? { seed: r.seed } : {}), ...(r.text !== undefined ? { text: r.text } : {}), ...(r.expandedText !== undefined ? { expandedText: r.expandedText } : {}) }];
   }
   for (const [id, r] of Object.entries(p.scene_renders || {})) if (r && same(r.media)) { onClip.add(id); p.scene_renders[id] = { ...r, media: to }; n += 1; }
+  for (const k of p.video_clips || []) if (same(k.media)) { k.media = to; n += 1; }
   for (const [id, list] of Object.entries(p.scene_variants || {})) {
     const i = (list || []).findIndex((t) => same(t.media));
     if (i < 0) continue;
@@ -123,18 +123,19 @@ export function pickUpJobs(api, project, tool, each) {
   };
 }
 
-/** Every render file a project names (the one on each clip and every take), once each. */
+/** Every render file a project names (every scene's, every take, and the videos on the timeline), once each. */
 export function renderFiles(p) {
   const seen = new Map();
   const add = (m) => { if (m && m.filename && !seen.has(keyOf(m))) seen.set(keyOf(m), { filename: m.filename, subfolder: m.subfolder || "", type: m.type || "output" }); };
   Object.values(p.scene_renders || {}).forEach((r) => add(r && r.media));
+  (p.video_clips || []).forEach((k) => add(k.media));
   Object.values(p.scene_variants || {}).forEach((list) => (list || []).forEach((t) => add(t && t.media)));
   return [...seen.values()];
 }
 
 const MAX_PAST_RATINGS = 5000;
 
-/** Forget every render and take whose file is gone (`gone`: a Set of keyOf names). A clip left without a render is "not made yet" again.
+/** Forget every render, take and video on the timeline whose file is gone (`gone`: a Set of keyOf names). A scene left without a render is "not made yet" again.
  *  A rating is about the prompt it was given to, not about the file: each one moves to the project's `past_ratings`
  *  ({rating, rated: {text, at}, promptId}), where what learns from ratings still reads it. -> true when something was forgotten. */
 export function forgetGone(p, gone) {
@@ -151,7 +152,7 @@ export function forgetGone(p, gone) {
     if (!dead(r && r.media)) continue;
     const sc = (p.scenes || []).find((s) => s.id === id);
     onClip.set(id, r);
-    if (sc && !(sc.cut_offset_frames > 0)) keep(sc.rating, sc.rated, r.text ?? sc.text, r.promptId);       // a cut half shares its unit's rating: counted on the first half only
+    if (sc) keep(sc.rating, sc.rated, r.text ?? sc.text, r.promptId);
     if (sc) Object.assign(sc, { rating: "", rated: {} });
     delete p.scene_renders[id];
     hit = true;
@@ -168,18 +169,18 @@ export function forgetGone(p, gone) {
     if (left.length) p.scene_variants[id] = left; else delete p.scene_variants[id];
     hit = true;
   }
+  const playing = (p.video_clips || []).filter((k) => !dead(k.media));
+  if (playing.length < (p.video_clips || []).length) { p.video_clips = playing; hit = true; }
   if (p.past_ratings && p.past_ratings.length > MAX_PAST_RATINGS) p.past_ratings.splice(0, p.past_ratings.length - MAX_PAST_RATINGS);
   return hit;
 }
 
-/** The finished videos of the picked clips, one for each generation unit: what a clip tool's button works on. */
+/** The finished videos of what is picked: what an upscale or interpolate button works on. A picked video is itself, a picked scene its take. */
 export function pickedRenders(project, sel) {
-  const found = new Map();
-  for (const id of (sel.ids || []).length ? sel.ids : [project && (firstScene(project) || {}).id]) {
-    const sc = project && project.scenes.find((s) => s.id === id);
-    const root = sc && isGenerative(sc) ? unitRoot(project, genUnitId(sc)) : null;
-    const r = root && (project.scene_renders || {})[root.id];
-    if (r && r.media) found.set(keyOf(r.media), r.media);
-  }
+  if (!project) return [];
+  const found = new Map(), add = (m) => { if (m && m.filename) found.set(keyOf(m), m); };
+  (sel.clips || []).forEach((id) => add(((project.video_clips || []).find((k) => k.id === id) || {}).media));
+  if ((sel.clips || []).length) return [...found.values()];
+  for (const id of (sel.ids || []).length ? sel.ids : [((project.scenes || [])[0] || {}).id]) add(((project.scene_renders || {})[id] || {}).media);
   return [...found.values()];
 }

@@ -267,32 +267,20 @@ def peaks(q) -> dict:
 
 
 def scene_clip(project, scene_id: str, render: dict | None = None, window: dict | None = None) -> dict:
-    """The window of its render that a scene shows: the same one the export uses.
+    """The window of its render that a scene's video shows: the same one the export uses.
 
-    `window` ({dur, src_in} from the URL) wins over the saved project: the editor autosaves
-    seconds after a trim, and a segment is cached for an hour under its URL, so the bytes
-    must follow what the URL says, never a project that has not caught up. A scene the saved
-    project does not hold yet is answered from `render` and `window` alone."""
-    scene = next((s for s in project.scenes if s.id == scene_id), None)
-    window = window or {}
-    if scene is None and render is not None and (window.get("dur") or 0) > 0:
-        scene = projects.Scene(id=scene_id)
-    if scene is None or scene.excluded:
-        raise KeyError(f"scene {scene_id}")
+    `render` and `window` ({dur, src_in}) come from the page and win over the saved project: the editor autosaves seconds after a
+    change. Without them the whole of what the scene made last is taken."""
+    scene, window = next((s for s in project.scenes if s.id == scene_id), None), window or {}
     render = render if render is not None else (project.scene_renders.get(scene_id) or {})
     media = render.get("media") if isinstance(render.get("media"), dict) else {}
     if not media.get("filename"):
         raise KeyError(f"no render for {scene_id}")
-    fps = float(scene.eff_fps(project) or 25)
-    dur = float(scene.source_dur) if scene.source_dur is not None else scene.eff_frames(project) / fps
-    src_in = float(scene.source_in or 0)
-    if window.get("dur") is not None and window["dur"] > 0:
-        dur = window["dur"]
-    if window.get("src_in") is not None and window["src_in"] >= 0:
-        src_in = window["src_in"]
+    fps = float((scene.eff_fps(project) if scene else project.frame_rate) or 25)
+    dur = window.get("dur") if (window.get("dur") or 0) > 0 else _f(render.get("durationSec")) or (scene.eff_frames(project) if scene else project.num_frames_per_scene) / fps
     return {"filename": media["filename"], "subfolder": media.get("subfolder") or "",
             "type": media.get("type") or "output",
-            "in": src_in + _f(render.get("inSec")), "dur": dur, "fps": fps}
+            "in": max(0.0, window.get("src_in") or 0.0) + _f(render.get("inSec")), "dur": dur, "fps": fps}
 
 
 def _f(value, default=0.0):
@@ -331,19 +319,6 @@ def bin_clip(q) -> dict | None:
     return {"bin_media_ref": q["bin"], "filename": q["bin"], "subfolder": "", "type": "bin",
             "in": max(0.0, window["src_in"] or 0.0), "dur": window["dur"]}
 
-
-def ghost_clip(q) -> dict | None:
-    """A removed scene whose clip still previews has no scene: the whole window is in the query."""
-    if not q.get("filename") or q.get("dur") is None:
-        return None
-    try:
-        start, dur = float(q.get("render_in") or 0) + float(q.get("src_in") or 0), float(q["dur"])
-    except (TypeError, ValueError):
-        return None
-    if start != start or dur != dur:
-        return None
-    return {"filename": q["filename"], "subfolder": q.get("subfolder") or "",
-            "type": q.get("type") or "output", "in": start, "dur": dur}
 
 
 DARK_MEAN, DARK_PEAK = 20.0, 70.0     # a fade-out is dark AND flat: a night scene with a lit window has a bright few percent
@@ -477,9 +452,7 @@ async def segment(request, project) -> "web.StreamResponse":
     try:
         clip = bin_clip(q) or scene_clip(project, scene_id, query_render(q), query_window(q))
     except KeyError as exc:
-        clip = ghost_clip(q)
-        if clip is None:
-            return web.json_response({"detail": f"No render for this scene ({exc})."}, status=404)
+        return web.json_response({"detail": f"No render for this clip ({exc})."}, status=404)
     try:
         src = files.clip_path(clip)
         sig = files.signature(src)

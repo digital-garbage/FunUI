@@ -29,6 +29,6 @@ test("a reason belongs to the rated clip, and a pick for a replaced render says 
     project.scene_renders.a = { ...project.scene_renders.a, promptId: "run-c" };
     await click("Liked");
     assert.equal(sent.length, 1);
-    assert.match(document.body.textContent, /Not rated: this scene got a new render/);
+    assert.match(document.body.textContent, /Not rated: this scene got a new video/);
   } finally { teardownDom(); }
 });

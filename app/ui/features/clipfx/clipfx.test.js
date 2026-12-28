@@ -10,9 +10,9 @@ test("the Effect and Transition windows open with what the clip has, and need a 
   setupDom();
   try {
     const { default: feature } = await import("./index.js");
-    const scene = { id: "a", video_transition: "wipeleft", transition_frames: 40, effects: { blur: 0.8, zoom: "in" } };
-    const open = { id: "p", scenes: [scene, { id: "b" }] };
-    const app = { project: { project: open, edit: (fn) => fn(open) }, selection: { ids: ["a"], focus: "a" }, timelineSelection: {}, api: { renderLibrary: async () => LIBRARY }, addMenu: [], clipTags: [], sceneSections: [] };
+    const scene = { id: "a", start_sec: 0, dur_sec: 2, in_sec: 0, video_transition: "wipeleft", transition_frames: 40, effects: { blur: 0.8, zoom: "in" } };
+    const open = { id: "p", scenes: [], video_clips: [scene, { id: "b", start_sec: 2, dur_sec: 2, in_sec: 0 }] };
+    const app = { project: { project: open, edit: (fn) => fn(open) }, selection: { ids: [], clips: ["a"], clip: "a" }, timelineSelection: {}, api: { renderLibrary: async () => LIBRARY }, addMenu: [], clipTags: [], sceneSections: [] };
     const off = feature.setup({ host: document.body, app }), items = () => Object.fromEntries(app.addMenu[0].items().map((i) => [i.id, i]));
     const apply = async (id, choose) => {
       items()[id].run(); await wait();
@@ -30,8 +30,8 @@ test("the Effect and Transition windows open with what the clip has, and need a 
     await apply("fx", "zoom_in");
     assert.deepEqual(scene.effects, { blur: 0.8 });
     app.timelineSelection.audio = "t:1";
-    assert.deepEqual(Object.values(items()).map((i) => [i.disabled, i.title]), Array(4).fill([true, "Pick a clip first."]));
-    app.timelineSelection.audio = null; app.selection.ids = [];
+    assert.deepEqual(Object.values(items()).map((i) => [i.disabled, i.title]), Array(4).fill([true, "Pick a video on Video 1 first."]));
+    app.timelineSelection.audio = null; app.selection.clip = null;
     assert.ok(Object.values(items()).every((i) => i.disabled), "nothing is shown as picked");
     off();
   } finally { teardownDom(); }

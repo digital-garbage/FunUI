@@ -1,6 +1,7 @@
 // The Project tab: what the whole project makes.
 import { composer as c } from "../../composer/composer.js";
-import { DRIVEN, isVideoClip, segments, snapFrames } from "../../shell/scenes.js";
+import { DRIVEN, snapFrames } from "../../shell/scenes.js";
+import { clipsOf } from "../../shell/clips.js";
 import { gridOf, makesPictures, modelRate, sizeOf } from "../../shell/frame_grid.js";
 import { craft, splitTimed, textsBefore } from "../generate/inputs.js";
 import { group } from "./scene.js";
@@ -41,7 +42,7 @@ function splitPreview(p, app) {
   const show = async () => {
     out.set([c.hint.busy({ text: "Working…" })]);
     try {
-      const open = p.project, roots = open.scenes.filter((s) => !s.excluded && !(s.cut_offset_frames > 0) && !(s.source && s.source.type === "video"));
+      const open = p.project, roots = open.scenes.filter((s) => !s.excluded);
       const lines = await Promise.all(roots.map(async (s, i) => ({ n: open.scenes.indexOf(s) + 1, text: (await app.api.expandPrompt(craft(s, open, splitTimed(s.text || "").text, textsBefore(app, s, open)))).text })));
       out.set(lines.length ? lines.map((l) => c.field.default({ label: `S${l.n}`, control: c.text.sm({ text: l.text || "(empty)" }) })) : [c.hint.default({ text: "No scenes to preview." })]);
     } catch (err) { out.set([c.hint.default({ text: `Could not build the preview: ${err.message}` })]); }
@@ -49,21 +50,20 @@ function splitPreview(p, app) {
   return c.region.stack({ gap: "xs", children: [c.button.sm({ label: "Refresh preview", tone: "ghost", onClick: show }), out] });
 }
 
-/** The final render's size can come from the first clip, the project, or any rendered clip's own. */
+/** The final render's size can come from the first clip, the project, or any video's own. */
 function sizes(open, slots) {
-  const rendered = segments(open).filter((s) => s.kind === "scene" && !s.scene.excluded && (open.scene_renders || {})[s.scene.id]);
-  const list = [{ value: "", label: "The first clip's own size" }, { value: "project", label: `The project's size (${sizeOf(open, slots).join("×")})` },
-    ...rendered.map((s, i) => ({ value: s.scene.id, label: `Clip ${i + 1}'s own size` }))];
-  if (open.export_size_from && !list.some((o) => o.value === open.export_size_from)) list.push({ value: open.export_size_from, label: "A clip that is no longer here (the first clip is used)" });
+  const list = [{ value: "", label: "The first video's own size" }, { value: "project", label: `The project's size (${sizeOf(open, slots).join("×")})` },
+    ...clipsOf(open).map((k, i) => ({ value: k.id, label: `Video ${i + 1}'s own size`, excluded: k.excluded })).filter((o) => !o.excluded).map(({ value, label }) => ({ value, label }))];
+  if (open.export_size_from && !list.some((o) => o.value === open.export_size_from)) list.push({ value: open.export_size_from, label: "A video that is no longer here (the first one is used)" });
   return list;
 }
 
 /** Scenes set to Custom length ignore the project's length: say so, and offer to put them back. */
 function custom(p, open, name) {
-  const gen = open.scenes.filter((s) => !isVideoClip(s)), over = gen.filter((s) => s.frames_mode === "custom");
+  const gen = open.scenes, over = gen.filter((s) => s.frames_mode === "custom");
   if (!over.length) return [];
   return [c.banner.warn({ text: over.length >= gen.length ? `${name} changes no scene: ${over.length === 1 ? "the only one has" : `all ${over.length} have`} a custom length.` : `${name} does not change ${over.length} of ${gen.length} scenes: they have a custom length.`,
-    action: { label: "Use project length everywhere", onClick: () => p.edit((pr) => { let hit = false; for (const s of pr.scenes) if (!isVideoClip(s) && s.frames_mode === "custom") { s.frames_mode = "project"; hit = true; } return hit; }) } })];
+    action: { label: "Use project length everywhere", onClick: () => p.edit((pr) => { let hit = false; for (const s of pr.scenes) if (s.frames_mode === "custom") { s.frames_mode = "project"; hit = true; } return hit; }) } })];
 }
 
 /** Swaps width and height in one undo step: portrait from landscape and back. Only when the pipeline gives both a number. */
@@ -138,7 +138,7 @@ export function projectRows(p, slots, api, app = {}) {
       c.toggle.default({ label: "Number shots", hint: "Replaces \"sh\" in global prompt with \"[Shot N]\", increasing N automatically with each \"sh\" in the prompt.", checked: (((p.project || {}).editor_settings || {}).shot_numbers === true), onChange: (v) => p.setPref && p.setPref("shot_numbers", v) })], words ? words[0].toUpperCase() + words.slice(1) : "Empty"),
     ...frameCarry(app, slots),
     ...projectVideoInput(p, sizeOf(open, slots, [0, 0])),
-    fold("project-export", "Final render size", [c.field.default({ label: "Size taken from", place: "below", hint: "The size of the exported video: the first clip's, the project's, or any rendered clip's own.", control: c.select.md({ label: "Final render size", options: sizes(open, slots), value: open.export_size_from || "",
+    fold("project-export", "Final render size", [c.field.default({ label: "Size taken from", place: "below", hint: "The size of the exported video: the first clip's, the project's, or any video's own.", control: c.select.md({ label: "Final render size", options: sizes(open, slots), value: open.export_size_from || "",
       onChange: (v) => p.setField("export_size_from", v) }) })], open.export_size_from === "project" ? "The project's" : open.export_size_from ? "A clip's" : "First clip's"),
     fold("project-split", "Split preview", [c.hint.default({ text: "The prompt each shot is generated with. When Enhance prompt is on, the language model rewrites this text first." }), splitPreview(p, app)]),
   ];

@@ -83,14 +83,17 @@ test("pipeline inputs are listed with their choices, set together in one save", 
   assert.deepEqual(saved, [{ inputs: { s1: { steps: 5, sampler_name: "seeds_2" } } }]);
 });
 
-test("cuts: the sheet says which scenes are one clip, cut_scene splits a scene, set_cut_words saves the words", async () => {
-  const saved = [];
-  const project = { frame_rate: 24, num_frames_per_scene: 97, scenes: [{ id: "a", text: "a dog runs" }, { id: "b", text: "" }] };
-  const p = { project, edit: (fn) => fn(project) };
-  assert.match(sheetOf(project), /Scene 1 /);
-  applyAction(p, { tool: "cut_scene", args: { scene: 1 } });
-  assert.equal(project.scenes.length, 3);
-  assert.match(sheetOf(project), /Scene 1 .*one clip with scenes 1 and 2/);
+test("cut_video cuts the finished video of a scene, never the scene; set_cut_words saves the words", async () => {
+  const saved = [], media = { filename: "b.mp4" };
+  const project = { frame_rate: 25, num_frames_per_scene: 100, scenes: [{ id: "a", text: "a dog runs" }, { id: "b", text: "it stops" }], scene_renders: { b: { media } },
+    video_clips: [{ id: "v", scene_id: "b", media, start_sec: 4, dur_sec: 4, in_sec: 0, effects: {} }] };
+  const p = { project, edit: (fn) => fn(project) }, row = () => project.video_clips.map((k) => [k.start_sec, k.dur_sec]).sort((x, y) => x[0] - y[0]);
+  assert.match(applyAction(p, { tool: "cut_video", args: { scene: 1 } }), /^not changed: scene 1 has no video on the timeline yet/);
+  assert.match(applyAction(p, { tool: "cut_video", args: { scene: 2 } }), /^The video of scene 2 cut in two/);
+  assert.deepEqual(row(), [[4, 2], [6, 2]]);
+  applyAction(p, { tool: "cut_video", args: { scene: 2, at_seconds: 3 } });
+  assert.deepEqual([row(), project.scenes.length], [[[4, 2], [6, 1], [7, 1]], 2]);
+  assert.match(applyAction(p, { tool: "cut_video", args: { scene: 2, at_seconds: 9 } }), /^not changed/);
   await applyAction(p, { tool: "set_cut_words", args: { words: ["qcut", "scene"] } }, null, { saveStoryMarkers: async (w) => { saved.push(w); } });
   assert.deepEqual(saved, [["qcut", "scene"]]);
 });
@@ -214,30 +217,6 @@ test("a scene number means the scene the model was told about, also after the pe
   assert.match((await aboutAction(p, { tool: "edit_scene", args: { scene: 1, text: "x" } }, null, known))[0], /this is scene 3 now/);
   p.project.scenes = p.project.scenes.filter((s) => s.id !== "b");
   assert.equal(applyAction(p, { tool: "edit_scene", args: { scene: 2, text: "x" } }, null, null, null, known), "no such scene");
-});
-
-test("a scene added on a timeline ordered by hand plays after the scene it was added after", () => {
-  const p = three();
-  Object.assign(p.project, { timeline_manually_ordered: true, timeline_order: ["c", "a", "b"] });
-  applyAction(p, { tool: "add_scene", args: { text: "new", after: 3 } });
-  const made = p.project.scenes.find((s) => s.text === "new").id;
-  assert.deepEqual(p.project.timeline_order, ["c", "a", "b", made], "scene 3 is the third on the timeline");
-});
-
-test("on a timeline ordered by hand the scenes are numbered as they play", () => {
-  const p = three();
-  Object.assign(p.project, { timeline_manually_ordered: true, timeline_order: ["c", "a", "b"] });
-  assert.equal(applyAction(p, { tool: "edit_scene", args: { scene: 1, text: "first of all" } }), "Scene 1 changed");
-  assert.equal(p.project.scenes.find((s) => s.id === "c").text, "first of all");
-  assert.match(sheetOf(p.project), /Scene 1 \([^)]*\): first of all/);
-});
-
-test("a video clip is told as one with its own length, and is not changed as if it had a prompt", () => {
-  const p = three();
-  p.project.scenes[1] = { id: "b", source: { type: "video" }, source_dur: 3.5 };
-  assert.match(sheetOf(p.project), /Scene 2 \(3\.50 s\): a video clip/);
-  assert.match(applyAction(p, { tool: "edit_scene", args: { scene: 2, seconds: 9 } }), /^not changed: scene 2 is a video clip/);
-  assert.equal(p.project.scenes[1].frames_mode, undefined);
 });
 
 test("saving over a shortcut keeps where it stands in the library and that it is off", async () => {

@@ -48,7 +48,6 @@ async function json(method, path, body, keepalive) {
 import { reach } from "./api.js";
 import { dropMedia, missingMedia, startsWith } from "./edits.js";
 import { merge } from "./merge.js";
-import { ownerOf, UNIT_FIELDS } from "./scenes.js";
 
 export const list = () => json("GET", BASE).then((d) => d.projects || []);
 export const create = (name) => json("POST", BASE, { name });
@@ -78,7 +77,7 @@ async function elsewhere(id, fn) {
   }
 }
 
-export function createProject({ onChange, onError, onOpen, onStep, onSaved, onJoined, keepConsistent, beforeSwitch = async () => {} } = {}) {
+export function createProject({ onChange, onError, onOpen, onStep, onSaved, onJoined, beforeSwitch = async () => {} } = {}) {
   let project = null;
   let selected = null;
   // Every project this browser knows about, for the File menu. Read once at
@@ -116,8 +115,7 @@ export function createProject({ onChange, onError, onOpen, onStep, onSaved, onJo
   let gone = "";              // the id of the open project once it was deleted in another window: nothing of it can be saved
   let fresh = false;          // the open project was made just now (it takes the live pipeline as its own)
 
-  // `keepConsistent(project)` restates what must follow from an edit (audio lanes follow their clips) before anyone is told.
-  const changed = () => { if (project && keepConsistent) keepConsistent(project); if (onChange) onChange(); };
+  const changed = () => { if (onChange) onChange(); };
 
   /** Before an edit. Anything that changes what is SAVED calls this; selecting
    *  a scene does not, because a view is not an edit. */
@@ -574,7 +572,7 @@ export function createProject({ onChange, onError, onOpen, onStep, onSaved, onJo
     /** One field of one scene. Everything a scene holds but its id goes through
      *  here, so there is one place that saves and one that says it changed. */
     setScene(id, key, value) {
-      const scene = UNIT_FIELDS.includes(key) ? ownerOf(project, sceneAt(id)) : sceneAt(id);
+      const scene = sceneAt(id);
       if (!scene || scene[key] === value) return;
       remember(key === "text" || key === "anchor" ? `${id}|${key}` : "");
       scene[key] = value;

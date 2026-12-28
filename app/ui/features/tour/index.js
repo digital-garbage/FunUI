@@ -4,15 +4,15 @@ import { composer as c } from "../../composer/composer.js";
 
 // Each step points at a part of the screen by name: the menu bar, a zone, the page body, or a button by its label.
 const STEPS = [
-  { at: "zone:2", side: "left", title: "Describe a scene", text: "Each clip on the timeline is a scene. Click one, then write in its Prompt box here what should be seen and heard." },
+  { at: "zone:2", side: "left", title: "Describe a scene", text: "The Scenes row on the timeline is your plan. Click a scene, then write in its Prompt box here what should be seen and heard." },
   { at: "#funui-generate", side: "top", title: "Generate", text: "Press it and every scene is made into video, except the ones you left out. Earlier results stay as takes. Right-click it for the selected scenes only; Takes ×N makes variations with new seeds." },
   { at: "zone:1", side: "left", title: "Watch it", text: "The monitor plays the cut wherever the playhead is. The camera button above the timeline puts the current picture in the media bin." },
   { at: "zone:0", side: "right", title: "Assets", text: "Your projects and the media bin. Drop images, clips and audio here; right-click a tile to use it in a scene, tag, rename or delete it. Exports keeps what you render." },
-  { at: "zone:3", side: "top", title: "Timeline", text: "One clip per scene. Drag the edges to trim, press S to split, Space to play. Lanes below carry separated sound." },
-  { at: "button:=Add", side: "top", title: "Add and edit", text: "Add opens one menu: a scene, a clip, an effect, a transition or an overlay. Press S to split a clip at the playhead." },
+  { at: "zone:3", side: "top", title: "Timeline", text: "Scenes shows the plan. Finished videos land on Video 1, where you can trim, split and move them. Space plays. Lanes below carry separated sound." },
+  { at: "button:=Add", side: "top", title: "Add and edit", text: "Add opens one menu: a scene, a clip, an effect, a transition or an overlay. Press S to split a video at the playhead." },
   { at: "button:Composer", side: "top", title: "Composer", text: "Write the prompts of all scenes in one box, cut at the cut word; use $variables and shortcuts; chat with the prompt enhancer." },
   { at: "button:Sampler", side: "top", title: "Sampler", text: "Steps, sampler, scheduler, seed and the common switches, one click from the timeline. While a run goes, the step count shows to its left." },
-  { at: "button:Render|Rendering…", side: "top", title: "Render", text: "Joins the whole timeline into one file, with the separated sound mixed in. The arrow beside it saves only the sound. Export downloads the picked clips." },
+  { at: "button:Render|Rendering…", side: "top", title: "Render", text: "Joins the whole timeline into one file, with the separated sound mixed in. The arrow beside it saves only the sound. Export downloads the picked videos." },
   { at: "menubar", side: "bottom", title: "Menus and Settings", text: "File, Edit, View and Help are at the top left. Settings, next to Help, holds the models and pipeline, the backend and the updates." },
   { at: "main", side: "bottom", title: "FAQ", text: "Nothing happens? Check the Status button at the top right and the Log. Lost a layout? View ▸ Reset Layout. That is the tour; Help ▸ Start tour runs it again." },
 ];

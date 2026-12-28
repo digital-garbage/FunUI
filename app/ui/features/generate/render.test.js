@@ -1,17 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { renderFor } from "./index.js";
-import { split } from "../../shell/edits.js";
-
-test("both halves of a split unit get the one clip, the second from its cut", () => {
-  const p = { num_frames_per_scene: 97, frame_rate: 24, scenes: [{ id: "a", text: "cat" }] };
-  split(p, "a");
-  const [a, b] = p.scenes;
-  const media = { filename: "x.mp4" };
-  assert.equal(renderFor(a, p, media, 4).inSec, 0);
-  assert.ok(renderFor(b, p, media, 4).inSec > 0);
-  assert.equal(b.gen_unit_id, a.gen_unit_id);
-});
+import { renderFor } from "../../shell/takes.js";
 
 test("highlighting follows the queued expansion across takes without rerolling", async () => {
   const { buildInputs } = await import("./inputs.js");
@@ -23,8 +12,7 @@ test("highlighting follows the queued expansion across takes without rerolling",
   const { inputs, expandedText } = await buildInputs({ project, scene: root, slots,
     expand: async () => ({ text: "cloudless blue sky" }) });
   assert.equal(expandedText, inputs.prompt.words);
-  const first = renderFor(root, project, {}, 4, "first", root.text, expandedText);
-  const second = renderFor(root, project, {}, 4, "second", root.text, "sunset sky");
+  const [first, second] = [["first", expandedText], ["second", "sunset sky"]].map(([promptId, said]) => renderFor({ media: { filename: `${promptId}.mp4` }, secs: 4, promptId, text: root.text, expandedText: said }));
   project.scene_renders = { a: first };
   project.scene_variants = { a: [first, second] };
   root.text = "New wording";

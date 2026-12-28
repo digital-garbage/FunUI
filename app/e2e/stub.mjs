@@ -10,7 +10,9 @@ const TYPES = { ".js": "text/javascript", ".css": "text/css", ".html": "text/htm
 const json = (v) => JSON.stringify(v);
 
 const PROJECT = {
-  id: "p1", name: "Demo cut", editor_settings: { helper: true, helper_comments: true }, num_frames_per_scene: 97, frame_rate: 25, scene_renders: {}, timeline_manually_ordered: false,
+  id: "p1", name: "Demo cut", editor_settings: { helper: true, helper_comments: true }, num_frames_per_scene: 97, frame_rate: 25, scene_renders: {},
+  video_clips: [{ id: "v1", scene_id: "s1", start_sec: 0, dur_sec: 3.88, in_sec: 0, media: { filename: "a.mp4", subfolder: "", type: "output" }, file_sec: 3.88 },
+    { id: "v2", scene_id: "s2", start_sec: 3.88, dur_sec: 2.4, in_sec: 1.48, media: { filename: "b.mp4", subfolder: "", type: "output" }, file_sec: 3.88 }],
   scenes: ["A fox runs through snow", "Close-up of the fox", "Wide shot, aurora sky"].map((text, i) => ({ id: `s${i + 1}`, text, frames_mode: "project" })),
 };
 const PIPELINE = {

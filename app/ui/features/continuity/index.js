@@ -1,4 +1,4 @@
-// Continuity: a scene set to "From generated frame" starts from the last picture of the clip before it. This adds that picture to the
+// Continuity: a scene set to "From generated frame" starts from the last picture of the scene before it. This adds that picture to the
 // scene's references for the run, after the ones it has, so it takes the next free reference slot (a generate input hook). It can also
 // pass the clip's last N frames as a video (with its own sound) and/or its sound alone; the choices live in Project settings.
 import { previousClip } from "../../shell/continuity.js";
@@ -25,8 +25,8 @@ export default {
       const motion = motionSlot && mine.motion === true && !scene.first_frame && (!streaming || streamingMotion);
       if (!frame && !video && !audio && !motion) return {};
       const prev = previousClip(project, scene);
-      if (!prev.sceneId) return prev.quiet ? {} : { notes: [`Starts without ${frame ? "a picture" : "the end of the clip before"}: ${prev.why}.`] };
-      const window = { scene_id: prev.sceneId, render: prev.render, dur: prev.dur, src_in: prev.srcIn, reverse: prev.reverse };
+      if (!prev.sceneId) return prev.quiet ? {} : { notes: [`Starts without ${frame ? "a picture" : "the end of the scene before"}: ${prev.why}.`] };
+      const window = { scene_id: prev.sceneId, render: prev.render, dur: prev.dur, reverse: prev.reverse };
       const references = [], notes = [];
       if (frame) {
         try {

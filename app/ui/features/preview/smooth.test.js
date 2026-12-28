@@ -9,10 +9,11 @@ let c, preview, timeline;
 test.before(async () => { setupDom(); ({ composer: c } = await import("../../composer/composer.js")); preview = (await import("./index.js")).default; timeline = await import("../timeline/index.js"); });
 test.after(() => teardownDom());
 
-const project = { id: "p", frame_rate: 25, num_frames_per_scene: 250, scenes: [{ id: "a", text: "x" }], scene_renders: { a: { media: { filename: "a.mp4", subfolder: "", type: "output" } } } };
+const clip = (id, start_sec, dur_sec, more = {}) => ({ id, start_sec, dur_sec, in_sec: 0, media: { filename: "a.mp4", subfolder: "", type: "output" }, ...more });
+const project = { id: "p", frame_rate: 25, scenes: [], video_clips: [clip("a", 0, 10)] };
 function makeApp() {
   const heard = new Set();
-  return { project: { project, edit: () => {} }, playhead: createPlayhead(), selection: { ids: [], focus: null }, api: {}, monitor: {}, timelineSelection: {}, on: (fn) => { heard.add(fn); return () => heard.delete(fn); }, say: (what) => heard.forEach((fn) => fn(what)) };
+  return { project: { project, edit: () => {} }, playhead: createPlayhead(), selection: { ids: [], clips: [], clip: null, focus: null }, api: {}, monitor: {}, timelineSelection: {}, on: (fn) => { heard.add(fn); return () => heard.delete(fn); }, say: (what) => heard.forEach((fn) => fn(what)) };
 }
 
 test("the monitor reads the video ahead, moves the playhead with each new picture and never pulls a playing video back", () => {
@@ -60,8 +61,7 @@ test("two clips of one render play on in the same video, and a trimmed clip ends
   const Video = window.HTMLVideoElement.prototype, frames = [];
   Video.requestVideoFrameCallback = function each(fn) { frames.push(fn); };
   const host = document.createElement("div"), app = makeApp(); document.body.append(host);
-  const media = { filename: "a.mp4", subfolder: "", type: "output" };
-  app.project.project = { id: "p", frame_rate: 25, num_frames_per_scene: 50, scenes: [{ id: "a", text: "x" }, { id: "b", text: "x", source_in: 2 }, { id: "c", text: "x", source_in: 7 }], scene_renders: { a: { media }, b: { media }, c: { media } } };
+  app.project.project = { id: "p", frame_rate: 25, scenes: [], video_clips: [clip("a", 0, 2), clip("b", 2, 2, { in_sec: 2 }), clip("c", 4, 2, { in_sec: 7 })] };
   const stop = preview.setup({ host, app });
   try {
     const v = host.querySelector("video"); let at = 0, paused = true; const seeks = [];
@@ -88,24 +88,24 @@ test("no layer of the page is mixed with what lies under it: that makes the brow
   assert.deepEqual(sheets.filter((f) => /mix-blend-mode/.test(readFileSync(root + f, "utf8"))), []);
 });
 
-test("a clip without a video of its own is played through, not jumped over", () => {
+test("a pause between two videos is played through, not jumped over", () => {
   const Video = window.HTMLVideoElement.prototype, frames = [];
   Video.requestVideoFrameCallback = function each(fn) { frames.push(fn); };
   const host = document.createElement("div"), app = makeApp(); document.body.append(host);
-  app.project.project = { ...project, num_frames_per_scene: 50, scenes: [{ id: "a", text: "x" }, { id: "b", text: "not made yet" }, { id: "c", text: "y" }] };
+  app.project.project = { ...project, video_clips: [clip("a", 0, 2), clip("c", 4, 2)] };
   const stop = preview.setup({ host, app });
   try {
     const v = host.querySelector("video"); let at = 0, paused = true;
     Object.defineProperties(v, { currentTime: { configurable: true, get: () => at, set: (s) => { at = s; } }, paused: { configurable: true, get: () => paused }, play: { value: () => { paused = false; return Promise.resolve(); } }, pause: { value: () => { paused = true; } } });
     app.say("play.start"); at = 1.99; frames.pop()();
-    assert.equal(app.playhead.at, 2, "the second clip starts at its own beginning");
+    assert.equal(app.playhead.at, 2, "the pause starts where the video ends");
   } finally { stop(); delete Video.requestVideoFrameCallback; host.remove(); }
 });
 
 test("a bin video this browser cannot show is played from the app's copy, on the timeline and when looked at from the bin", async () => {
   const peek = (await import("./peek.js")).default, copy = (id) => `/fun/api/m/render/result?bin=${id}&play=1`;
   const app = makeApp(); app.keys = { bind: () => () => {} };
-  app.project = { project: { ...project, scenes: [{ id: "a", source: { type: "video", media_ref: "avi1" } }, { id: "b", source: { type: "video", media_ref: "ok1" } }] }, edit: () => {} };
+  app.project = { project: { ...project, video_clips: [clip("a", 0, 2, { media: null, media_ref: "avi1" }), clip("b", 2, 2, { media: null, media_ref: "ok1" })] }, edit: () => {} };
   const host = document.createElement("div"), over = document.createElement("div"); document.body.append(host, over);
   const stop = preview.setup({ host, app }), stopPeek = peek.setup({ host: over, app });
   try {

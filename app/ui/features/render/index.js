@@ -25,12 +25,12 @@ export default {
     const stay = (id, tone, title, text) => { notes.push(c.notice.post({ id, tone, title, text })); };
 
     async function render(sound = false) {
-      const open = p.project, { clips, missing } = clipSpecs(open);
+      const open = p.project, clips = clipSpecs(open), waiting = open.scenes.filter((sc) => !sc.excluded && !(open.scene_renders || {})[sc.id]).length;
       if (!clips.length) {
-        const laid = (open.overlay_tracks || []).length || (open.audio_tracks || []).some((t) => t.kind !== "separated");
-        if (!laid) return tell("Nothing to render: generate at least one clip first.");
-        if (!sound && !(await c.modal.dialogue({ title: "Render without clips?", message: "There is no generated clip to use. The video will have your overlays and sound on a black picture.", confirmLabel: "Render" }).result)) return;
-      } else if (missing) tell(`${missing} scene(s) have no render yet and are left out.`);
+        const laid = (open.overlay_tracks || []).length || (open.audio_tracks || []).length;
+        if (!laid) return tell("Nothing to render: Video 1 is empty. Generate a scene first, or add a video from the media bin.");
+        if (!sound && !(await c.modal.dialogue({ title: "Render without videos?", message: "There is nothing on Video 1. The video will have your overlays and sound on a black picture.", confirmLabel: "Render" }).result)) return;
+      } else if (waiting) tell(`${waiting} scene${waiting === 1 ? " has" : "s have"} no video yet and ${waiting === 1 ? "is" : "are"} left out.`);
       await toTheEnd(async (onStatus) => {
         await p.stored();
         return runJob(`${RENDER}/projects/${open.id}/render`, { clips, size: sizeOf(open, app.pipeline && app.pipeline.slots && app.pipeline.slots()), real_fps: p.pref("renderRealFps", false) === true, sound_only: sound }, onStatus, (job) => kept({ project: open.id, job }));
@@ -62,7 +62,7 @@ export default {
     function draw() {
       const off = busy || !p.project;
       // The label stays while it works, so the button never changes its width; what it is at is in the hint.
-      node = c.button.sm({ icon: "clapper", label: "Render", tone: "render", title: busy ? status : "Join the generated clips into one video and keep it in the media bin, under Exports", busy, disabled: off, onClick: () => render(),
+      node = c.button.sm({ icon: "clapper", label: "Render", tone: "render", title: busy ? status : "Join the videos on Video 1 into one file and keep it in the media bin, under Exports", busy, disabled: off, onClick: () => render(),
         menu: { title: "Choose what to render: the video, or only its sound", items: [{ id: "video", label: "Video with sound", hint: "MP4" }, { id: "sound", label: "Sound only", hint: "M4A" }], onPick: (id) => render(id === "sound") } }).node;
       put(node);
     }

@@ -55,6 +55,9 @@ function keepMade(next, pr, before) {
     next.scene_variants = { ...next.scene_variants, [id]: takes };
     if (made.some((t) => sameTake(t, on))) next.scene_renders = { ...next.scene_renders, [id]: clone(on) };
   }
+  // A video that landed meanwhile keeps the row as it is now: what it replaced would otherwise come back on top of it.
+  const had = new Set((before.video_clips || []).map((k) => k.id)), known = Object.values(before.scene_variants || {}).flat();
+  if ((pr.video_clips || []).some((k) => !had.has(k.id) && k.scene_id && k.media && !known.some((t) => sameTake(t, k)))) next.video_clips = clone(pr.video_clips);
   return next;
 }
 

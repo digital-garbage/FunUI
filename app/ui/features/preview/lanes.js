@@ -1,6 +1,6 @@
 // The audio lanes on the monitor: each lane's sound plays while the playhead is inside it and the monitor is playing.
 import { composer as c } from "../../composer/composer.js";
-import { totalSeconds } from "../../shell/scenes.js";
+import { totalSeconds } from "../../shell/clips.js";
 import { laneGain } from "../../shell/gain.js";
 
 const view = (m) => `/view?filename=${encodeURIComponent(m.filename || "")}&subfolder=${encodeURIComponent(m.subfolder || "")}&type=${encodeURIComponent(m.type || "output")}`;
@@ -8,9 +8,9 @@ const bin = (id) => `/fun/api/media/${encodeURIComponent(id)}/file`;
 
 /** Where a lane's sound comes from, and which part of it plays: {url, from, dur} or null. */
 export function laneSource(t, open) {
-  if (t.kind === "separated" || t.kind === "detached") {
+  if (t.kind === "detached") {
     const url = t.pinned_bin_ref ? bin(t.pinned_bin_ref) : t.pinned_media && t.pinned_media.filename ? view(t.pinned_media) : null;
-    return url && { url, from: t.pinned_in_sec ?? t.source_in_sec ?? 0, dur: t.pinned_dur ?? t.source_dur ?? 0 };
+    return url && { url, from: t.source_in_sec ?? 0, dur: t.source_dur ?? 0 };
   }
   if (t.media_ref) return { url: bin(t.media_ref), from: t.source_in_sec || 0, dur: t.source_dur != null ? t.source_dur : 86400 };
   return null;

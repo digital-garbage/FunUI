@@ -2,7 +2,7 @@
 // The comments are the project's own (editor_settings.enhance_chat); a generate hook hands them to the enhancer node.
 import { dropEnd, engineOf, ownRuns, rulesOf as rulesIn, scrollParent } from "../../shell/chatkit.js";
 import { composer as c } from "../../composer/composer.js";
-import { effFps, effFrames, genUnitId, isGenerative, unitRoot } from "../../shell/scenes.js";
+import { effFps, effFrames } from "../../shell/scenes.js";
 import { sizeOf } from "../../shell/frame_grid.js";
 import { RATING_PREFIX } from "../rating/choices.js";
 import { sizes } from "../../shell/bin.js";
@@ -35,13 +35,8 @@ export function aspectOf(project, scene, slots) {
   return known ? aspectText(known[0], known[1]) : aspectText(...sizeOf(project, slots, [0, 0]));
 }
 
-/** The length of the clip a scene is made in: its clips together, each cut sharing one frame. */
-export function unitLength(project, scene) {
-  if (!project || !scene) return "";
-  const group = project.scenes.filter((s) => genUnitId(s) === genUnitId(scene));
-  const root = unitRoot(project, genUnitId(scene)) || scene;
-  return lengthText(group.reduce((t, s) => t + effFrames(s, project), 0) - Math.max(0, group.length - 1), effFps(root, project));
-}
+/** The length of a scene's video, as the model is told it. */
+export const unitLength = (project, scene) => (project && scene ? lengthText(effFrames(scene, project), effFps(scene, project)) : "");
 
 /** Generate hook: the comments of the conversation, the notes and the clip's length and shape go to the enhancer slot. */
 export function chatHook({ project, scene, slots, frames }) {
@@ -69,9 +64,8 @@ export const rulesOf = (app, inp) => rulesIn(app, inp, RATING_PREFIX);
 
 /** The prompt a comment is about: the picked scene's own text, as typed. */
 function typedOf(app) {
-  const open = app.project.project, sc = open && (open.scenes.find((s) => s.id === app.selection.focus) || open.scenes.find(isGenerative));
-  const root = sc && isGenerative(sc) ? unitRoot(open, genUnitId(sc)) : null;
-  return root ? (root.text || "").trim() : undefined;
+  const open = app.project.project, sc = open && (open.scenes.find((s) => s.id === app.selection.focus) || open.scenes[0]);
+  return sc ? (sc.text || "").trim() : undefined;
 }
 const drafts = new Map();          // project id -> what is typed and not sent yet: it outlives a change of tab, a closed Composer and another project
 const talks = new Map();           // project id -> the message being answered now ({message, live}): it outlives them too
@@ -262,7 +256,7 @@ export function chat(app, own) {
       now.stopped = true; draw(true);
       Promise.resolve().then(() => app.api.enhancerChatStop(ck)).catch((err) => { now.stopped = false; draw(true); c.toast.warn({ text: `Could not stop it: ${err.message}` }); });
     };
-    const shown = () => (p.project.scenes || []).find((s) => s.id === app.selection.focus && isGenerative(s)) || (p.project.scenes || []).find(isGenerative);
+    const shown = () => (p.project.scenes || []).find((s) => s.id === app.selection.focus) || (p.project.scenes || [])[0];
     const say = async () => {
       const message = draft().trim(), sentIn = p.project && p.project.id;
       if (!message || talks.has(sentIn)) return;

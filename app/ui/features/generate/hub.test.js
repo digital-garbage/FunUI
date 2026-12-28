@@ -9,7 +9,7 @@ test.after(async () => { (await import("../../composer/elements/notice.js"))._re
 
 const rig = (phase, extra = {}, api = {}) => {
   const handlers = {};
-  const doc = { id: "P", num_frames_per_scene: 97, frame_rate: 25, scenes: [{ id: "a", text: "x" }, { id: "b", gen_unit_id: "a", cut_offset_frames: 49 }] };
+  const doc = { id: "P", num_frames_per_scene: 97, frame_rate: 25, scenes: [{ id: "a", text: "x" }] };
   const g = { DONE: "done", FAILED: "failed", CANCELLED: "cancelled", run: { state: { phase, images: [{ filename: "a.mp4" }] } },
     state() { return this.run.state; }, on: (k, fn) => { handlers[k] = fn; }, subscribe: () => () => {}, cancel() {},
     waitForTerminal: () => Object.assign(Promise.resolve("done"), { cancel() {} }), ...extra };
@@ -21,12 +21,12 @@ const rig = (phase, extra = {}, api = {}) => {
   return { handlers, doc, host, app };
 };
 
-test("a run that finished before the page reloaded lands on every clip of its unit", async () => {
+test("a run that finished before the page reloaded lands on Video 1", async () => {
   const { handlers, doc } = rig("done");
   handlers.adopt({ sceneId: "a", projectId: "P" });
   await new Promise((r) => setTimeout(r, 0));
   assert.equal(doc.scene_renders.a.media.filename, "a.mp4");
-  assert.ok(doc.scene_renders.b.inSec > 0, "the cut half plays from its cut");
+  assert.deepEqual(doc.video_clips.map((k) => [k.scene_id, k.media.filename, k.start_sec, k.dur_sec]), [["a", "a.mp4", 0, 3.88]]);
 });
 
 test("a training preview found after a reload is put on no clip", async () => {
@@ -227,7 +227,7 @@ test("a refusal said while a shot is being queued names the scene", async () => 
   doc.scenes.push({ id: "c", text: "y" });
   const before = document.body.textContent;
   await app.runner.units(["c"]);
-  assert.match(document.body.textContent.replace(before, ""), /Scene 3 was not startedLength is 5000/, "in the card that stays until it is closed");
+  assert.match(document.body.textContent.replace(before, ""), /Scene 2 was not startedLength is 5000/, "in the card that stays until it is closed");
 });
 
 test("a scene removed while it was being made: the result is not dropped in silence, it says where the file is", async () => {
@@ -562,7 +562,7 @@ test("a run reported lost that comes back with its result still lands on its sce
   const { app, doc } = rig("idle", { DONE: "done", generate: async () => true, subscribe: (fn) => { hear = fn; return () => {}; },
     waitForTerminal: () => Object.assign(Promise.resolve("failed"), { cancel() {} }) });
   app.generate.run.state = { phase: "failed", promptId: "P1", images: [], error: { message: "The connected backend does not know this run" } };
-  await app.runner.units([doc.scenes[0].gen_unit_id || doc.scenes[0].id], 1);
+  await app.runner.units([doc.scenes[0].id], 1);
   hear({ phase: "running", promptId: "P1", images: [] });
   hear({ phase: "done", promptId: "other", images: [{ filename: "stranger.mp4" }] });
   assert.ok(!(doc.scene_renders || {})[doc.scenes[0].id]);
@@ -616,59 +616,6 @@ test("a note about the pipeline is said once per Generate, and the page listens 
   assert.equal(document.body.textContent.split("Sharpness sits out.").length - 1, 1);
 });
 
-test("a result goes on the half that is left when the scene was split and its first half removed", async () => {
-  const { handlers, doc } = rig("done");
-  doc.scenes = [{ id: "b", gen_unit_id: "a", cut_offset_frames: 0 }];
-  handlers.adopt({ sceneId: "a", projectId: "P" });
-  await new Promise((r) => setTimeout(r, 0));
-  assert.equal(doc.scene_renders.b.media.filename, "a.mp4");
-});
-
-test("after a split every change of a part's length still gives each part its own piece of the next video", async () => {
-  const { split, resize, trimLeft } = await import("../../shell/edits.js");
-  const { clipSpecs } = await import("../render/clips.js");
-  const grid = { step: 8, base: 1 }, made = [];
-  const { app, doc } = rig("idle", { generate: async (r) => { made.push(r.made); app.generate.run.state = { phase: "idle", images: [{ filename: `v${made.length}.mp4` }], promptId: `p${made.length}` }; return true; } });
-  app.pipeline.slots = () => [{ id: "s", roles: [{ at: "generation.seed", input: "seed" }], inputs: {} }];
-  Object.assign(doc, { frame_rate: 24, num_frames_per_scene: 121, scenes: [{ id: "a", text: "x" }] });
-  const part = (n) => doc.scenes[n];
-  const fits = async (label, during = () => {}) => {
-    const was = app.generate.generate;
-    app.generate.generate = async (r) => { const ok = await was(r); during(); return ok; };
-    await app.runner.units(["a"], 1);
-    app.generate.generate = was;
-    const { clips } = clipSpecs(doc), length = made.at(-1).frames / 24, near = (x, y, what) => assert.ok(Math.abs(x - y) < (clips.length + 0.5) / 24, `${label}: ${what}: ${x} and ${y}`);
-    let at = 0;
-    for (const k of clips) { near(k.in, at, "each part goes on where the one before it ends"); at += k.dur; }
-    return { at, length, near };
-  };
-  const whole = async (label) => { const { at, length, near } = await fits(label); near(at, length, "together they are the video"); };
-  await whole("one clip");
-  split(doc, "a", 57, grid);
-  await whole("split");
-  resize(doc, part(0).id, 1.4, grid);
-  await whole("first part shorter");
-  resize(doc, part(0).id, 4.5, grid);
-  await whole("first part longer than the cut was");
-  split(doc, part(0).id, 49, grid);
-  await whole("first part cut once more");
-  trimLeft(doc, part(1).id, 0.7, grid);
-  await whole("left edge of the middle part");
-  part(2).frames_mode = "project";
-  await whole("last part at the project's length");
-  assert.equal(doc.scenes.filter((s) => !(s.cut_offset_frames > 0)).length, 1, "one part owns the prompt");
-  // edited while the video is being made: it was asked for as it was
-  resize(doc, part(1).id, 3, grid);
-  const before = structuredClone(doc.scenes.map((s) => s.frames));
-  await app.runner.units(["a"], 1);
-  const at = clipSpecs(doc).clips.map((k) => k.in);
-  const again = structuredClone(at);
-  app.generate.generate = async (r) => { made.push(r.made); app.generate.run.state = { phase: "idle", images: [{ filename: "late.mp4" }], promptId: "late" }; resize(doc, part(0).id, 1, grid); return true; };
-  await app.runner.units(["a"], 1);
-  assert.deepEqual(clipSpecs(doc).clips.map((k) => k.in), again, before);
-  assert.deepEqual(Object.keys(made.at(-1).parts), doc.scenes.map((s) => s.id), "kept with the run for a page that is loaded again");
-});
-
 test("the page counts the scenes that still wait, and says so when it was loaded again before their turn", async () => {
   const kept = new Map(), was = globalThis.sessionStorage, seen = [], turns = [];
   Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, v), removeItem: (k) => kept.delete(k) } });
@@ -692,14 +639,14 @@ test("the page counts the scenes that still wait, and says so when it was loaded
   } finally { Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: was }); }
 });
 
-test("scenes are made in the order the timeline plays them, and named by it", async () => {
+test("scenes are made in the plan's order, and named by it, wherever their videos were moved to", async () => {
   const made = [], turns = [];
   const { app, doc } = rig("idle", { generate: async (r) => { made.push(r.sceneId); turns.push(app.runner.turn().scene); return true; } });
   doc.scenes = [{ id: "a", text: "x" }, { id: "b", text: "y" }, { id: "c", text: "z" }];
-  Object.assign(doc, { timeline_manually_ordered: true, timeline_order: ["a", "c", "b"] });
+  doc.video_clips = [{ id: "v", scene_id: "a", media: { filename: "old.mp4" }, start_sec: 90, dur_sec: 2, in_sec: 0 }];
   app.actions.find((x) => x.id === "generate-all").run();
   await new Promise((r) => setTimeout(r, 80));
-  assert.deepEqual([made, turns], [["a", "c", "b"], [1, 2, 3]]);
+  assert.deepEqual([made, turns], [["a", "b", "c"], [1, 2, 3]]);
 });
 
 test("a scene that fails says how many after it were not started; a stopped run says nothing of the kind", async () => {
@@ -725,36 +672,6 @@ test("nothing is made for a project that was deleted in another window", async (
   await app.runner.units(["a"]);
   assert.equal(runs, 0);
   assert.match(document.body.textContent, /deleted in another window/);
-});
-
-test("what is cut off a clip's start while its video is being made is cut off the new video too; an older trim is not", async () => {
-  const { split, slip, trimLeft } = await import("../../shell/edits.js");
-  const { clipSpecs } = await import("../render/clips.js");
-  const grid = { step: 8, base: 1 }, made = [];
-  let during = () => {};
-  const { app, doc } = rig("idle", { generate: async (r) => { made.push(r.made); app.generate.run.state = { phase: "idle", images: [{ filename: `v${made.length}.mp4` }], promptId: `p${made.length}` }; during(); return true; } });
-  app.pipeline.slots = () => [{ id: "s", roles: [{ at: "generation.seed", input: "seed" }], inputs: {} }];
-  const start = async () => { Object.assign(doc, { frame_rate: 24, num_frames_per_scene: 121, scenes: [{ id: "a", text: "x" }], scene_renders: {}, scene_variants: {} }); during = () => {}; await app.runner.units(["a"], 1); };
-  const near = (x, y, what) => assert.ok(Math.abs(x - y) < 0.06, `${what}: ${x} and ${y}`);
-  await start();
-  trimLeft(doc, "a", 1, grid);
-  const older = doc.scenes[0].source_in;
-  during = () => trimLeft(doc, "a", 1, grid);
-  await app.runner.units(["a"], 1);
-  near(doc.scenes[0].source_in, older, "only the second cut");
-  assert.deepEqual(made.at(-1).trims, { a: older }, "kept with the run for a page that is loaded again");
-  during = () => {};
-  await app.runner.units(["a"], 1);
-  assert.equal(doc.scenes[0].source_in, 0, "a trim from before the click is in the length that was asked for");
-  during = () => slip(doc, "a", 1);
-  await app.runner.units(["a"], 1);
-  near(doc.scenes[0].source_in, 0, "nothing is left to slide in a video of the clip's own length");
-  await start();
-  during = () => { trimLeft(doc, "a", 1, grid); split(doc, "a", 49, grid); };
-  await app.runner.units(["a"], 1);
-  const { clips } = clipSpecs(doc), cut = doc.scenes[0].source_in;
-  assert.ok(cut > 0.9);
-  near(clips[0].in, cut, "first part"); near(clips[1].in, clips[0].in + clips[0].dur, "second part goes on where the first ends");
 });
 
 test("scenes that wait while another project is opened are said at once, with the way back, and Stop that reaches nobody is said", async () => {
@@ -828,4 +745,66 @@ test("a run started with nothing picked picks Scene 1, and one with a pick keeps
   app.selection.ids = ["b"];
   await app.runner.units(["a"], 1);
   assert.deepEqual(app.selection.ids, ["b"]);
+});
+
+const clip = (id, scene_id, start_sec, dur_sec, more = {}) => ({ id, scene_id, start_sec, dur_sec, in_sec: 0, file_sec: dur_sec, media: { filename: `${id}.mp4`, subfolder: "", type: "output" }, effects: {}, ...more });
+/** Two scenes of 4 s; what an ordinary edit did is counted, for those are the steps Undo takes back. */
+const landing = (over = {}) => {
+  let n = 0;
+  const r = rig("idle", { generate: async () => { n += 1; r.app.generate.run.state = { phase: "idle", images: [{ filename: `new${n}.mp4` }], promptId: `new${n}` }; return true; } });
+  const { doc, app } = r, copy = {}, steps = [];
+  Object.assign(doc, { name: "Harbour", num_frames_per_scene: 100, scenes: [{ id: "a", text: "x" }, { id: "b", text: "y" }], video_clips: [], ...over });
+  Object.assign(copy, structuredClone(doc));
+  app.project.edit = (fn) => { const did = fn(doc); if (did) steps.push(1); return did; };
+  app.project.addMadeTo = async (_id, fn) => { const ok = fn(doc); fn(copy, true); return ok; };
+  return { ...r, copy, steps, row: (p = doc) => [...p.video_clips].sort((x, y) => x.start_sec - y.start_sec).map((k) => [k.media ? k.media.filename : k.media_ref, k.start_sec, k.dur_sec, k.in_sec]) };
+};
+
+test("new videos land where their scenes start; into free places without a step of Undo, in every version Undo can reach", async () => {
+  const { app, row, copy, steps } = landing();
+  await app.runner.units(["a", "b"]);
+  assert.deepEqual(row(), [["new1.mp4", 0, 4, 0], ["new2.mp4", 4, 4, 0]]);
+  assert.deepEqual([row(copy), steps.length], [row(), 0]);
+});
+
+test("a new video over the scene's old one is one step of Undo and says nothing", async () => {
+  (await import("../../composer/elements/notice.js"))._resetNotices();
+  const { app, row, copy, steps } = landing({ video_clips: [clip("old", "a", 0, 4), clip("next", "b", 4, 4)] });
+  await app.runner.units(["a"]);
+  assert.deepEqual(row(), [["new1.mp4", 0, 4, 0], ["next.mp4", 4, 4, 0]]);
+  assert.deepEqual([row(copy), steps.length], [[["old.mp4", 0, 4, 0], ["next.mp4", 4, 4, 0]], 1]);
+  assert.equal(copy.scene_variants.a.at(-1).media.filename, "new1.mp4", "after Undo the new one is still a take of its scene");
+  assert.doesNotMatch(document.body.textContent, /was replaced/);
+});
+
+test("a new video that reaches into another one replaces its start, moves nothing, and that is said", async () => {
+  (await import("../../composer/elements/notice.js"))._resetNotices();
+  const { app, row } = landing({ scenes: [{ id: "a", text: "x", frames_mode: "custom", frames: 150 }, { id: "b", text: "y" }], video_clips: [clip("old", "a", 0, 4), clip("next", "b", 4, 4), clip("bin", null, 8, 2, { media: null, media_ref: "m" })] });
+  await app.runner.units(["a"]);
+  assert.deepEqual(row(), [["new1.mp4", 0, 6, 0], ["next.mp4", 6, 2, 2], ["m", 8, 2, 0]]);
+  assert.match(document.body.textContent, /The new video of Scene 1 replaced 2\.0 s of Scene 2's video\. Undo brings it back/);
+});
+
+test("when the scene it reached into is made in the same run there is nothing to say", async () => {
+  (await import("../../composer/elements/notice.js"))._resetNotices();
+  const { app, row } = landing({ scenes: [{ id: "a", text: "x", frames_mode: "custom", frames: 150 }, { id: "b", text: "y" }], video_clips: [clip("next", "b", 4, 4)] });
+  await app.runner.units(["a", "b"]);
+  assert.deepEqual(row(), [["new1.mp4", 0, 6, 0], ["new2.mp4", 6, 4, 0]]);
+  assert.doesNotMatch(document.body.textContent, /was replaced/);
+});
+
+test("Generate takes the scene's place back from a video that was moved or put there by hand", async () => {
+  (await import("../../composer/elements/notice.js"))._resetNotices();
+  const { app, row } = landing({ video_clips: [clip("bin", null, 1, 6, { media: null, media_ref: "m" })] });
+  await app.runner.units(["b"]);
+  assert.deepEqual(row(), [["m", 1, 3, 0], ["new1.mp4", 4, 4, 0]]);
+  assert.match(document.body.textContent, /The new video of Scene 2 replaced 3\.0 s of “a video from the bin”/);
+});
+
+test("the same take that is already in its place stays as it was cut and set", async () => {
+  const { app, doc, steps } = landing({ video_clips: [clip("new1", "a", 0, 4, { promptId: "new1", audio_volume: 0.3 })], scene_variants: { a: [{ media: { filename: "new1.mp4", subfolder: "", type: "output" }, promptId: "new1", rating: "", secs: 4 }] } });
+  const was = structuredClone(doc.video_clips);
+  await app.runner.units(["a"]);
+  assert.deepEqual(doc.video_clips, was);
+  assert.equal(steps.length, 0);
 });

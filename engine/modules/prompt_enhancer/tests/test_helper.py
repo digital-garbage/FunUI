@@ -180,7 +180,7 @@ def test_app_reminders_are_marked_as_the_apps():
 
 def test_cuts_are_checked_and_counted():
     acts = helper.Actions(2, lambda ev: None, wait=1)
-    for bad in ({"name": "cut_scene", "args": {"scene": 3}}, {"name": "cut_scene", "args": {"scene": 1, "at_seconds": -2}},
+    for bad in ({"name": "cut_video", "args": {"scene": 3}}, {"name": "cut_video", "args": {"scene": 1, "at_seconds": -2}},
                 {"name": "set_cut_words", "args": {"words": []}}, {"name": "set_cut_words", "args": {"words": ["two words"]}}):
         assert acts(bad).startswith("Error"), bad
     seen = []
@@ -189,8 +189,8 @@ def test_cuts_are_checked_and_counted():
         seen.append(ev) if ev.get("kind") != "doing" else None
         threading.Timer(0.01, lambda: rules.decide(ev["id"], True)).start()
     live = helper.Actions(1, on_event, wait=2)
-    assert live({"name": "cut_scene", "args": {"scene": 1, "at_seconds": 2, "reason": "r"}}).startswith("Allowed")
-    assert live({"name": "cut_scene", "args": {"scene": 2, "reason": "r"}}).startswith("Allowed")      # the cut made a second scene
+    assert live({"name": "cut_video", "args": {"scene": 1, "at_seconds": 2, "reason": "r"}}).startswith("Allowed")
+    assert live({"name": "cut_video", "args": {"scene": 2, "reason": "r"}}).startswith("Error")        # a cut video makes no scene
     assert live({"name": "set_cut_words", "args": {"words": ["qcut"], "reason": "r"}}).startswith("Allowed")
     assert "at 2 seconds" in seen[0]["summary"]
 

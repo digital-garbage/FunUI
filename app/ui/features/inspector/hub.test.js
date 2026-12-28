@@ -250,20 +250,6 @@ test("guide frames: added from the bin, timed, loosened and removed, only for a 
   }
 });
 
-test("a cut shows and changes the pictures of the whole uncut scene, which is what Generate uses", async () => {
-  const { sceneRows } = await import("./scene.js");
-  const { ownerOf } = await import("../../shell/scenes.js");
-  const root = { id: "a", first_frame: "now", references: ["r1", "r2"] }, cut = { id: "b", gen_unit_id: "a", cut_offset_frames: 49, first_frame: "stale", references: [] };
-  const doc = { id: "P", scenes: [root, cut] }, set = [];
-  const p = { project: doc, scenes: doc.scenes, selected: cut, setScene: (id, key, value) => { set.push(id); ownerOf(doc, doc.scenes.find((s) => s.id === id))[key] = value; } };
-  const host = document.createElement("div");
-  const rows = sceneRows(p, { say() {}, api: { media: async () => ({ media: [] }) }, pipeline: { slots: () => [{ roles: [{ at: "assets.first_frame" }] }] } });
-  host.append(...rows.filter(Boolean).map((r) => r.node));
-  assert.match(host.textContent, /3 set/);
-  host.querySelector('button[aria-label="Clear first frame"]').click();
-  assert.deepEqual([root.first_frame, cut.first_frame, set], [null, "stale", ["a"]]);
-});
-
 function panel(doc, extra = {}) {
   let fire;
   const p = { project: doc, video: {}, anchor: "", postfix: "", get scenes() { return doc.scenes; }, get selected() { return doc.scenes[0]; }, selectedId: "a",
@@ -281,15 +267,6 @@ test("a scene with several takes shows them in the panel", async () => {
   start();
   assert.match(host.textContent, /Take 2 of 2/);
   off(); host.remove();
-});
-
-test("a video clip shows its file instead of settings that only generated scenes have", () => {
-  const { host, start } = panel({ id: "P", frame_rate: 25, num_frames_per_scene: 49, scenes: [{ id: "v", text: "", source: { type: "video", media_ref: "m9" } }], scene_renders: {} });
-  start();
-  assert.match(host.textContent, /Video clip/);
-  assert.equal(host.querySelector("textarea"), null);
-  assert.equal([...host.querySelectorAll("summary")].some((s) => /Pictures|Length/.test(s.textContent)), false);
-  host.remove();
 });
 
 test("every picture of a scene can be taken off again where it was picked", () => {
@@ -331,9 +308,9 @@ test("every text box for prompts gets shortcut completion", async () => {
   host.remove();
 });
 
-test("the timeline sets a scene's length, never its rate: FPS offers no trim, and Frames only once an edge was pulled", () => {
+test("a scene's length and rate are the project's or its own", () => {
   let fire;
-  const scene = { id: "a", text: "x", fps_mode: "timeline", fps: 10 };
+  const scene = { id: "a", text: "x", fps_mode: "custom", fps: 10 };
   const doc = { id: "P", frame_rate: 25, num_frames_per_scene: 49, scenes: [scene], scene_renders: {} };
   const p = { project: doc, video: {}, get scenes() { return doc.scenes; }, get selected() { return scene; }, selectedId: "a", setText: () => {}, setScene: () => {}, setField: () => {}, setVideo: () => {}, edit: (fn) => fn(doc) };
   const host = document.createElement("div");
@@ -341,10 +318,11 @@ test("the timeline sets a scene's length, never its rate: FPS offers no trim, an
   hub.setup({ host, app: { dom: createDom(), project: p, on: (fn) => { fire = fn; return () => {}; }, api: {}, say: () => {} } });
   const options = (label) => [...host.querySelector(`select[aria-label="${label}"]`).options].map((o) => o.textContent);
   assert.deepEqual(options("FPS"), ["Project default", "Custom"]);
-  assert.equal(host.querySelector('[aria-label="FPS (custom)"]').value, "10", "a rate kept under that name is shown");
+  assert.equal(host.querySelector('[aria-label="FPS (custom)"]').value, "10");
   assert.deepEqual(options("Frames"), ["Project default", "Custom"]);
-  scene.frames_mode = "timeline"; scene.frames = 30; fire("change");
-  assert.deepEqual(options("Frames"), ["Project default", "Timeline trim", "Custom"]);
+  assert.equal(host.querySelector('[aria-label="Frames (custom)"]'), null);
+  scene.frames_mode = "custom"; scene.frames = 30; fire("change");
+  assert.equal(host.querySelector('[aria-label="Frames (custom)"]').value, "30");
   host.remove();
 });
 

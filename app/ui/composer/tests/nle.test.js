@@ -15,7 +15,7 @@ test("a clip too narrow for words shows none and has them in its hint", () => {
 
 test("lanes that arrive while a clip is dragged, or its button pressed, are drawn after it, so nothing done is lost", async () => {
   const seen = [];
-  const lanes = (title) => [{ id: "v", kind: "video", label: "Video 1", reorder: true, clips: [{ id: "a", start: 0, dur: 5, trim: true, title, actions: [{ label: "x", title: "Remove", onClick: () => seen.push("removed") }] }] }];
+  const lanes = (title) => [{ id: "v", kind: "video", label: "Video 1", move: true, clips: [{ id: "a", start: 0, dur: 5, trim: true, title, actions: [{ label: "x", title: "Remove", onClick: () => seen.push("removed") }] }] }];
   const view = composer.timeline.stage({ pxPerSecond: 100, lanes: lanes("one"), onTrim: (id, edge, d) => seen.push([id, edge, d]), onSelect: (id) => seen.push(id) });
   document.body.append(view.node);
   const at = (sel) => view.node.querySelector(sel), title = () => at(".cx-nle-clip-title").textContent;
@@ -49,7 +49,7 @@ test("lanes that arrive while a clip is dragged, or its button pressed, are draw
 /** A stage whose window is 500 px wide, over 100 s of clips. */
 const wide = (more) => {
   const clips = Array.from({ length: 20 }, (_, i) => ({ id: `c${i}`, start: i * 5, dur: 5, trim: true }));
-  const view = composer.timeline.stage({ pxPerSecond: 80, lanes: [{ id: "v", kind: "video", label: "Video 1", reorder: true, clips }], ...more });
+  const view = composer.timeline.stage({ pxPerSecond: 80, lanes: [{ id: "v", kind: "video", label: "Video 1", move: true, clips }], ...more });
   document.body.append(view.node);
   Object.defineProperty(view.node, "clientWidth", { value: 500 });
   view.node.getBoundingClientRect = () => ({ left: 0, right: 500, width: 500 });
@@ -58,13 +58,13 @@ const wide = (more) => {
 const press = (node, type, x) => node.dispatchEvent(new window.PointerEvent(type, { clientX: x, pointerId: 1, button: 0, bubbles: true, cancelable: true }));
 
 test("a dragged clip lands under the pointer when the timeline was scrolled meanwhile, and scrolls it at the side", async () => {
-  const seen = [], view = wide({ onReorder: (id, at) => seen.push([id, at]), onTrim: (id, edge, d) => seen.push([id, edge, d]) });
+  const seen = [], view = wide({ onMove: (id, d) => seen.push([id, d]), onTrim: (id, edge, d) => seen.push([id, edge, d]) });
   const cell = view.node.querySelector('[data-id="c0"]');
   press(cell, "pointerdown", 100); press(cell, "pointermove", 130);
   view.node.scrollLeft = 4000; view.node.dispatchEvent(new window.Event("scroll"));
   assert.equal(cell.style.transform, "translateX(4030px)");
   press(cell, "pointerup", 130);
-  assert.deepEqual(seen, [["c0", 10]]);
+  assert.deepEqual(seen, [["c0", 50.375]]);
   view.node.scrollLeft = 0;
   const out = view.node.querySelector('[data-id="c1"] [data-trim="out"]');
   press(out, "pointerdown", 300); press(out, "pointermove", 495);
@@ -91,14 +91,14 @@ test("zooming keeps the playhead where it is in the view, or the middle when it 
 test("dragging a picked clip takes the other picked ones along; an unpicked one goes alone", () => {
   const seen = [];
   const clips = ["a", "b", "c", "d"].map((id, i) => ({ id, start: i * 5, dur: 5, selected: id === "a" || id === "c" }));
-  const view = composer.timeline.stage({ pxPerSecond: 80, lanes: [{ id: "v", kind: "video", label: "Video 1", reorder: true, clips }], onReorder: (...a) => seen.push(a) });
+  const view = composer.timeline.stage({ pxPerSecond: 80, lanes: [{ id: "v", kind: "video", label: "Video 1", move: true, clips }], onMove: (...a) => seen.push(a) });
   document.body.append(view.node);
   const cell = (id) => view.node.querySelector(`[data-id="${id}"]`);
   press(cell("a"), "pointerdown", 100); press(cell("a"), "pointermove", 1700);
   assert.deepEqual(["a", "b", "c"].map((id) => cell(id).style.transform), ["translateX(1600px)", "", "translateX(1600px)"]);
   press(cell("a"), "pointerup", 1700);
   press(cell("b"), "pointerdown", 100); press(cell("b"), "pointermove", 1700); press(cell("b"), "pointerup", 1700);
-  assert.deepEqual(seen, [["a", 2, ["a", "c"]], ["b", 3, undefined]]);
+  assert.deepEqual(seen, [["a", 20, ["a", "c"]], ["b", 20, ["b"]]]);
   view.destroy();
 });
 
@@ -113,4 +113,38 @@ test("lanes that look the same are not drawn again, so the clip under the pointe
   view.setLanes(lanes("two"));
   assert.notEqual(view.node.querySelector(".cx-nle-clip"), cell);
   view.node.remove();
+});
+
+test("over a divider a dragged clip shows where it goes in between, and is put there; anywhere else it is moved", () => {
+  const seen = [], asked = [], lane = { id: "v", kind: "video", label: "Video 1", move: true, insertAt: (ids, sec) => { asked.push(ids); return Math.abs(sec - 10) < 0.2 ? 10 : null; }, clips: ["a", "b", "c", "d"].map((id, i) => ({ id, start: i * 5, dur: 5 })) };
+  const view = composer.timeline.stage({ pxPerSecond: 80, lanes: [lane], onMove: (...a) => seen.push(["move", ...a]), onInsert: (...a) => seen.push(["insert", ...a]) });
+  document.body.append(view.node);
+  view.node.getBoundingClientRect = () => ({ left: 0, right: 5000, width: 5000 });
+  let cell = view.node.querySelector('[data-id="d"]');
+  const at10 = [...Array(400)].map((_, i) => 600 + i).find((x) => Math.abs(view.timeAt(x) - 10) < 0.01);
+  press(cell, "pointerdown", at10 + 480); press(cell, "pointermove", at10);
+  const mark = view.node.querySelector(".cx-nle-insert");
+  assert.ok(mark && !mark.hidden, "the marker shows");
+  press(cell, "pointerup", at10);
+  assert.deepEqual(seen.pop(), ["insert", "d", 10, ["d"]]);
+  assert.ok(!view.node.querySelector(".cx-nle-insert") || view.node.querySelector(".cx-nle-insert").hidden);
+  cell = view.node.querySelector('[data-id="d"]');
+  press(cell, "pointerdown", at10 + 480); press(cell, "pointermove", at10 + 160); press(cell, "pointerup", at10 + 160);
+  assert.deepEqual(seen.pop(), ["move", "d", -4, ["d"]]);
+  assert.deepEqual(asked[0], ["d"]);
+  view.destroy();
+});
+
+test("a lane that is only a plan can be picked and says its note, but not dragged or trimmed", () => {
+  const seen = [], view = composer.timeline.stage({ pxPerSecond: 80, lanes: [{ id: "s", kind: "scene", label: "Scenes", note: "What a new video does.", clips: [{ id: "a", start: 0, dur: 5, title: "one" }] }], onMove: (...a) => seen.push(a), onSelect: (id) => seen.push(id) });
+  document.body.append(view.node);
+  const cell = view.node.querySelector('[data-id="a"]');
+  assert.match(view.node.textContent, /What a new video does\./);
+  assert.equal(view.node.querySelector("[data-trim]"), null);
+  press(cell, "pointerdown", 100); press(cell, "pointermove", 300);
+  assert.equal(cell.style.transform, "");
+  press(cell, "pointerup", 300);
+  press(cell, "pointerdown", 100); press(cell, "pointerup", 100); cell.click();
+  assert.ok(seen.every((x) => x === "a") && seen.length, JSON.stringify(seen));
+  view.destroy();
 });

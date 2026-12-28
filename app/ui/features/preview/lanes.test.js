@@ -6,9 +6,9 @@ import { splitTrack } from "../../shell/audio.js";
 
 test("a file lane plays from its in-point; a separated lane from its pinned bin file or a render; none without a source", () => {
   assert.deepEqual(laneSource({ media_ref: "m", source_in_sec: 1, source_dur: 2 }), { url: "/fun/api/media/m/file", from: 1, dur: 2 });
-  assert.deepEqual(laneSource({ kind: "separated", pinned_bin_ref: "v", pinned_in_sec: 0.5, pinned_dur: 3 }), { url: "/fun/api/media/v/file", from: 0.5, dur: 3 });
-  assert.match(laneSource({ kind: "separated", pinned_media: { filename: "a b.mp4", type: "output" }, pinned_dur: 1 }).url, /^\/view\?filename=a%20b\.mp4&subfolder=&type=output$/);
-  assert.equal(laneSource({ kind: "separated" }), null);
+  assert.deepEqual(laneSource({ kind: "detached", pinned_bin_ref: "v", source_in_sec: 0.5, source_dur: 3 }), { url: "/fun/api/media/v/file", from: 0.5, dur: 3 });
+  assert.match(laneSource({ kind: "detached", pinned_media: { filename: "a b.mp4", type: "output" }, source_dur: 1 }).url, /^\/view\?filename=a%20b\.mp4&subfolder=&type=output$/);
+  assert.equal(laneSource({ kind: "detached" }), null);
   assert.equal(laneSource({}), null);
 });
 

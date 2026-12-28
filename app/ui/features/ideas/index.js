@@ -2,7 +2,6 @@
 // and its list mixes your own habits (what you paired before, what usually follows the previous shot) with browsing the library.
 // Ratings set the odds: a shortcut from liked clips comes up more often, one from disliked clips less.
 import { composer as c } from "../../composer/composer.js";
-import { genUnitId, isGenerative, unitRoot } from "../../shell/scenes.js";
 import { analyze, byHabit, drawn, liking, presentIn, shuffled } from "../../shell/habits.js";
 
 const BOXES = new Set(["Global prompt", "Prompt"]);
@@ -19,7 +18,7 @@ export default {
     const closeBulb = () => { if (pop) pop.close(); if (bulb) { bulb.destroy(); bulb = box = null; } };
     const prevText = () => {                       // the previous shot's prompt, for "your usual next shot" (scene prompt only)
       const open = p.project; if (!open || box.getAttribute("aria-label") !== "Prompt") return "";
-      const roots = open.scenes.filter((s) => isGenerative(s) && unitRoot(open, genUnitId(s)) === s), at = roots.findIndex((s) => s.id === app.selection.focus);
+      const roots = open.scenes, at = roots.findIndex((s) => s.id === app.selection.focus);
       return at > 0 ? roots[at - 1].text || "" : "";
     };
     const insert = (text) => {

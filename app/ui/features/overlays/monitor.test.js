@@ -6,16 +6,17 @@ let hub, sizingClip, sizes;
 test.before(async () => { setupDom(); ({ default: hub, sizingClip } = await import("./monitor.js")); ({ sizes } = await import("../../shell/bin.js")); });
 test.after(() => teardownDom());
 
-const file = (filename) => ({ media: { filename, subfolder: "", type: "temp" } });
-const project = (extra = {}) => ({ id: "P", width: 768, height: 512, frame_rate: 24, num_frames_per_scene: 97, scenes: [{ id: "a" }, { id: "b" }], scene_renders: { a: file("a.mp4"), b: file("b.mp4") },
+const clip = (id, start_sec, more = {}) => ({ id, start_sec, dur_sec: 4, in_sec: 0, media: { filename: `${id}.mp4`, subfolder: "", type: "temp" }, ...more });
+const bin = clip("m", 0, { media: null, media_ref: "m1" });
+const project = (extra = {}) => ({ id: "P", width: 768, height: 512, frame_rate: 24, num_frames_per_scene: 97, scenes: [], video_clips: [clip("a", 0), clip("b", 4)],
   overlay_tracks: [{ id: "t", kind: "text", text: "Hi", x: 0.1, y: 0.1, start_sec: 0, duration_sec: 9, font_size: 40 }], ...extra });
 
 test("the render's size comes from the first clip, the chosen one, or the project", () => {
-  assert.equal(sizingClip(project()).scene_id, "a");
-  assert.equal(sizingClip(project({ export_size_from: "b" })).scene_id, "b");
-  assert.equal(sizingClip(project({ export_size_from: "gone" })).scene_id, "a");
+  assert.equal(sizingClip(project()).clip_id, "a");
+  assert.equal(sizingClip(project({ export_size_from: "b" })).clip_id, "b");
+  assert.equal(sizingClip(project({ export_size_from: "gone" })).clip_id, "a");
   assert.equal(sizingClip(project({ export_size_from: "project" })), null);
-  assert.equal(sizingClip(project({ scene_renders: {} })), null);
+  assert.equal(sizingClip(project({ video_clips: [] })), null);
 });
 
 /** The monitor, 800 x 400 on screen, with the stage's box after the clip's shape is known. */
@@ -36,13 +37,13 @@ test("overlays are laid out on the shape of the clip the render is sized by, not
   assert.equal(tall.font, Math.round(40 * 240 / 768), "a size is a share of the width, as in the render");
   assert.equal(tall.asked.length, 1);
   assert.deepEqual((await boxOf(project({ export_size_from: "project" }), [384, 640])).box, [600, 400]);
-  const unread = project({ scene_renders: { a: { media: { filename: "unread.mp4", type: "output" }, durationSec: 4 } } });
+  const unread = project({ video_clips: [clip("unread", 0)] });
   assert.deepEqual((await boxOf(unread, null)).box, [600, 400], "a clip that cannot be read leaves the project's shape");
 });
 
 test("a clip from the media bin gives the shape the bin knows", async () => {
   sizes.set("m1", [640, 640]);
-  const open = project({ scenes: [{ id: "a", source: { type: "video", media_ref: "m1" }, source_dur: 4 }], scene_renders: {} });
+  const open = project({ video_clips: [bin] });
   assert.deepEqual((await boxOf(open, null)).box, [400, 400]);
 });
 
@@ -64,7 +65,7 @@ test("a switch in the overlay window makes what it controls live or greyed at on
 });
 
 test("of two titles one after another only the second is shown where they meet, and the last one stays at the very end", () => {
-  const open = project({ scenes: [{ id: "a", source: { type: "video", media_ref: "m1" }, source_dur: 4 }], scene_renders: {},
+  const open = project({ video_clips: [bin],
     overlay_tracks: [{ id: "o1", kind: "text", text: "one", start_sec: 0, duration_sec: 2 }, { id: "o2", kind: "text", text: "two", start_sec: 2, duration_sec: 2 }] });
   sizes.set("m1", [640, 640]);
   const shown = (at) => {

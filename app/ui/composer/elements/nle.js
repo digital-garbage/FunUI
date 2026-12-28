@@ -1,11 +1,13 @@
 // The cutting-room timeline: a ruler in seconds over lanes of clips, a sticky gutter naming each lane, and a
 // playhead through all of it. Draws and reports -- what a clip IS, and what a drag MEANS, belong to the feature.
 //
-//   lanes: [{ id, label, kind: "video" | "audio" | "overlay", reorder?, clips: [clip] }]
+//   lanes: [{ id, label, kind: "video" | "scene" | "audio" | "overlay", move?, slip?, note?, insertAt?, clips: [clip] }]
+//          `note`: a line that stays under the lane; `insertAt(ids, sec, reach)`: the divider near `sec` where the dragged clips would go in between, or null
 //   clip:  { id, start, dur, title?, head?: [text], badge?, body?, thumbs?: [url],
-//            actions?: [{ label, title, onClick, disabled? }], selected?, focus?, excluded?, ghost?, rating?, trim?, wave?: [0..1] }
-//   callbacks: onSeek(sec) onSelect(id, { additive, range }) onTrim(id, "in"|"out", deltaSec) onReorder(id, index) onMove(id, deltaSec)
-//              onNudge(id, startSec): a `nudge` lane's clip dropped at the same place in the order but another time (the pause before it follows)
+//            actions?: [{ label, title, onClick, disabled? }], selected?, focus?, excluded?, rating?, trim?, room?: [sec, sec], wave?: [0..1] }
+//          `room`: how far its start and its end can be pulled out
+//   callbacks: onSeek(sec) onSelect(id, { additive, range }) onTrim(id, "in"|"out", deltaSec) onMove(id, deltaSec, ids) onInsert(id, atSec, ids)
+//              `ids`: every clip that was dragged along
 
 import { define } from "../internals/register.js";
 import { el } from "../internals/el.js";
@@ -19,7 +21,7 @@ const READABLE_PX = 36;      // narrower than this a clip shows no words or sign
 const TAIL_SECONDS = 2;          // room past the last clip to drop or seek into
 const EDGE_PX = 48;          // this close to the side of the window a dragged clip scrolls the timeline
 const SCROLL_PX = 24;        // and this far at most each frame
-const MOVE_THRESHOLD_PX = 12;    // a press that travels less than this is a click, not a reorder
+const MOVE_THRESHOLD_PX = 12;    // a press that travels less than this is a click, not a move
 
 /** The outline of a sound, mirrored about its middle, stretched over whatever width the clip has. */
 let waveNo = 0;          // each outline names its own shading
@@ -53,7 +55,7 @@ const clock = (s) => {
   return `${String(Math.floor(whole / 60)).padStart(2, "0")}:${String(whole % 60).padStart(2, "0")}${s % 1 >= 0.5 ? ".5" : ""}`;
 };
 
-define("timeline", "stage", ({ pxPerSecond = 80, label = "Timeline", lanes: initial = [], onSeek, onSelect, onTrim, onReorder, onMove, onNudge, onActivate, onClear } = {}) => {
+define("timeline", "stage", ({ pxPerSecond = 80, label = "Timeline", lanes: initial = [], onSeek, onSelect, onTrim, onMove, onInsert, onActivate, onClear } = {}) => {
   let px = pxPerSecond;
   let lanes = initial;
   let playhead = 0;
@@ -66,7 +68,9 @@ define("timeline", "stage", ({ pxPerSecond = 80, label = "Timeline", lanes: init
   const laneBox = el("div", { cls: "cx-nle-lanes" });
   const grip = el("div", { cls: "cx-nle-playhead-grip", attrs: { "aria-label": "Drag playhead to scrub", title: "Drag to scrub" } });
   const head = el("div", { cls: "cx-nle-playhead", children: [grip] });
-  const content = el("div", { cls: "cx-nle-content", children: [ruler, laneBox, head] });
+  const seamMark = el("div", { cls: "cx-nle-insert", attrs: { "aria-hidden": "true" } });
+  seamMark.hidden = true;
+  const content = el("div", { cls: "cx-nle-content", children: [ruler, laneBox, seamMark, head] });
   const stage = el("div", { cls: "cx-nle-stage", children: [gutter, content] });
   const node = el("div", { cls: "cx-nle", attrs: { role: "application", "aria-label": label }, children: [stage] });
 
@@ -85,23 +89,22 @@ define("timeline", "stage", ({ pxPerSecond = 80, label = "Timeline", lanes: init
 
   // Every other clip's edges, the playhead and zero: what a dragged edge sticks to (Shift holds it free).
   const SNAP_PX = 10;
-  const anchorsFor = (clip) => [0, playhead, ...lanes.flatMap((l) => l.clips.filter((c) => c.id !== clip.id).flatMap((c) => [c.start, c.start + c.dur]))];
-  const snapped = (clip, edges, dxSec, event) => (event && event.shiftKey ? dxSec : snapDelta(dxSec, edges, anchorsFor(clip), SNAP_PX / px));
+  const anchorsFor = (ids) => [0, playhead, ...lanes.flatMap((l) => l.clips.filter((c) => !ids.includes(c.id)).flatMap((c) => [c.start, c.start + c.dur]))];
+  const snapped = (ids, edges, dxSec, event) => (event && event.shiftKey ? dxSec : snapDelta(dxSec, edges, anchorsFor(ids), SNAP_PX / px));
 
-  // Where a clip dropped on a `nudge` lane starts: its left edge, or its right edge, sticks to a neighbour's edge, the playhead or zero.
-  const landing = (clip, dxSec, event) => {
-    const want = Math.max(0, clip.start + dxSec);
-    if (event && event.shiftKey) return want;
-    let best = null;
-    for (const a of anchorsFor(clip)) for (const edge of [0, clip.dur]) {
-      const off = a - (want + edge);
-      if (Math.abs(off) < SNAP_PX / px && (best === null || Math.abs(off) < Math.abs(best))) best = off;
-    }
-    return best === null ? want : Math.max(0, want + best);
-  };
+  /** The line where a dragged clip would go in between two others; null takes it away. */
+  function markInsert(sec, laneId) {
+    seamMark.hidden = sec === null || sec === undefined;
+    if (seamMark.hidden) return;
+    const row = [...laneBox.children].find((n) => n.dataset.lane === laneId);
+    if (!row) { seamMark.hidden = true; return; }
+    seamMark.style.insetInlineStart = `${sec * px}px`;
+    seamMark.style.insetBlockStart = `${row.offsetTop}px`;
+    seamMark.style.blockSize = `${row.offsetHeight}px`;
+  }
 
   // A clip's drag as the timeline sees it: what is scrolled meanwhile counts as distance, and holding the clip at a side scrolls on.
-  function dragOver(handle, { onStart, onMove, onEnd }) {
+  function dragOver(handle, { onStart, onMove, onEnd, holds = true }) {
     let from = 0, last = null, frame = 0;
     const real = (e) => ({ ...e, dx: e.dx + node.scrollLeft - from });
     const scrolled = () => { if (last) onMove(real(last)); };
@@ -116,7 +119,7 @@ define("timeline", "stage", ({ pxPerSecond = 80, label = "Timeline", lanes: init
     const over = () => { last = null; window.cancelAnimationFrame(frame); node.removeEventListener("scroll", scrolled); };
     const stop = drag(handle, {
       onStart: (e) => { from = node.scrollLeft; last = null; node.addEventListener("scroll", scrolled); onStart(e); },
-      onMove: (e) => { last = e; handle.closest(".cx-nle-clip").classList.toggle("cx-held", Math.abs(real(e).dx) >= MOVE_THRESHOLD_PX); if (!frame) frame = window.requestAnimationFrame(step); onMove(real(e)); },
+      onMove: (e) => { last = e; handle.closest(".cx-nle-clip").classList.toggle("cx-held", holds && Math.abs(real(e).dx) >= MOVE_THRESHOLD_PX); if (!frame) frame = window.requestAnimationFrame(step); onMove(real(e)); },
       onEnd: (e) => { over(); frame = 0; handle.closest(".cx-nle-clip")?.classList.remove("cx-held"); onEnd(real(e)); },
     });
     return () => { over(); stop(); };
@@ -147,7 +150,7 @@ define("timeline", "stage", ({ pxPerSecond = 80, label = "Timeline", lanes: init
     }
     const cell = el("div", {
       cls: ["cx-nle-clip", `cx-nle-clip-${lane.kind}`, clip.selected ? "cx-on" : null, clip.focus ? "cx-focus" : null,
-        clip.excluded ? "cx-excluded" : null, clip.ghost ? "cx-ghost" : null, clip.rating ? "cx-rated" : null],
+        clip.excluded ? "cx-excluded" : null, clip.rating ? "cx-rated" : null],
       attrs: { role: "option", tabindex: "0", "aria-selected": String(Boolean(clip.selected)), "aria-label": clip.title || clip.id,
         "data-id": clip.id, "data-rating": clip.rating || undefined },
       children: parts,
@@ -159,59 +162,59 @@ define("timeline", "stage", ({ pxPerSecond = 80, label = "Timeline", lanes: init
     cell.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onSelect && onSelect(clip.id, {}); } });
 
     let slipping = false;
-    // Trim handles first, then the body: a press on a handle must not also start a reorder.
+    /** How far an edge was pulled, in seconds: onto a neighbour's edge when close, and no farther than there is room for. */
+    const pulled = (edge, dx, event) => {
+      const d = snapped([clip.id], [edge === "out" ? clip.start + clip.dur : clip.start], dx / px, event), [left, right] = clip.room || [Infinity, Infinity];
+      return edge === "out" ? Math.min(d, right) : Math.max(d, -left);
+    };
+    // Trim handles first, then the body: a press on a handle must not also move the clip.
     cell.querySelectorAll("[data-trim]").forEach((h) => disposers.push(dragOver(h, {
       onStart: ({ event }) => { event.stopPropagation(); slipping = Boolean(lane.slip && event.altKey && h.dataset.trim === "in"); },       // Alt on the left edge slides what plays, not the length
       onMove: ({ dx, event }) => {
         if (slipping) { cell.title = `slip ${dx >= 0 ? "+" : ""}${(dx / px).toFixed(2)}s`; return; }
         const edge = h.dataset.trim;
-        dx = snapped(clip, [edge === "out" ? clip.start + clip.dur : clip.start], dx / px, event) * px;
+        dx = pulled(edge, dx, event) * px;
         const dur = Math.max(0.1, clip.dur + (edge === "out" ? dx : -dx) / px);
         cell.style.width = `${Math.max(MIN_CLIP_PX, dur * px)}px`;
         if (edge === "in") cell.style.insetInlineStart = `${(clip.start + (clip.dur - dur)) * px}px`;
       },
       onEnd: ({ dx, cancelled, event }) => {
         if (slipping) { cell.title = clip.title || ""; if (!cancelled && onTrim && dx) onTrim(clip.id, "slip", dx / px); slipping = false; draw(); return; }
-        dx = snapped(clip, [h.dataset.trim === "out" ? clip.start + clip.dur : clip.start], dx / px, event) * px;
+        dx = pulled(h.dataset.trim, dx, event) * px;
         if (!cancelled && onTrim && dx) onTrim(clip.id, h.dataset.trim, dx / px);
         draw();
       },
     })));
 
-    let moved = false, along = [];
-    // Picked clips of the cut travel together; a drag of one that is not picked takes only it.
-    const group = () => (lane.reorder && clip.selected ? lane.clips.filter((c) => c.selected) : [clip]);
+    let moved = false, along = [], seam = null;
+    // Picked clips travel together; a drag of one that is not picked takes only it.
+    const group = () => (clip.selected ? lane.clips.filter((c) => c.selected).map((c) => c.id) : [clip.id]);
     const shift = (x) => along.forEach((n) => { n.style.transform = x; });
+    /** How far the clips go, in seconds: an edge sticks to a neighbour's, and none starts before zero. */
+    const slid = (ids, dx, event) => Math.max(snapped(ids, [clip.start, clip.start + clip.dur], dx / px, event), -Math.min(...lane.clips.filter((c) => ids.includes(c.id)).map((c) => c.start)));
     disposers.push(dragOver(cell, {
-      onStart: ({ event }) => { if (event.target.closest("[data-action],[data-trim]")) { moved = null; return; } moved = false; },
-      onMove: ({ dx, event }) => {
-        if (moved === null) return;
-        if (Math.abs(dx) >= MOVE_THRESHOLD_PX && (lane.reorder || lane.move)) moved = true;
-        if (moved && lane.move) dx = snapped(clip, [clip.start, clip.start + clip.dur], dx / px, event) * px;
-        if (moved && lane.nudge) dx = (landing(clip, dx / px, event) - clip.start) * px;
+      holds: Boolean(lane.move),
+      onStart: ({ event }) => { seam = null; if (event.target.closest("[data-action],[data-trim]")) { moved = null; return; } moved = false; },
+      onMove: ({ dx, x, event }) => {
+        if (moved === null || !lane.move) return;
+        if (Math.abs(dx) >= MOVE_THRESHOLD_PX) moved = true;
         if (!moved) return;
-        const ids = group().map((c) => c.id);
-        along = [...cell.parentNode.children].filter((n) => n === cell || ids.includes(n.dataset.id));
-        shift(`translateX(${dx}px)`);
+        const ids = group();
+        along = [...cell.parentNode.children].filter((n) => ids.includes(n.dataset.id));
+        shift(`translateX(${slid(ids, dx, event) * px}px)`);
+        seam = lane.insertAt ? lane.insertAt(ids, timeAt(x), SNAP_PX / px) : null;
+        markInsert(seam, lane.id);
       },
       onEnd: ({ dx, event, cancelled }) => {
-        shift("");
-        cell.style.transform = "";
+        shift(""); markInsert(null);
         if (moved === null || cancelled) return;
         if (!moved) {
           if (onSelect) onSelect(clip.id, { additive: event.metaKey || event.ctrlKey, range: event.shiftKey });
           return;
         }
-        if (lane.move) { if (onMove) onMove(clip.id, snapped(clip, [clip.start, clip.start + clip.dur], dx / px, event)); draw(); return; }          // a free lane: the clip goes where it was dropped, in seconds
-        // Dropped where its middle now sits among the lane's other clips.
-        const together = group(), ids = together.map((c) => c.id);
-        const mid = clip.start + clip.dur / 2 + dx / px;
-        const others = lane.clips.filter((c) => !ids.includes(c.id));
-        const index = others.filter((c) => c.start + c.dur / 2 < mid).length;
-        if (lane.nudge && onNudge && index === others.filter((c) => c.start + c.dur / 2 < clip.start + clip.dur / 2).length) {          // same place in the order: only the time moved, and the first picked one takes the rest along
-          onNudge(together[0].id, together[0].start + landing(clip, dx / px, event) - clip.start); draw(); return;
-        }
-        if (onReorder) onReorder(clip.id, index, together.length > 1 ? ids : undefined);
+        const ids = group();
+        if (seam !== null && onInsert) onInsert(clip.id, seam, ids);
+        else if (onMove) onMove(clip.id, slid(ids, dx, event), ids);          // the clip goes where it was dropped, in seconds
         draw();
       },
     }));
@@ -230,8 +233,11 @@ define("timeline", "stage", ({ pxPerSecond = 80, label = "Timeline", lanes: init
     laneBox.replaceChildren();
     for (const lane of lanes) {
       gutter.append(el("div", { cls: ["cx-nle-gutter-lane", `cx-nle-lane-${lane.kind}`], text: lane.label }));
-      const row = el("div", { cls: ["cx-nle-lane", `cx-nle-lane-${lane.kind}`], attrs: { role: "listbox", "aria-label": lane.label }, children: lane.clips.map((c) => clipNode(lane, c)) });
+      const row = el("div", { cls: ["cx-nle-lane", `cx-nle-lane-${lane.kind}`], attrs: { role: "listbox", "aria-label": lane.label, "data-lane": lane.id }, children: lane.clips.map((c) => clipNode(lane, c)) });
       laneBox.append(row);
+      if (!lane.note) continue;
+      gutter.append(el("div", { cls: "cx-nle-note" }));
+      laneBox.append(el("div", { cls: "cx-nle-note", children: [el("p", { cls: "cx-nle-note-text", text: lane.note, attrs: { title: lane.note } })] }));
     }
     head.style.transform = `translateX(${Math.max(0, playhead) * px}px)`;
   }
@@ -262,7 +268,7 @@ define("timeline", "stage", ({ pxPerSecond = 80, label = "Timeline", lanes: init
     node,
     get span() { return spanOf(); },
     get pxPerSecond() { return px; },
-    timeAt,
+    timeAt, markInsert,
     /** The app says "something changed" often (a run's progress, a lost socket). Lanes that look the same are not drawn again: rebuilt clips
      *  under the pointer lose their hover and load their pictures anew, so their borders flicker. */
     setLanes(next = []) {

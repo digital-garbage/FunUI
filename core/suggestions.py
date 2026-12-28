@@ -63,14 +63,7 @@ def stats() -> dict:
         for past in proj.past_ratings:
             if isinstance(past.get("rated"), dict):
                 count(past.get("rating"), past["rated"])
-        by_id = {sc.id: sc for sc in proj.scenes}
-        # Timeline (cut) order, as v4 mined it; the plan order until a clip was moved by hand.
-        order = [i for i in proj.timeline_order if i in by_id] or [sc.id for sc in proj.scenes]
-        for sid in order:
-            sc = by_id[sid]
-            # Editorial cuts share the root's text and rating: only the root owns them.
-            if sc.gen_unit_id and sc.cut_offset_frames:
-                continue
+        for sc in proj.scenes:
             # Every rating counts for the text it was given to (older ones carry none: the text as it is now): the
             # clip's own, and each earlier take's -- regenerating moves a rating there. A clip left out still was rated.
             now = proj.scene_renders.get(sc.id) if isinstance(proj.scene_renders.get(sc.id), dict) else {}
@@ -81,7 +74,7 @@ def stats() -> dict:
             for label, rated in [(sc.rating, sc.rated or {"text": sc.text}), *takes]:
                 count(label, rated)
             # Habits: what the cut uses now.
-            if sc.excluded or sc.reused or not (sc.text or "").strip():       # a reused copy replays a shot, it is not a new one
+            if sc.excluded or not (sc.text or "").strip():
                 continue
             present = fired(sc.text)
             scanned += 1

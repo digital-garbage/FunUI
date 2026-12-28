@@ -2,7 +2,10 @@
 import { composer as c } from "../../composer/composer.js";
 import { inPlace } from "../../shell/place.js";
 import { ownRuns } from "../../shell/chatkit.js";
-import { genUnitId, isGenerative, orderedScenes, sceneNo, unitRoot } from "../../shell/scenes.js";
+import { sceneNo } from "../../shell/scenes.js";
+import { clipById } from "../../shell/clips.js";
+import { takeOfClip } from "../../shell/takes.js";
+import { shownVideo } from "../../shell/selection.js";
 import { addComment, learnClock } from "../composer/chat.js";
 import { ASPECTS, detailedRating, faultsOf, CHOICES, FORGET, nameOf, tasteOf } from "./choices.js";
 
@@ -16,7 +19,7 @@ export function notTaught(r, ps) {
 }
 
 /** The project's scenes as menu entries, numbered as the timeline numbers them. */
-export const sceneItems = (open) => (open ? orderedScenes(open) : []).map((s, i) => ({ id: s.id, label: `Scene ${i + 1}`, hint: (s.text || "").slice(0, 24) }));
+export const sceneItems = (open) => (open ? open.scenes || [] : []).map((s, i) => ({ id: s.id, label: `Scene ${i + 1}`, hint: (s.text || "").slice(0, 24) }));
 
 function detailedForm(previous, scene, target, app) {
   const locate = c.button.sm({ label: "Mark details…", onClick: async () => {
@@ -51,18 +54,19 @@ export default {
   setup({ host, app }) {
     const p = app.project, sel = app.selection;
     const put = inPlace(host);
-    const target = () => {                                  // the picked clip's generation unit, when it has a render to talk about
-      const open = p.project, sc = open && open.scenes.find((s) => s.id === sel.focus);
-      if (!sc || !isGenerative(sc)) return null;
-      const root = unitRoot(open, genUnitId(sc));
-      const render = root && (open.scene_renders || {})[root.id];
-      return render && render.media ? { root, render, no: open.scenes.indexOf(sc) + 1 } : null;
+    // What is rated: the take the picked video plays, else the picked scene's current one, when it has one to talk about. `root`: the scene (its
+    // text and prefix), `held(project)`: where the rating stands, there and after another take was put on.
+    const target = () => {
+      const open = p.project, video = open && shownVideo(app);
+      const of = (pr) => { if (video) return takeOfClip(pr, clipById(pr, video.id)); const sc = pr.scenes.find((s) => s.id === sel.focus), r = sc && (pr.scene_renders || {})[sc.id]; return r && r.media ? { scene: sc, holder: sc, render: r } : null; };
+      const now = open && of(open);
+      return now ? { root: now.scene || { id: video.scene_id, text: now.render.text || "" }, rating: now.holder.rating, render: now.render, no: now.scene ? sceneNo(open, now.scene.id) : 0, held: (pr) => (of(pr) || {}).holder } : null;
     };
     const rate = async (value, marks) => {
       const t = target();
       if (!t) return;
       // What was rated and when: the prompt that made the render (the scene's text, for a render that did not keep it); when, for a run of dislikes.
-      p.edit((pr) => { const s = pr.scenes.find((x) => x.id === t.root.id); if (s) { s.rating = value; s.rated = nameOf(value) ? { text: t.render.text ?? s.text ?? "", at: Date.now() } : {}; } return s; });
+      p.edit((pr) => { const s = t.held(pr); if (s) { s.rating = value; s.rated = nameOf(value) ? { text: t.render.text ?? t.root.text ?? "", at: Date.now() } : {}; } return s; });
       const taste = tasteOf(value);
       if (!t.render.promptId || taste === null) return;      // no run to pair it with, or a word that teaches nothing: it stays a label
       const body = taste === "clear" ? { rating: null, axis: null } : taste;
@@ -118,15 +122,15 @@ export default {
       return learner || Boolean(slot && (slot.inputs || {}).enabled && (slot.inputs || {}).to_chat && (slot.inputs || {}).pass_rating);
     };
     const draw = () => {
-      const t = target(), open = p.project, focus = open ? sceneNo(open, sel.focus) : 0;
+      const t = target();
       if (!t) return put();
-      const picker = c.button.sm({ label: `Scene ${focus} ▾`, tone: "ghost", title: "Pick another scene: the same as picking its clip on the timeline", onClick: () => {
+      const picker = c.button.sm({ label: t.no ? `Scene ${t.no} ▾` : "Video ▾", tone: "ghost", title: "Pick another scene: the same as picking it on the timeline", onClick: () => {
         const items = sceneItems(p.project);
         c.menu.dropdown({ anchor: picker, items, onPick: (id) => sel.pick(id) });
       } });
-      const issues = faultsOf(t.root.rating);
-      const now = issues && Object.keys(issues).length > 1 ? `${Object.keys(issues).length} issues` : nameOf(t.root.rating);
-      const button = c.button.sm({ icon: now ? undefined : "star", label: now ? `★ ${now.split(" - ")[0]}` : "Rate scene…", minChars: 12, tone: now ? "neutral" : "ghost", title: `${now ? `Rated: ${now}. ` : ""}Rate this scene's render: features that learn from ratings use it on the next generation`,
+      const issues = faultsOf(t.rating);
+      const now = issues && Object.keys(issues).length > 1 ? `${Object.keys(issues).length} issues` : nameOf(t.rating);
+      const button = c.button.sm({ icon: now ? undefined : "star", label: now ? `★ ${now.split(" - ")[0]}` : "Rate scene…", minChars: 12, tone: now ? "neutral" : "ghost", title: `${now ? `Rated: ${now}. ` : ""}Rate this video: features that learn from ratings use it on the next generation`,
         onClick: async () => {
           const items = [
             ...CHOICES.map((o) => ({ id: o.value, label: o.label, hint: o.hint })),
@@ -135,12 +139,12 @@ export default {
           ];
           let pick = await c.modal.choice({ title: "How did it turn out?", items }).result;
           const marks = {};
-          if (pick === "details") pick = await detailedForm(t.root.rating, t, marks, app);
+          if (pick === "details") pick = await detailedForm((target() || t).rating, t, marks, app);
           const current = target();
           if (pick && current?.render.promptId === t.render.promptId && current?.root.id === t.root.id) {
             await rate(pick, Object.keys(marks).length ? marks : undefined);
             askWhy(pick, t.render.promptId);
-          } else if (pick) c.toast.warn({ text: "Not rated: this scene got a new render while the window was open. Rate it again." });
+          } else if (pick) c.toast.warn({ text: "Not rated: this scene got a new video while the window was open. Rate it again." });
         } });
       const comment = c.button.sm({ label: "Comment…", tone: "ghost", title: "Comment on the enhancer's last rewrite: the same as a comment in the Chat tab",
         onClick: () => askComment("Comment on the last rewrite", "The next Generate rewrites again with this applied", "e.g. warmer light, no rain") });

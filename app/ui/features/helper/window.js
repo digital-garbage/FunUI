@@ -1,9 +1,11 @@
 // The helper: ask the model to act on the project. It sees a sheet of the scenes and proposes changes; each one is a card with Allow and
 // Disallow, and an allowed change is made here, in the open project (so it can be undone like any other edit).
 import { composer as c } from "../../composer/composer.js";
-import { effFps, effFrames, genUnitId, isVideoClip, orderedScenes, ownerOf, planSeconds, sceneNo, snapFrames } from "../../shell/scenes.js";
+import { effFps, effFrames, sceneNo, snapFrames } from "../../shell/scenes.js";
 import { familyOf, gridOf } from "../../shell/frame_grid.js";
-import { addScene, split } from "../../shell/edits.js";
+import { addScene } from "../../shell/edits.js";
+import { clipsOf, endOf, split } from "../../shell/clips.js";
+import { sameTake } from "../../shell/renders.js";
 import { applyStory, applyUnsplitStory, shownStory, storyRoots } from "../../shell/story.js";
 import { MAX_REFERENCES, sceneReferences } from "../../shell/reference_wiring.js";
 import { dropEnd, engineOf, rulesOf, scrollParent } from "../../shell/chatkit.js";
@@ -16,7 +18,7 @@ const PHRASES = ["Pondering", "Mulling it over", "Reading the project", "Weighin
 const DOING = { read_prompt: "Reading prompts", edit_prompt: "Editing prompts", find_shortcuts: "Finding shortcuts", save_shortcut: "Editing shortcuts", edit_shortcuts: "Editing shortcuts", remove_shortcut: "Editing shortcuts",
   find_settings: "Finding a setting", change_many: "Changing several things", set_setting: "Changing a setting", find_node_inputs: "Finding a pipeline input", set_node_inputs: "Changing the pipeline",
   edit_scene: "Editing a scene", add_scene: "Adding a scene", copy_reference: "Copying references", share_reference: "Sharing references", set_clip_length: "Setting the clip length", set_story: "Rewriting the global prompt",
-  cut_scene: "Cutting a scene", set_cut_words: "Setting the cut words", set_project_text: "Editing project text", set_variable: "Editing variables", remove_variable: "Editing variables", run_action: "Running an action",
+  cut_video: "Cutting a video", set_cut_words: "Setting the cut words", set_project_text: "Editing project text", set_variable: "Editing variables", remove_variable: "Editing variables", run_action: "Running an action",
   plan: "Writing the checklist", read_chat_log: "Reading the chat log", check_item: "Checking the list" };
 /** The change lines of one turn with the shortcut ones added up ("Changed 20 shortcuts", "Changed 1 shortcut", ... become one "Changed 33 shortcuts"). */
 export const tally = (lines) => tallied(lines).map((x) => x.text);
@@ -98,7 +100,7 @@ const offersNegative = (ps) => ((ps && ps.slots && ps.slots()) || []).some((s) =
 /** The project as the model reads it: one line per scene, numbered from 1, with its length and prompt. */
 export function sheetOf(project, negative = true) {
   if (!project) return "";
-  const fps = Number(project.frame_rate) || 25, scenes = orderedScenes(project), units = scenes.map(genUnitId), lines = scenes.map((s, i) => isVideoClip(s) ? `Scene ${i + 1} (${planSeconds(s, project).toFixed(2)} s${s.excluded ? ", left out" : ""}): a video clip from the media bin. It has no prompt, and its length is set on the timeline.` : `Scene ${i + 1} (${(effFrames(s, project) / effFps(s, project)).toFixed(2)} s${s.excluded ? ", left out" : ""}${refsOf(ownerOf(project, s), project.fixed_references)}${typeof s.anchor === "string" ? `, own prefix: ${s.anchor.trim() || "(none)"}` : ""}${units.filter((u) => u === units[i]).length > 1 ? `, one clip with scenes ${units.map((u, j) => (u === units[i] ? j + 1 : 0)).filter(Boolean).join(" and ")}` : ""}): ${(s.text || "").trim() || "(empty)"}`);
+  const fps = Number(project.frame_rate) || 25, lines = (project.scenes || []).map((s, i) => `Scene ${i + 1} (${(effFrames(s, project) / effFps(s, project)).toFixed(2)} s${s.excluded ? ", left out" : ""}${refsOf(s, project.fixed_references)}${typeof s.anchor === "string" ? `, own prefix: ${s.anchor.trim() || "(none)"}` : ""}): ${(s.text || "").trim() || "(empty)"}`);
   const vars = (project.variables || []).filter((v) => v.name).map((v) => `$${v.name} = ${v.value}`);
   return [`Anchor (also called prefix, put in front of every scene prompt): ${(project.anchor || "").trim() || "(empty)"}`, `Postfix (${project.postfix_enabled === false ? "switched off" : "on"}): ${(project.postfix || "").trim() || "(empty)"}`, `Negative prompt: ${negative ? (project.negative || "").trim() || "(empty)" : "(the model in use does not read one)"}`,
     `Variables: ${vars.length ? "" : "(none)"}`, ...vars, `Default clip length: ${((project.num_frames_per_scene || 97) / fps).toFixed(2)} seconds at ${fps} fps.`, ...lines].join("\n");
@@ -136,9 +138,9 @@ export function actionFailed(result) {
   return /^(not done|no such|unknown change|that action is not|that scene cannot|the global prompt was not changed|global prompt not changed|every scene already has|cut words not saved|shortcut not saved|not changed|not saved|changed \d+ of \d+)/i.test(String(result));
 }
 
-const NUMBERING = new Set(["add_scene", "cut_scene", "set_story"]);          // the changes after which scenes have other numbers
+const NUMBERING = new Set(["add_scene", "set_story"]);          // the changes after which scenes have other numbers
 /** The scenes as the model has to count them from now on, for the answer to a change that moved the numbers. */
-const numbering = (project) => `The scenes are numbered like this now: ${orderedScenes(project).map((s, i) => { const t = isVideoClip(s) ? "a video clip" : (ownerOf(project, s).text || "").replace(/\s+/g, " ").trim(); const signs = [...t];          // whole signs: half an emoji is no text the model could read
+const numbering = (project) => `The scenes are numbered like this now: ${(project.scenes || []).map((s, i) => { const t = (s.text || "").replace(/\s+/g, " ").trim(); const signs = [...t];          // whole signs: half an emoji is no text the model could read
   return `${i + 1} = ${signs.length > 50 ? `${signs.slice(0, 50).join("")}…` : t || "(empty)"}`; }).join("; ")}.`;
 
 /** How a new Story goes into the scenes: at the cut words, or whole into the first scene when there are none. */
@@ -155,7 +157,7 @@ export async function aboutAction(project, ev, api, known = null) {
   if (ev.tool === "edit_scene") {
     const at = sceneAt(pr, known, a.scene), sc = pr.scenes[at];
     if (!sc) return [];
-    return [...(sceneNo(pr, sc.id) !== Number(a.scene) ? [`The scenes have moved since: this is scene ${sceneNo(pr, sc.id)} now.`] : []), ...(typeof a.text === "string" && a.text.trim() && !isVideoClip(sc) ? [`The prompt of scene ${sceneNo(pr, sc.id)} now: ${(ownerOf(pr, sc).text || "").trim() || "(empty)"}`] : [])];
+    return [...(sceneNo(pr, sc.id) !== Number(a.scene) ? [`The scenes have moved since: this is scene ${sceneNo(pr, sc.id)} now.`] : []), ...(typeof a.text === "string" && a.text.trim() ? [`The prompt of scene ${sceneNo(pr, sc.id)} now: ${(sc.text || "").trim() || "(empty)"}`] : [])];
   }
   if (ev.tool === "set_story" && api) {
     const plan = await storyPlan(api, String(a.text || "")), copy = JSON.parse(JSON.stringify(pr));
@@ -169,8 +171,8 @@ export async function aboutAction(project, ev, api, known = null) {
 
 /** The place in the plan of the scene the model calls number `k`. `known`: the ids in the order the model was told, so a scene moved or removed meanwhile is never mistaken for another. */
 const sceneAt = (pr, known, k) => { const id = (known || numbered(pr))[Number(k) - 1]; return (pr.scenes || []).findIndex((s) => s.id === id); };
-/** The scenes' ids in the order they are numbered in, which is the timeline's. */
-const numbered = (pr) => orderedScenes(pr || {}).map((s) => s.id);
+/** The scenes' ids in the order they are numbered in. */
+const numbered = (pr) => ((pr || {}).scenes || []).map((s) => s.id);
 
 export function applyAction(project, ev, ps, api, app, known = null) {
   if (ev.tool === "change_many") {            // one question, many changes: each is made as if it had been asked alone, in order
@@ -185,19 +187,17 @@ export function applyAction(project, ev, ps, api, app, known = null) {
     })();
   }
   const a = ev.args || {}, n = (project.project.scenes || []).length, place = (k) => sceneAt(project.project, known, k);
-  const isClip = (at) => isVideoClip(project.project.scenes[at]), no = (at) => sceneNo(project.project, project.project.scenes[at].id);
+  const no = (at) => sceneNo(project.project, project.project.scenes[at].id);
   const grid = gridOf(ps && ps.slots && ps.slots()) || undefined;       // lengths the model makes
   const secs = (pr, sc, s) => snapFrames(s * effFps(sc, pr), "round", grid);
   if (ev.tool === "edit_scene") {
     const at = place(a.scene);
     if (!(at >= 0 && at < n)) return "no such scene";
-    if (isClip(at)) return `not changed: scene ${no(at)} is a video clip. It has no prompt, and its length is set by its edges on the timeline`;
     project.edit((pr) => {
       const sc = pr.scenes[at];
-      const own = ownerOf(pr, sc);        // a cut's prompt and prefix are the whole uncut scene's
-      if (typeof a.text === "string" && a.text.trim()) own.text = a.text.trim();
-      if (typeof a.prefix === "string") own.anchor = a.prefix.trim();
-      else if (a.project_prefix === true) delete own.anchor;
+      if (typeof a.text === "string" && a.text.trim()) sc.text = a.text.trim();
+      if (typeof a.prefix === "string") sc.anchor = a.prefix.trim();
+      else if (a.project_prefix === true) delete sc.anchor;
       if (typeof a.seconds === "number" && a.seconds > 0) { sc.frames = secs(pr, sc, a.seconds); sc.frames_mode = "custom"; }
       return true;
     });
@@ -215,11 +215,6 @@ export function applyAction(project, ev, ps, api, app, known = null) {
       const before = Number.isInteger(a.after) ? pr.scenes[sceneAt(pr, known, a.after)] : null;
       pr.scenes.splice(pr.scenes.indexOf(sc), 1);
       pr.scenes.splice(before && before !== sc ? pr.scenes.indexOf(before) + 1 : pr.scenes.length, 0, sc);
-      if (before && pr.timeline_manually_ordered && Array.isArray(pr.timeline_order)) {          // a cut ordered by hand plays it there too
-        const order = pr.timeline_order.filter((id) => id !== sc.id), at = order.indexOf(before.id);
-        order.splice(at < 0 ? order.length : at + 1, 0, sc.id);
-        pr.timeline_order = order;
-      }
       return true;
     });
     return "Scene added";
@@ -227,8 +222,7 @@ export function applyAction(project, ev, ps, api, app, known = null) {
   if (ev.tool === "copy_reference") {
     const to = place(a.scene), from = place(a.from_scene);
     if (!(to >= 0 && to < n && from >= 0 && from < n && to !== from)) return "no such scene";
-    if (isClip(to)) return `not changed: scene ${no(to)} is a video clip, it uses no references`;
-    project.edit((pr) => { const src = ownerOf(pr, pr.scenes[from]), dst = ownerOf(pr, pr.scenes[to]); dst.references = [...(src.references || [])]; if (src.source_image) dst.source_image = src.source_image; else delete dst.source_image; return true; });
+    project.edit((pr) => { const src = pr.scenes[from], dst = pr.scenes[to]; dst.references = [...(src.references || [])]; if (src.source_image) dst.source_image = src.source_image; else delete dst.source_image; return true; });
     if (app && app.selection) app.selection.pick(project.project.scenes[to].id);        // the media bin shows the references of the picked scene
     return `Scene ${no(to)} uses the references of scene ${no(from)}`;
   }
@@ -254,9 +248,9 @@ export function applyAction(project, ev, ps, api, app, known = null) {
     if (!(from >= 0 && from < n)) return "no such scene";
     let given = 0;
     project.edit((pr) => {
-      const src = ownerOf(pr, pr.scenes[from]), fx = pr.fixed_references || {};
+      const src = pr.scenes[from], fx = pr.fixed_references || {};
       for (const sc of pr.scenes) {
-        if (sc === src || ownerOf(pr, sc) !== sc || isVideoClip(sc)) continue;
+        if (sc === src) continue;
         const plan = sceneReferences(sc, fx), add = (src.references || []).filter((id) => !plan.ids.includes(id));
         if (add.length && plan.ids.length + add.length <= MAX_REFERENCES) { sc.references = [...(sc.references || []), ...add]; given += 1; }
       }
@@ -264,12 +258,13 @@ export function applyAction(project, ev, ps, api, app, known = null) {
     });
     return given ? `${given} scene${given === 1 ? "" : "s"} got the references of scene ${no(from)}` : "every scene already has them";
   }
-  if (ev.tool === "cut_scene") {
+  if (ev.tool === "cut_video") {
     const at = place(a.scene);
     if (!(at >= 0 && at < n)) return "no such scene";
-    let did = false;
-    project.edit((pr) => { const sc = pr.scenes[at]; did = Boolean(split(pr, sc.id, typeof a.at_seconds === "number" ? Math.round(a.at_seconds * effFps(sc, pr)) : undefined)); return did; });
-    return did ? `Scene ${no(at)} cut in two` : "that scene cannot be cut there";
+    const sc = project.project.scenes[at], now = (project.project.scene_renders || {})[sc.id], pieces = clipsOf(project.project).filter((k) => k.scene_id === sc.id && (!now || sameTake(k, now)));
+    if (!pieces.length) return `not changed: scene ${no(at)} has no video on the timeline yet, and a scene itself cannot be cut`;
+    const cut = typeof a.at_seconds === "number" ? pieces[0].start_sec + a.at_seconds : pieces[0].start_sec + pieces[0].dur_sec / 2, piece = pieces.find((k) => cut > k.start_sec && cut < endOf(k));
+    return piece && project.edit((pr) => split(pr, piece.id, cut)) ? `The video of scene ${no(at)} cut in two` : "not changed: the video cannot be cut there";
   }
   if (ev.tool === "set_cut_words" && api) {
     return Promise.resolve(api.saveStoryMarkers(a.words)).then(() => `Cut words: ${a.words.join(", ")}`, (e) => `Cut words not saved: ${(e && e.message) || e}`);

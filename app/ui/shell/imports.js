@@ -1,16 +1,12 @@
-// Bringing files from the media bin onto the timeline: a video as a clip of its own, a sound as an audio lane.
-import { snapFrames } from "./scenes.js";
+// Bringing files from the media bin onto the timeline: a video on Video 1, a sound as an audio lane.
+import { clipsOf, endOf, place } from "./clips.js";
 
-const newId = () => "c" + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
-
-/** A video from the bin as a clip at the end of the cut. `seconds` is its length when known (else the project's own length until it is). */
-export function addVideoClip(p, asset, seconds) {
+/** A video from the bin on Video 1 at `startSec`, over what is there; without it, at the end of the videos. `seconds` is its length when known
+ *  (else the project's own length until it is). -> { clip, replaced }, or false. */
+export function addVideoClip(p, asset, seconds, startSec = null) {
   if (!asset || asset.kind !== "video") return false;
-  const id = newId(), fps = p.frame_rate || 25, dur = seconds > 0 ? seconds : null;
-  const sc = { id, gen_unit_id: id, text: "", source: { type: "video", media_ref: asset.id }, source_dur: dur,
-    frames_mode: dur != null ? "timeline" : "project", frames: dur != null ? snapFrames(dur * fps) : null, excluded: false };
-  p.scenes.push(sc);
-  return sc;
+  const dur = seconds > 0 ? seconds : null, last = clipsOf(p).at(-1);
+  return place(p, { media_ref: asset.id, dur_sec: dur ?? (p.num_frames_per_scene || 97) / (p.frame_rate || 25), file_sec: dur }, startSec ?? (last ? endOf(last) : 0));
 }
 
 /** A sound from the bin as an audio lane starting at `startSec`. */

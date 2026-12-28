@@ -2,10 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { applyStory, applyUnsplitStory, clash, joinStory, match, shownStory, storyRoots } from "../story.js";
 
-const proj = () => ({ scenes: [{ id: "a", text: "one" }, { id: "b", text: "two" }, { id: "v", text: "", source: { type: "video", media_ref: "m" } }, { id: "c", text: "three" }], scene_renders: {} });
+const proj = () => ({ scenes: [{ id: "a", text: "one" }, { id: "b", text: "two" }, { id: "v", text: "", excluded: true }, { id: "c", text: "three" }], scene_renders: {} });
 const texts = (p) => p.scenes.map((s) => `${s.id}:${s.text}`);
 
-test("the story is the generated roots' texts with the marker between them; video clips and left-out scenes are not in it", () => {
+test("the story is the scenes' texts with the marker between them; left-out scenes are not in it", () => {
   const p = proj(); p.scenes[3].excluded = true;
   assert.deepEqual(storyRoots(p).map((s) => s.id), ["a", "b"]);
   assert.equal(joinStory(p, "qcut"), "one\nqcut\ntwo");
@@ -44,7 +44,7 @@ test("a part with new words takes over the leftover scene in place, so its rende
 test("a reordered story reorders the plan; an unchanged story changes nothing", () => {
   const p = proj();
   assert.equal(applyStory(p, ["three", "one", "two"]), true);
-  assert.deepEqual(p.scenes.map((s) => s.id), ["c", "a", "v", "b"]);       // the video clip keeps its slot
+  assert.deepEqual(p.scenes.map((s) => s.id), ["c", "a", "v", "b"]);       // the left-out scene keeps its slot
   const q = proj();
   assert.equal(applyStory(q, ["one", "two", "three"]), false);
 });
@@ -55,19 +55,6 @@ test("an emptied box does not delete the scenes", () => {
   const p = proj(), before = JSON.stringify(p);
   assert.equal(applyStory(p, [""]), false);
   assert.equal(JSON.stringify(p), before);
-});
-
-test("editing one scene leaves the plan order alone, even with a montage or a cut unit interleaved", () => {
-  const p = { scenes: [{ id: "A", text: "alpha" }, { id: "B", text: "beta" }, { id: "a1", gen_unit_id: "A", cut_offset_frames: 40, text: "" }, { id: "b1", gen_unit_id: "B", cut_offset_frames: 40, text: "" }, { id: "a2", gen_unit_id: "A", cut_offset_frames: 0, text: "alpha" }], scene_renders: {} };
-  applyStory(p, ["alpha!", "beta"]);
-  assert.deepEqual(p.scenes.map((s) => s.id), ["A", "B", "a1", "b1", "a2"]);
-  assert.equal(p.scenes.find((s) => s.id === "a2").text, "alpha!", "the first piece shares the prompt");
-});
-
-test("dropping a cut scene's paragraph removes the scene with its cuts instead of promoting a cut", () => {
-  const p = { scenes: [{ id: "A", text: "alpha" }, { id: "A2", gen_unit_id: "A", cut_offset_frames: 40, text: "" }, { id: "B", text: "beta" }], scene_renders: {} };
-  assert.equal(applyStory(p, ["beta"]), true);
-  assert.deepEqual(p.scenes.map((s) => s.id), ["B"]);
 });
 
 test("with cut words configured, a line-break-only edit stays in the scene", () => {
@@ -86,28 +73,18 @@ test("clash finds a scene whose own text contains a cut word", () => {
   assert.equal(clash(p, ["next shot"]), null);
 });
 
-const manual = (ids, extra = {}) => ({ scenes: ids.map((id) => ({ id, text: id })), scene_renders: {}, timeline_manually_ordered: true, timeline_order: [...ids], ...extra });
-const shown = (p) => p.timeline_order.map((id) => p.scenes.find((s) => s.id === id)?.text ?? `?${id}`);
-
-test("a manually ordered timeline gets new scenes where the story puts them, not at the end", () => {
-  const p = manual(["two"]);
+test("new scenes go where the story puts them, not at the end", () => {
+  const p = { scenes: [{ id: "b", text: "two" }], scene_renders: {} };
   applyStory(p, ["one", "two", "three", "four"]);
   assert.deepEqual(p.scenes.map((s) => s.text), ["one", "two", "three", "four"]);
-  assert.deepEqual(shown(p), ["one", "two", "three", "four"]);
-});
-
-test("a manually ordered timeline keeps its own order for old scenes while new ones sit next to their story neighbours", () => {
-  const p = manual(["a", "b", "c"], { timeline_order: ["c", "a", "b"] });
-  applyStory(p, ["a", "new", "b", "c"]);
-  assert.deepEqual(shown(p), ["c", "a", "new", "b"]);
 });
 
 test("a first scene typed gradually stays first (cut word added, then the second scene)", () => {
-  const p = manual(["one"]);
+  const p = { scenes: [{ id: "a", text: "one" }], scene_renders: {} };
   applyStory(p, ["one", ""]);
   applyStory(p, ["one", "two"]);
   applyStory(p, ["one", "two", "three"]);
-  assert.deepEqual(shown(p), ["one", "two", "three"]);
+  assert.deepEqual(p.scenes.map((x) => x.text), ["one", "two", "three"]);
 });
 
 test("scenes are followed by id: edited AND moved scenes keep their render and anchor", () => {
