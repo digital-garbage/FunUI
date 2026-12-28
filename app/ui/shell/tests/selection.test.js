@@ -30,9 +30,9 @@ test("a clip that is gone drops out of the selection", () => {
 });
 
 
-test("clear leaves the inspector focus without silently selecting it again", () => {
+test("nothing is selected until it is picked, and clear leaves the inspector focus without selecting it again", () => {
   const sel = createSelection({ project: fake(order) });
-  assert.deepEqual(sel.ids, ["a"]);
+  assert.deepEqual(sel.ids, []);
   sel.clear();
   assert.deepEqual(sel.ids, []);
   assert.equal(sel.focus, "a");

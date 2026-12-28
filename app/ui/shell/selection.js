@@ -1,4 +1,5 @@
 // Which clips are selected: a set, one of them in focus (what the inspector shows), and an anchor for shift-ranges.
+// Nothing is selected until the user picks: the inspector may show a scene that is not selected on the timeline.
 // Click picks one, cmd/ctrl toggles, shift extends from the anchor. Pure; the project says which scene is focused.
 
 /** The clip the timeline shows as picked and in focus, or null: not while a sound or an overlay is picked there. */
@@ -24,7 +25,7 @@ export function createSelection({ project }) {
   };
 
   return {
-    get ids() { heal(); return ids ? [...ids] : (project.selectedId ? [project.selectedId] : []); },
+    get ids() { heal(); return ids ? [...ids] : []; },
     has(id) { return this.ids.includes(id); },
     get focus() { return project.selectedId; },
     on: (fn) => { heard.add(fn); return () => heard.delete(fn); },

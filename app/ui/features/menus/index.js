@@ -79,7 +79,7 @@ export default {
           : "FunUI is closed. You can close this tab; type funui in a terminal to open it again." });
       },
       undo: () => p.undo(), redo: () => p.redo(),
-      add: () => { const sc = p.edit((pr) => edits.addScene(pr)); if (sc) p.select(sc.id); },
+      add: () => { const sc = p.edit((pr) => edits.addScene(pr)); if (sc) sel.pick(sc.id); },
       del: () => { const ids = [...sel.ids]; p.edit((pr) => ids.map((id) => edits.removeScene(pr, id)).some(Boolean)); },
       left: () => move(-1), right: () => move(1),
       refresh: () => app.say("preview.refresh"),

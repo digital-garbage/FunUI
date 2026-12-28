@@ -40,12 +40,13 @@ export default {
       if (here()) p.edit((pr) => addAudioTrack(pr, sound, start, seconds));
     }
 
+    const select = (id) => (app.selection ? app.selection.pick(id) : p.select(id));          // what was just added is picked on the timeline
     async function add(asset, here = staying()) {
       const at = app.playhead.at, seconds = await lengthOf(asset);
       if (!here()) return;
       const made = p.edit((pr) => (asset.kind === "video" ? addVideoClip(pr, asset, seconds) : addAudioTrack(pr, asset, at, seconds)));
       if (!made) return c.toast.warn({ text: "Could not add that." });
-      if (asset.kind === "video") p.select(p.scenes[p.scenes.length - 1].id);
+      if (asset.kind === "video") select(p.scenes[p.scenes.length - 1].id);
       if (seconds == null) c.toast.warn({ text: asset.kind === "video" ? "The file's length could not be read; the clip uses the project's length." : "The file's length could not be read: the lane cannot be trimmed, and plays to the end of the file." });
     }
 
@@ -74,7 +75,7 @@ export default {
           return c.toast.good({ text: starts() ? "Set as that scene's first frame and aspect ratio source." : "Set as that scene's aspect ratio source: the current model takes no first frame." });
         }
         const made = p.edit((pr) => { const sc = addScene(pr); startFrom(sc, a.id); return sc; });
-        if (made) p.select(made.id);
+        if (made) select(made.id);
       }),
       onMediaDrop("lane:audio", async (item, lane, e) => {
         const here = staying(), start = at(e), a = await asset(item);

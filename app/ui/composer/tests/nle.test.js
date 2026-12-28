@@ -101,3 +101,16 @@ test("dragging a picked clip takes the other picked ones along; an unpicked one 
   assert.deepEqual(seen, [["a", 2, ["a", "c"]], ["b", 3, undefined]]);
   view.destroy();
 });
+
+test("lanes that look the same are not drawn again, so the clip under the pointer stays the same one", () => {
+  const lanes = (title) => [{ id: "v", kind: "video", label: "Video 1", clips: [{ id: "a", start: 0, dur: 5, title, actions: [{ label: "x", onClick: () => {} }] }] }];
+  const view = composer.timeline.stage({ pxPerSecond: 100, lanes: [] });
+  document.body.append(view.node);
+  view.setLanes(lanes("one"));
+  const cell = view.node.querySelector(".cx-nle-clip");
+  view.setLanes(lanes("one"));
+  assert.equal(view.node.querySelector(".cx-nle-clip"), cell);
+  view.setLanes(lanes("two"));
+  assert.notEqual(view.node.querySelector(".cx-nle-clip"), cell);
+  view.node.remove();
+});

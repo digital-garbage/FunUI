@@ -58,6 +58,7 @@ define("timeline", "stage", ({ pxPerSecond = 80, label = "Timeline", lanes: init
   let lanes = initial;
   let playhead = 0;
   let disposers = [];
+  let shown = "";                          // the lanes as last handed in, to tell a change from a repeat
   let pressed = false, waits = false;      // a clip is being dragged, or its button pressed: what arrives meanwhile is drawn after it, or the press would end on nothing
 
   const gutter = el("div", { cls: "cx-nle-gutter" });
@@ -262,7 +263,15 @@ define("timeline", "stage", ({ pxPerSecond = 80, label = "Timeline", lanes: init
     get span() { return spanOf(); },
     get pxPerSecond() { return px; },
     timeAt,
-    setLanes(next = []) { lanes = next; redraw(); },
+    /** The app says "something changed" often (a run's progress, a lost socket). Lanes that look the same are not drawn again: rebuilt clips
+     *  under the pointer lose their hover and load their pictures anew, so their borders flicker. */
+    setLanes(next = []) {
+      const look = JSON.stringify(next);
+      lanes = next;
+      if (look === shown) return;
+      shown = look;
+      redraw();
+    },
     /** The playhead stays where it is on the screen, or the middle of the view when the playhead is out of sight. */
     setZoom(next) {
       const g = gutter.offsetWidth, w = node.clientWidth, at = node.scrollLeft, x = playhead * px + g - at;
