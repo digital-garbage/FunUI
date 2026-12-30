@@ -26,21 +26,14 @@ def test_refused_change_tells_the_model_not_to_repeat():
 
 def test_bad_calls_never_reach_the_person():
     for call in ({"name": "edit_scene", "args": {"scene": 5, "text": "x"}}, {"name": "edit_scene", "args": {"scene": 1}},
-                 {"name": "set_clip_length", "args": {"seconds": -1}}, {"name": "add_scene", "args": {"text": "x", "after": 7}}, {"name": "nope", "args": {}}):
+                 {"name": "set_project", "args": {"clip_seconds": -1}}, {"name": "add_scene", "args": {"text": "x", "after": 7}}, {"name": "nope", "args": {}}):
         out, seen = run(call)
         assert out.startswith("Error") and not seen
 
 
 def test_unanswered_change_is_not_made():
-    out, _ = run({"name": "set_clip_length", "args": {"seconds": 5}})
+    out, _ = run({"name": "set_project", "args": {"clip_seconds": 5}})
     assert out.startswith("No answer")
-
-
-def test_copy_reference_needs_two_different_scenes():
-    out, seen = run({"name": "copy_reference", "args": {"scene": 2, "from_scene": 2}})
-    assert out.startswith("Error") and not seen
-    out, seen = run({"name": "copy_reference", "args": {"scene": 2, "from_scene": 1, "reason": "r"}}, answer=True)
-    assert out.startswith("Allowed") and "same reference" in seen[0]["summary"]
 
 
 SETTINGS = [{"module": "sampling_attention_bandit", "name": "enabled", "title": "Attention explorer", "label": "Attention explorer", "type": "bool", "now": False, "hint": "Each run tries a small attention change"},
@@ -72,8 +65,9 @@ def test_allowed_setting_change_carries_the_typed_value():
 def test_project_text_variables_and_shortcuts_are_checked_before_asking():
     acts = helper.Actions(1, lambda ev: None, wait=1, variables=["dog"], shortcuts=[{"name": "sunset", "triggers": ["sunset"], "replacements": ["golden light"]}])
     for bad in ({"name": "set_project_text", "args": {"field": "title", "text": "x"}}, {"name": "set_variable", "args": {"name": "a b", "value": "x"}},
-                {"name": "remove_variable", "args": {"name": "cat"}}, {"name": "save_shortcut", "args": {"name": "x", "triggers": [], "replacements": ["y"]}},
-                {"name": "remove_shortcut", "args": {"name": "nope"}}):
+                {"name": "set_variable", "args": {"name": "cat", "remove": True}}, {"name": "edit_shortcuts", "args": {"changes": [{"name": "x", "new": True, "triggers": [], "replacements": ["y"]}]}},
+                {"name": "edit_shortcuts", "args": {"changes": [{"name": "nope", "delete": True}]}},
+                {"name": "edit_shortcuts", "args": {"changes": [{"name": "Sunset", "new": True, "triggers": ["s"], "replacements": ["y"]}]}}):
         assert acts(bad).startswith("Error"), bad
     assert "golden light" in acts({"name": "find_shortcuts", "args": {"query": "sunset"}})
     seen = []
@@ -82,10 +76,10 @@ def test_project_text_variables_and_shortcuts_are_checked_before_asking():
         seen.append(ev) if ev.get("kind") != "doing" else None
         threading.Timer(0.01, lambda: rules.decide(ev["id"], True)).start()
     live = helper.Actions(1, on_event, wait=2, variables=["dog"], shortcuts=[{"name": "sunset", "triggers": ["sunset"], "replacements": ["x"]}])
-    assert live({"name": "save_shortcut", "args": {"name": "sunset", "triggers": ["sunset"], "replacements": ["y"], "reason": "r"}}).startswith("Allowed")
-    assert seen[0]["args"]["existing"] is True
+    assert live({"name": "edit_shortcuts", "args": {"changes": [{"name": "dawn", "new": True, "triggers": ["dawn "], "replacements": ["y"]}, {"name": "sunset", "delete": True}], "reason": "r"}}).startswith("Allowed")
+    assert seen[0]["args"]["changes"][0]["triggers"] == ["dawn"] and "add dawn: dawn -> y" in seen[0]["summary"] and set(live.shortcuts) == {"dawn"}
     assert live({"name": "set_variable", "args": {"name": "$cat", "value": "tabby", "reason": "r"}}).startswith("Allowed")
-    assert live({"name": "remove_variable", "args": {"name": "cat", "reason": "r"}}).startswith("Allowed")
+    assert live({"name": "set_variable", "args": {"name": "cat", "remove": True, "reason": "r"}}).startswith("Allowed")
 
 
 INPUTS = [{"slot": "s1", "node": "FunUISampler", "group": "Sampling", "name": "steps", "label": "steps", "type": "INT", "min": 1, "max": 100, "now": 20},
@@ -178,10 +172,9 @@ def test_app_reminders_are_marked_as_the_apps():
     assert "APP NOTE" in helper.HELPER_RULE
 
 
-def test_cuts_are_checked_and_counted():
+def test_cut_words_are_checked():
     acts = helper.Actions(2, lambda ev: None, wait=1)
-    for bad in ({"name": "cut_video", "args": {"scene": 3}}, {"name": "cut_video", "args": {"scene": 1, "at_seconds": -2}},
-                {"name": "set_cut_words", "args": {"words": []}}, {"name": "set_cut_words", "args": {"words": ["two words"]}}):
+    for bad in ({"name": "set_cut_words", "args": {"words": []}}, {"name": "set_cut_words", "args": {"words": ["two words"]}}):
         assert acts(bad).startswith("Error"), bad
     seen = []
 
@@ -189,10 +182,8 @@ def test_cuts_are_checked_and_counted():
         seen.append(ev) if ev.get("kind") != "doing" else None
         threading.Timer(0.01, lambda: rules.decide(ev["id"], True)).start()
     live = helper.Actions(1, on_event, wait=2)
-    assert live({"name": "cut_video", "args": {"scene": 1, "at_seconds": 2, "reason": "r"}}).startswith("Allowed")
-    assert live({"name": "cut_video", "args": {"scene": 2, "reason": "r"}}).startswith("Error")        # a cut video makes no scene
     assert live({"name": "set_cut_words", "args": {"words": ["qcut"], "reason": "r"}}).startswith("Allowed")
-    assert "at 2 seconds" in seen[0]["summary"]
+    assert "qcut" in seen[0]["summary"]
 
 
 def test_prefix_means_the_anchor_and_the_postfix_switch_takes_on_off():
@@ -277,23 +268,11 @@ def test_rules_forbid_shot_labels_in_the_story():
     assert "never labels or numbering such as [Shot 1]" in helper.HELPER_RULE
 
 
-def test_share_reference_names_a_real_scene():
-    acts = helper.Actions(2, lambda ev: None, wait=1)
-    assert acts({"name": "share_reference", "args": {"from_scene": 3}}).startswith("Error")
-    seen = []
-
-    def on_event(ev):
-        seen.append(ev) if ev.get("kind") != "doing" else None
-        threading.Timer(0.01, lambda: rules.decide(ev["id"], True)).start()
-    assert helper.Actions(2, on_event, wait=2)({"name": "share_reference", "args": {"from_scene": 1, "reason": "r"}}).startswith("Allowed")
-    assert "every scene" in seen[0]["summary"]
-
-
 def test_tool_blocks_in_an_answer_are_parsed_run_and_answered():
-    text, calls = helper.parse_calls('Sure.\nTOOL: set_clip_length\n{"seconds": 6, "reason": "r"}\nEND_TOOL\nTOOL: find_settings\n{"query": "contrast"}')
-    assert text == "Sure." and [c["name"] for c in calls] == ["set_clip_length", "find_settings"] and calls[0]["args"]["seconds"] == 6
+    text, calls = helper.parse_calls('Sure.\nTOOL: edit_scene\n{"scene": 1, "seconds": 6, "reason": "r"}\nEND_TOOL\nTOOL: find_settings\n{"query": "contrast"}')
+    assert text == "Sure." and [c["name"] for c in calls] == ["edit_scene", "find_settings"] and calls[0]["args"]["seconds"] == 6
     assert helper.parse_calls("TOOL: x\nnot json\nEND_TOOL")[1][0]["error"]
-    assert "TOOL: set_clip_length" in helper.TEXT_RULE and "edit_scene(" in helper.tool_lines()
+    assert "TOOL: edit_scene" in helper.TEXT_RULE and "edit_scene(" in helper.tool_lines()
 
 
 def test_text_mode_runs_blocks_until_the_model_answers_in_words():
@@ -400,7 +379,7 @@ def test_a_shortcut_name_copied_with_other_case_spacing_or_a_lookalike_is_still_
     assert set(acts.shortcuts) == {"Walk in rain", "Café"}
     lost = acts({"name": "edit_shortcuts", "args": {"reason": "r", "changes": [{"name": "Walk in rai", "delete": True}, {"name": "nope", "delete": True}]}})
     assert lost.startswith("Error") and "'nope'" in lost and "Nothing was changed" in lost and len(seen) == 1
-    assert acts({"name": "remove_shortcut", "args": {"name": "walk IN rain", "reason": "r"}}).startswith("Allowed") and "Walk in rain" not in acts.shortcuts
+    assert acts({"name": "edit_shortcuts", "args": {"changes": [{"name": "walk IN rain", "delete": True}], "reason": "r"}}).startswith("Allowed") and "Walk in rain" not in acts.shortcuts
 
 
 def test_a_shortcut_name_followed_by_a_description_in_brackets_is_still_found():

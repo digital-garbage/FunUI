@@ -21,7 +21,7 @@ test("after a scene was added the model is told the new numbers, and its next ch
     hear({ kind: "action_request", id: "1", tool: "add_scene", args: { text: "a cat", after: 1 }, summary: "Add a scene after scene 1: a cat" });
     await allow();
     await wait(() => told.length === 1);
-    assert.deepEqual(told[0][3], { text: "The scenes are numbered like this now: 1 = a dog runs; 2 = a cat; 3 = it stops and and and and and and and and and and 🐶….", scenes: 3 });
+    assert.deepEqual(told[0][3], { text: "The scenes are numbered like this now: 1 = a dog runs; 2 = a cat; 3 = it stops and and and and and and and and and and 🐶….", scenes: 3, timeline: [] });
     hear({ kind: "action_request", id: "2", tool: "edit_scene", args: { scene: 3, text: "it sits" }, summary: "Scene 3: change the prompt to: it sits" });
     assert.match(await allow(), /The prompt of scene 3 now: it stops/);
     await wait(() => told.length === 2);

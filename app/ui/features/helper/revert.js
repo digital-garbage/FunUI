@@ -56,13 +56,13 @@ function keepMade(next, pr, before) {
     if (made.some((t) => sameTake(t, on))) next.scene_renders = { ...next.scene_renders, [id]: clone(on) };
   }
   // A video that landed meanwhile keeps the row as it is now: what it replaced would otherwise come back on top of it.
-  const had = new Set((before.video_clips || []).map((k) => k.id)), known = Object.values(before.scene_variants || {}).flat();
+  const had = new Set((before.video_clips || []).map((k) => k.id)), known = [...Object.values(before.scene_variants || {}).flat(), ...(before.video_clips || [])];          // a half of a cut video is no new one
   if ((pr.video_clips || []).some((k) => !had.has(k.id) && k.scene_id && k.media && !known.some((t) => sameTake(t, k)))) next.video_clips = clone(pr.video_clips);
   return next;
 }
 
 const library = async (api) => (((await api.shortcuts()) || {}).shortcuts || []);
-const SHORTCUTS = new Set(["save_shortcut", "remove_shortcut", "edit_shortcuts"]);
+const SHORTCUTS = new Set(["edit_shortcuts"]);
 const PIPELINE = new Set(["set_setting", "set_node_inputs", "edit_prompt"]);
 
 /** Everything `tools` can touch, as it is now. The project's own copy of the pipeline is left out: the pipeline is put back as the pipeline. */

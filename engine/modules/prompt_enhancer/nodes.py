@@ -128,7 +128,8 @@ def _chat_reply(conversation, message, *, stop, notes="", prompts=None, comments
             if helper and on_event:                                  # the helper acts on the project: each call is asked of the person
                 from . import engine as eng, helper as hp
                 template = getattr(ENGINE.tok, "chat_template", "") or ""
-                actions = hp.Actions(helper.get("scenes"), on_event, settings=helper.get("settings") or (), variables=helper.get("variables") or (), shortcuts=helper.get("shortcuts") or (), inputs=helper.get("inputs") or (), actions=helper.get("actions") or (), rules_given=helper.get("rules") or None, chat_log=lambda n: _chat_log(helper, n), negative=helper.get("negative") is not False, stopped=stop.is_set)
+                actions = hp.Actions(helper.get("scenes"), on_event, settings=helper.get("settings") or (), variables=helper.get("variables") or (), shortcuts=helper.get("shortcuts") or (), inputs=helper.get("inputs") or (), actions=helper.get("actions") or (), rules_given=helper.get("rules") or None, chat_log=lambda n: _chat_log(helper, n), negative=helper.get("negative") is not False, stopped=stop.is_set,
+                                     **{k: helper.get(k) for k in ("media", "timeline", "takes", "size", "library", "playhead") if helper.get(k) is not None})
                 if "tools" in template and eng.dialect_for(ENGINE.tok.get_vocab(), template).call_open:
                     clip.tools, clip.handler = hp.tools(bool(helper.get("rules")), hp.intent(message)), actions
                 else:                                                # no tool calls: it writes TOOL blocks in its answer and the app runs them

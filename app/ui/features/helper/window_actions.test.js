@@ -15,7 +15,7 @@ test("the sheet numbers the scenes from 1 with length and prompt", () => {
 
 test("a length the Helper sets is one the model makes", () => {
   const p = make(), ps = { slots: () => [{ node: "FunUI Size", roles: [{ drives: "frames", input: "length", grid: [17, 5], fps: 24 }] }] };
-  applyAction(p, { tool: "set_clip_length", args: { seconds: 4 } }, ps);
+  applyAction(p, { tool: "set_project", args: { clip_seconds: 4 } }, ps);
   assert.equal(p.project.num_frames_per_scene, 90);
   applyAction(p, { tool: "edit_scene", args: { scene: 1, seconds: 5 } }, ps);
   assert.equal(p.project.scenes[0].frames, 124);
@@ -29,11 +29,11 @@ test("allowed changes edit the prompt and length, add a scene after another, and
   assert.ok(Math.abs(p.project.scenes[1].frames / 24 - 8) < 0.5);
   applyAction(p, { tool: "add_scene", args: { text: "a cat", after: 1 } });
   assert.deepEqual(p.project.scenes.map((s) => s.text), ["a dog runs", "a cat", "it sits"]);
-  applyAction(p, { tool: "set_clip_length", args: { seconds: 6 } });
+  applyAction(p, { tool: "set_project", args: { clip_seconds: 6 } });
   assert.ok(Math.abs(p.project.num_frames_per_scene / 24 - 6) < 0.5);
   p.project.scenes[0].references = ["m1abcdef"]; p.project.scenes[0].source_image = "m2abcdef";
   assert.match(sheetOf(p.project), /Scene 1 .*references: m1abcdef.*aspect source: m2abcdef/);
-  applyAction(p, { tool: "copy_reference", args: { scene: 3, from_scene: 1 } });
+  applyAction(p, { tool: "set_scene_media", args: { use: "everything", how: "set", scenes: [3], from_scene: 1 } });
   assert.deepEqual(p.project.scenes[2].references, ["m1abcdef"]);
   assert.equal(p.project.scenes[2].source_image, "m2abcdef");
   assert.equal(applyAction(p, { tool: "edit_scene", args: { scene: 9, text: "x" } }), "no such scene");
@@ -61,12 +61,12 @@ test("prefix, postfix, variables and shortcuts: the sheet shows them and allowed
   applyAction(p, { tool: "set_project_text", args: { field: "anchor", text: "cinema" } });
   applyAction(p, { tool: "set_variable", args: { name: "cat", value: "a tabby" } });
   applyAction(p, { tool: "set_variable", args: { name: "dog", value: "a pug" } });
-  applyAction(p, { tool: "remove_variable", args: { name: "cat" } });
+  applyAction(p, { tool: "set_variable", args: { name: "cat", remove: true } });
   assert.equal(project.anchor, "cinema");
   assert.deepEqual(project.variables, [{ name: "dog", value: "a pug" }]);
-  await applyAction(p, { tool: "save_shortcut", args: { name: "sunset", triggers: ["sunset"], replacements: ["golden light"], existing: true } }, null, api);
-  await applyAction(p, { tool: "remove_shortcut", args: { name: "old" } }, null, api);
-  assert.deepEqual(calls, [["save", { name: "sunset", triggers: ["sunset"], replacements: ["golden light"], enabled: true, category: "", sub_category: "" }, "sunset"], ["delete", "old"]]);
+  await applyAction(p, { tool: "edit_shortcuts", args: { changes: [{ name: "sunset", new: true, triggers: ["sunset"], replacements: ["golden light"] }] } }, null, api);
+  await applyAction(p, { tool: "edit_shortcuts", args: { changes: [{ name: "old", delete: true }] } }, null, api);
+  assert.deepEqual(calls, [["save", { name: "sunset", triggers: ["sunset"], replacements: ["golden light"], enabled: true, category: "", sub_category: "" }], ["delete", "old"]]);
 });
 
 import { inputsOf } from "./window.js";
@@ -83,18 +83,9 @@ test("pipeline inputs are listed with their choices, set together in one save", 
   assert.deepEqual(saved, [{ inputs: { s1: { steps: 5, sampler_name: "seeds_2" } } }]);
 });
 
-test("cut_video cuts the finished video of a scene, never the scene; set_cut_words saves the words", async () => {
-  const saved = [], media = { filename: "b.mp4" };
-  const project = { frame_rate: 25, num_frames_per_scene: 100, scenes: [{ id: "a", text: "a dog runs" }, { id: "b", text: "it stops" }], scene_renders: { b: { media } },
-    video_clips: [{ id: "v", scene_id: "b", media, start_sec: 4, dur_sec: 4, in_sec: 0, effects: {} }] };
-  const p = { project, edit: (fn) => fn(project) }, row = () => project.video_clips.map((k) => [k.start_sec, k.dur_sec]).sort((x, y) => x[0] - y[0]);
-  assert.match(applyAction(p, { tool: "cut_video", args: { scene: 1 } }), /^not changed: scene 1 has no video on the timeline yet/);
-  assert.match(applyAction(p, { tool: "cut_video", args: { scene: 2 } }), /^The video of scene 2 cut in two/);
-  assert.deepEqual(row(), [[4, 2], [6, 2]]);
-  applyAction(p, { tool: "cut_video", args: { scene: 2, at_seconds: 3 } });
-  assert.deepEqual([row(), project.scenes.length], [[[4, 2], [6, 1], [7, 1]], 2]);
-  assert.match(applyAction(p, { tool: "cut_video", args: { scene: 2, at_seconds: 9 } }), /^not changed/);
-  await applyAction(p, { tool: "set_cut_words", args: { words: ["qcut", "scene"] } }, null, { saveStoryMarkers: async (w) => { saved.push(w); } });
+test("set_cut_words saves the words", async () => {
+  const saved = [];
+  await applyAction(make(), { tool: "set_cut_words", args: { words: ["qcut", "scene"] } }, null, { saveStoryMarkers: async (w) => { saved.push(w); } });
   assert.deepEqual(saved, [["qcut", "scene"]]);
 });
 
@@ -136,17 +127,8 @@ test("a scene can get its own prefix and go back to the project's", () => {
   assert.equal("anchor" in p.project.scenes[1], false);
 });
 
-test("pinned references show in the sheet, share_reference gives every scene the same ones, copy_reference picks the scene so the media bin shows it", () => {
-  const picked = [];
-  const project = { frame_rate: 24, num_frames_per_scene: 97, fixed_references: { pin1: 1 }, scenes: [{ id: "a", text: "x", references: ["r1", "r2"] }, { id: "b", text: "y" }, { id: "c", text: "z", references: ["r1"] }] };
-  const p = { project, edit: (fn) => fn(project) };
-  assert.match(sheetOf(project), /Scene 2 .*references: pin1 \(pinned to every scene\)/);
-  const out = applyAction(p, { tool: "share_reference", args: { from_scene: 1 } });
-  assert.match(out, /2 scenes got the references of scene 1/);
-  assert.deepEqual(project.scenes[1].references, ["r1", "r2"]);
-  assert.deepEqual(project.scenes[2].references, ["r1", "r2"]);
-  applyAction(p, { tool: "copy_reference", args: { scene: 2, from_scene: 3 } }, null, null, { selection: { pick: (id) => picked.push(id) } });
-  assert.deepEqual(picked, ["b"]);
+test("pinned references show in the sheet", () => {
+  assert.match(sheetOf({ frame_rate: 24, fixed_references: { pin1: 1 }, scenes: [{ id: "b", text: "y" }] }), /Scene 1 .*references: pin1 \(pinned to every scene\)/);
 });
 
 test("the helper reads which picture a scene starts with and ends on", () => {
@@ -219,12 +201,11 @@ test("a scene number means the scene the model was told about, also after the pe
   assert.equal(applyAction(p, { tool: "edit_scene", args: { scene: 2, text: "x" } }, null, null, null, known), "no such scene");
 });
 
-test("saving over a shortcut keeps where it stands in the library and that it is off", async () => {
+test("a changed shortcut keeps where it stands in the library and that it is off; a new one is added", async () => {
   const saved = [], api = { shortcuts: async () => ({ shortcuts: [{ name: "sunset", triggers: ["s"], replacements: ["old"], enabled: false, category: "Light", sub_category: "Evening" }] }), saveShortcut: async (...x) => { saved.push(x); } };
-  await applyAction({ project: { scenes: [] } }, { tool: "save_shortcut", args: { name: "sunset", triggers: ["s"], replacements: ["new"], existing: true } }, null, api);
+  await applyAction({ project: { scenes: [] } }, { tool: "edit_shortcuts", args: { changes: [{ name: "sunset", replacements: ["new"] }, { name: "dawn", new: true, triggers: ["d"], replacements: ["x"], category: "Light" }] } }, null, api);
   assert.deepEqual(saved[0], [{ name: "sunset", triggers: ["s"], replacements: ["new"], enabled: false, category: "Light", sub_category: "Evening" }, "sunset"]);
-  await applyAction({ project: { scenes: [] } }, { tool: "save_shortcut", args: { name: "dawn", triggers: ["d"], replacements: ["x"], existing: false } }, null, api);
-  assert.deepEqual(saved[1], [{ name: "dawn", triggers: ["d"], replacements: ["x"], enabled: true, category: "", sub_category: "" }, undefined]);
+  assert.deepEqual(saved[1], [{ name: "dawn", triggers: ["d"], replacements: ["x"], enabled: true, category: "Light", sub_category: "" }]);
 });
 
 test("the helper is told when the model in use reads no negative prompt", () => {

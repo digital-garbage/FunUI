@@ -762,14 +762,14 @@ def test_a_helper_model_without_tool_calls_works_through_tool_blocks_in_its_answ
 
     def fake(clip, text, **kw):
         asked.append(text)
-        assert "TOOL: set_clip_length" in kw["helper_text"]                                  # the text-mode instructions went in
+        assert "TOOL: edit_scene" in kw["helper_text"]                                  # the text-mode instructions went in
         if len(asked) == 1:
-            return 'TOOL: set_clip_length\n{"seconds": 6, "reason": "asked"}\nEND_TOOL', "ok", [], [], ""
+            return 'TOOL: set_project\n{"clip_seconds": 6, "reason": "asked"}\nEND_TOOL', "ok", [], [], ""
         return "Clip length is 6 seconds now.", "ok", [], [], ""
     monkeypatch.setattr(nodes.en, "converse", fake)
     out = nodes.chat_reply("h:2", "make clips 6 seconds", engine_model="tiny", max_length=8, do_sample=False, on_event=on_event, helper={"sheet": "x", "scenes": 1})
-    assert out["reply"] == "Clip length is 6 seconds now." and helper.APP_PREFIX + "TOOL RESULTS:\nset_clip_length: Allowed" in asked[1]
-    assert any(e["kind"] == "action_request" and e["tool"] == "set_clip_length" for e in heard)
+    assert out["reply"] == "Clip length is 6 seconds now." and helper.APP_PREFIX + "TOOL RESULTS:\nset_project: Allowed" in asked[1]
+    assert any(e["kind"] == "action_request" and e["tool"] == "set_project" for e in heard)
 
 
 def test_a_helper_that_answers_without_any_call_is_asked_again_in_text_mode(tiny, comfyui, monkeypatch):
@@ -791,7 +791,7 @@ def test_a_helper_that_answers_without_any_call_is_asked_again_in_text_mode(tiny
         if len(asked) == 1:
             return "Sure, one scene on the face then.", "ok", [], [], ""          # no call and nothing that reads as an announcement
         if len(asked) == 2:
-            return 'TOOL: set_clip_length\n{"seconds": 6, "reason": "asked"}\nEND_TOOL', "ok", [], [], ""
+            return 'TOOL: set_project\n{"clip_seconds": 6, "reason": "asked"}\nEND_TOOL', "ok", [], [], ""
         return "Done, six seconds.", "ok", [], [], ""
     monkeypatch.setattr(nodes.en, "converse", fake)
     out = nodes.chat_reply("h:3", "make it one scene focused on the face", engine_model="tiny", max_length=8, do_sample=False, on_event=on_event, helper={"sheet": "x", "scenes": 3})
@@ -834,7 +834,7 @@ def test_a_helper_that_acts_and_then_says_nothing_is_not_a_failure(tiny, comfyui
     def fake(clip, text, **kw):
         asked.append(text)
         if len(asked) == 1:
-            return 'TOOL: set_clip_length\n{"seconds": 6, "reason": "asked"}\nEND_TOOL', "ok", [], [], ""
+            return 'TOOL: set_project\n{"clip_seconds": 6, "reason": "asked"}\nEND_TOOL', "ok", [], [], ""
         return "", "the model returned nothing", [], [], ""
     monkeypatch.setattr(nodes.en, "converse", fake)
     out = nodes.chat_reply("h:4", "make clips 6 seconds", engine_model="tiny", max_length=8, do_sample=False, on_event=on_event, helper={"sheet": "x", "scenes": 1})

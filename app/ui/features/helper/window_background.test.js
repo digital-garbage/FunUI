@@ -20,7 +20,7 @@ test("a change the helper asks for is put to the person even when the Helper win
     [...modal.querySelectorAll("button")].find((b) => b.textContent === "Ask helper").click();
     await wait(() => hear);
     win.close("manual");
-    hear({ kind: "action_request", id: "x1", tool: "set_clip_length", args: { seconds: 4 }, summary: "Set the clip length to 4 s", reason: "asked", left: 600 });
+    hear({ kind: "action_request", id: "x1", tool: "set_project", args: { clip_seconds: 4 }, summary: "Set the clip length to 4 s", reason: "asked", left: 600 });
     await wait(() => [...document.querySelectorAll(".cx-modal")].some((m) => /Allow the helper/.test(m.textContent)));
     const ask = [...document.querySelectorAll(".cx-modal")].find((m) => /Allow the helper/.test(m.textContent));
     assert.ok(ask, "the question is shown with the Helper window closed");

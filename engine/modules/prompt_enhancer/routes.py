@@ -87,9 +87,12 @@ def _routes(table, base, web):
             sampling["seed"] = body["seed"]
         rules = {k: str(v) for k, v in (body.get("rules") or {}).items() if isinstance(v, str)} if isinstance(body.get("rules"), dict) else {}
         budget = body.get("thinking_budget")
+        about = body.get("helper") if isinstance(body.get("helper"), dict) else {}
+        rows = lambda key, most=3000: [x for x in about.get(key)[:most] if isinstance(x, dict)] if isinstance(about.get(key), list) else []        # noqa: E731
+        held = lambda key: about.get(key) if isinstance(about.get(key), dict) else {}        # noqa: E731
         return dict(thinking_budget=budget if isinstance(budget, int) and not isinstance(budget, bool) and budget > 0 else 0, rules=rules, self_edit=body.get("self_edit") is True, notes=str(body.get("notes") or ""), video_length=str(body.get("video_length") or "")[:200], aspect_ratio=str(body.get("aspect_ratio") or "")[:200], encoder_file=str(body.get("encoder_file") or ""), engine_model=str(body.get("engine_model") or "").strip(), speed=speed_of(body), prompts={k: body.get(k) for k in enhance.PROMPT_FIELDS},
                     comments=[str(x) for x in (body.get("comments") or []) if isinstance(x, str)], compact=body.get("compact") is not False,
-                    helper=({"negative": (body.get("helper") or {}).get("negative") is not False, "sheet": str((body.get("helper") or {}).get("sheet") or ""), "scenes": whole((body.get("helper") or {}).get("scenes")), "actions": [x for x in ((body.get("helper") or {}).get("actions") or [])[:100] if isinstance(x, dict)], "chat": str((body.get("helper") or {}).get("chat") or "")[:200], "rules": {str(k): str(v) for k, v in list((((body.get("helper") or {}).get("rules")) or {}).items())[:40] if isinstance(v, str)} if isinstance((body.get("helper") or {}).get("rules"), dict) else {}, "inputs": [x for x in ((body.get("helper") or {}).get("inputs") or [])[:4000] if isinstance(x, dict)], "variables": [str(x)[:40] for x in ((body.get("helper") or {}).get("variables") or [])[:300]], "shortcuts": [x for x in ((body.get("helper") or {}).get("shortcuts") or [])[:3000] if isinstance(x, dict)], "settings": [x for x in ((body.get("helper") or {}).get("settings") or [])[:3000] if isinstance(x, dict)]} if isinstance(body.get("helper"), dict) else None), context_tokens=whole(body.get("context_tokens")), max_length=whole(body.get("max_length")), thinking=(body.get("thinking_helper") if isinstance(body.get("helper"), dict) else body.get("thinking_chat")) is not False, **sampling)
+                    helper=({"negative": (body.get("helper") or {}).get("negative") is not False, "sheet": str((body.get("helper") or {}).get("sheet") or ""), "scenes": whole((body.get("helper") or {}).get("scenes")), "actions": [x for x in ((body.get("helper") or {}).get("actions") or [])[:100] if isinstance(x, dict)], "chat": str((body.get("helper") or {}).get("chat") or "")[:200], "media": rows("media", 20000), "timeline": rows("timeline"), "size": held("size"), "library": held("library"), "playhead": about.get("playhead"), "takes": [str(x) for x in about["takes"]][:20] if isinstance(about.get("takes"), list) else None, "rules": {str(k): str(v) for k, v in list((((body.get("helper") or {}).get("rules")) or {}).items())[:40] if isinstance(v, str)} if isinstance((body.get("helper") or {}).get("rules"), dict) else {}, "inputs": [x for x in ((body.get("helper") or {}).get("inputs") or [])[:4000] if isinstance(x, dict)], "variables": [str(x)[:40] for x in ((body.get("helper") or {}).get("variables") or [])[:300]], "shortcuts": [x for x in ((body.get("helper") or {}).get("shortcuts") or [])[:3000] if isinstance(x, dict)], "settings": [x for x in ((body.get("helper") or {}).get("settings") or [])[:3000] if isinstance(x, dict)]} if isinstance(body.get("helper"), dict) else None), context_tokens=whole(body.get("context_tokens")), max_length=whole(body.get("max_length")), thinking=(body.get("thinking_helper") if isinstance(body.get("helper"), dict) else body.get("thinking_chat")) is not False, **sampling)
 
     async def chat_body(req):
         try:
@@ -252,7 +255,7 @@ def _routes(table, base, web):
 
     @table.post(base + "/edit_decision")
     async def _edit_decision(req):
-        """The person's answer to a change the model proposed: {"id", "allow"}, with "failed", or "told" and "scenes", as in rules.decide."""
+        """The person's answer to a change the model proposed: {"id", "allow"}, with "failed", or "told", "scenes" and "timeline", as in rules.decide."""
         from . import rules
         try:
             body = await req.json()
@@ -260,7 +263,7 @@ def _routes(table, base, web):
             body = None
         if not isinstance(body, dict) or not body.get("id"):
             return web.json_response({"ok": False}, status=400)
-        return web.json_response({"ok": rules.decide(body["id"], body.get("allow") is True, body.get("failed") or "", body.get("told") or "", body.get("scenes"))})
+        return web.json_response({"ok": rules.decide(body["id"], body.get("allow") is True, body.get("failed") or "", body.get("told") or "", body.get("scenes"), body.get("timeline"))})
 
     @table.post(base + "/briefing_answer")
     async def _briefing_answer(req):
