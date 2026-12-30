@@ -211,7 +211,7 @@ async def poster(request) -> "web.StreamResponse":
 def gone(media_list) -> dict:
     """Which of these renders ({filename, subfolder, type}) have no file any more: {"known": bool, "gone": [indices]}.
 
-    Renders live in the temp folder, which is emptied when the server starts. A project still naming them would show
+    Renders live in the temp folder, which is cleared of what is on no timeline when the server starts. A project still naming them would show
     clips that cannot play, so the app asks here and forgets the ones that are gone. `known` False: the folders
     cannot be asked, so nothing may be concluded."""
     if not (files.comfy_dir("temp") and files.comfy_dir("output")):

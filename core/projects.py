@@ -580,6 +580,39 @@ def get(project_id: str) -> Project | None:
         return None
 
 
+def timeline_files() -> set:
+    """{(subfolder, filename)} of every temporary file on the timeline of a saved project; the subfolder is None when only the name is known.
+    A project that is not whole counts with every name in it. Raises OSError when one cannot be read at all: nothing can be told then."""
+    out = set()
+
+    def walk(value):
+        if isinstance(value, dict):
+            name, sub = value.get("filename"), value.get("subfolder") or ""
+            if isinstance(name, str) and name and value.get("type") == "temp":
+                out.add((sub.replace("\\", "/").strip("/") if isinstance(sub, str) else None, name))
+            value = list(value.values())
+        for item in value if isinstance(value, list) else ():
+            walk(item)
+
+    for path in _dir().glob("*.json"):
+        if not is_id(path.stem):
+            continue
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except FileNotFoundError:                    # deleted meanwhile
+            continue
+        try:
+            doc = scene_videos.split(json.loads(text))
+            walk([doc.get(k) for k in ("video_clips", "audio_tracks", "overlay_tracks")])
+        except Exception:  # noqa: BLE001 - a damaged project may be mended by hand: whatever it names stays
+            for found in re.findall(r'"filename"\s*:\s*("(?:[^"\\]|\\.)*")', text):
+                try:
+                    out.add((None, json.loads(found, strict=False)))
+                except ValueError:
+                    pass
+    return out
+
+
 def lost(raw, project: Project) -> list[str]:
     """What the file held that the project read from it does not: "overlay_tracks", "scene 2 references"."""
     fields = scene_videos.split(raw) if isinstance(raw, dict) else {}

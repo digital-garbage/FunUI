@@ -1,4 +1,4 @@
-// Two places a file can be found: the temp folder (everything generated; FunUI empties it when it starts) and the results folder (what was kept).
+// Two places a file can be found: the temp folder (everything generated; FunUI clears it when it starts, except for what is on a timeline) and the results folder (what was kept).
 // Clicking a file looks at it here; it can be opened in its own tab, or deleted after a question.
 import { composer } from "../../composer/composer.js";
 import { reach } from "../../shell/api.js";

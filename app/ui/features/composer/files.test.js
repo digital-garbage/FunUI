@@ -60,7 +60,7 @@ test("every cache has one row and one Delete; a refusal is said, and the open pr
   const dropped = [], said = [], wait = () => new Promise((r) => setTimeout(r, 10));
   globalThis.localStorage = Object.defineProperties({}, { getItem: { value(k) { return this[k] ?? null; } }, setItem: { value(k, v) { this[k] = String(v); } }, removeItem: { value(k) { delete this[k]; } } });
   localStorage.setItem("funui_helper_log:p1", JSON.stringify([{ you: "make it longer", t0: 1, t1: 2 }]));
-  const page = files({ say: (what) => said.push(what), api: { libraryFiles: async () => ({ dir: "/x", files: [] }), tasteKeys: async () => ({ keys: [] }), enhancerChatClear: async (id) => dropped.push(id),
+  const page = files({ say: (what) => said.push(what), project: { flush: async () => dropped.push("saved") }, api: { libraryFiles: async () => ({ dir: "/x", files: [] }), tasteKeys: async () => ({ keys: [] }), enhancerChatClear: async (id) => dropped.push(id),
     caches: async () => ({ caches: [{ id: "generated", title: "Generated files", hint: "Clips made.", lost: "Delete everything generated?", files: 3, size: 2048 }] }),
     deleteCache: async (id) => { dropped.push(id); } } });
   document.body.append(page.node);
@@ -73,9 +73,9 @@ test("every cache has one row and one Delete; a refusal is said, and the open pr
     await wait();
   };
   await press(0);
-  assert.deepEqual([dropped, said], [["generated"], ["files.deleted"]]);
+  assert.deepEqual([dropped, said], [["saved", "generated"], ["files.deleted"]]);
   await press(1);
   assert.equal(localStorage.getItem("funui_helper_log:p1"), null);
-  assert.deepEqual(dropped, ["generated", "helper:p1"]);
+  assert.deepEqual(dropped, ["saved", "generated", "helper:p1"]);
   assert.doesNotMatch(page.node.textContent, /Helper conversations/);
 });

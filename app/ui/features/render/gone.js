@@ -1,4 +1,4 @@
-// Renders live in the temp folder, which the backend empties when it starts and which can be emptied by hand at any time. A project still names them:
+// Renders live in the temp folder, which FunUI clears of everything on no timeline when it starts, and which can be emptied by hand at any time. A project still names them:
 // this asks the server which files are gone and forgets those renders and takes (their ratings are kept), so the clips read "not made yet" instead of
 // playing from the browser's memory or being continued from by the next shot. Asked when a project opens, after Undo and Redo (an older version may name others), when files were deleted in the
 // Generated & Output Files window, when the backend comes back after the page lost it, and before every run.
@@ -28,7 +28,7 @@ export default {
   setup({ app, warn = (text) => c.toast.warn({ text }) }) {       // `warn` is injectable so a test can read what is said
     const look = async () => {
       const n = await forgetGoneRenders(app.project, app.api);
-      if (n) warn(`${n} generated file(s) of this project are gone (deleted, or removed when FunUI started). Their clips can be generated again; their ratings are kept.`);
+      if (n) warn(`${n} generated file(s) of this project are gone: deleted, or on no timeline when FunUI started. Their scenes can be generated again; their ratings are kept.`);
     };
     look();
     (app.beforeRun ||= []).push(look);                    // a run must not continue from, or put a take beside, a file that is no longer there

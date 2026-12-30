@@ -1,7 +1,7 @@
 """What FunUI has in its temp folder and in its results folder.
 
-Everything FunUI generates (clips, pictures, upscales, interpolations, previews) lands in temp, and FunUI empties
-temp when it starts: nothing of an earlier session is left to be shown as if it were new. The results folder holds
+Everything FunUI generates (clips, pictures, upscales, interpolations, previews) lands in temp, and FunUI clears
+temp when it starts, except for what is on a project's timeline (client/caches.py). The results folder holds
 the files the person kept, with a way to delete them.
 
 Only media, and only what can be shown: a temp directory also fills with
@@ -97,7 +97,7 @@ def listing(limit: int = MAX_FILES, where: str = "temp") -> dict:
             })
 
     found.sort(key=lambda f: f.get("mtime", 0), reverse=True)
-    detail = "" if found or saved else "These files are removed when FunUI starts: export what you want to keep, or save it to the media bin."          # the window itself says that there are none
+    detail = "" if found or saved else "Files that are on no project's timeline are removed when FunUI starts: export what you want to keep, or save it to the media bin."          # the window itself says that there are none
     return {"files": found[:limit], "path": base, "detail": detail}
 
 

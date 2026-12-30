@@ -698,7 +698,11 @@ def build_app(backend: Backend, cache: Optional[Path] = None, key: str = "") -> 
     alone = only_one.take(backend.state, "app")                                  # another window's app on the same folder still needs its results
     from . import caches
     if alone:
-        caches.empty(temp)                         # everything generated lives in temp and is gone at the next start
+        try:
+            caches.clear(temp)                     # what was generated is gone at the next start, except what is on a project's timeline
+        except OSError as exc:
+            from core import log
+            log.warning("files", f"A project could not be read ({exc}), so the generated files of earlier sessions were all kept.")
     runs = Runs(temp, lambda: backend.session, broadcast, backend.delivered.add)
     from . import taste, taste_routes
     taste.ROOT = backend.state / "taste"

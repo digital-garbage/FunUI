@@ -5,12 +5,11 @@ own, not copies. What features learned from ratings is listed under its Taste ke
 """
 
 import asyncio
-import shutil
 from pathlib import Path
 
 from aiohttp import web
 
-from core import config, jobs, log
+from core import config, jobs, log, projects, video_pipe
 
 
 class Busy(Exception):
@@ -39,14 +38,30 @@ def _remove(paths) -> None:
             raise Busy(f"{path.name} could not be deleted: {exc.strerror or exc}") from exc
 
 
-def empty(folder) -> None:
-    """Everything in `folder` goes, the folder itself stays."""
-    folder = Path(folder)
-    for old in list(folder.iterdir()) if folder.is_dir() else ():
+def spare(temp) -> list:
+    """The files of the temp folder that no saved project has on its timeline. What a video on a timeline was made from (before an upscale or an
+    interpolation) stays with it, for a next scene may continue from that. Raises OSError when a project cannot be read."""
+    temp, used = Path(temp), projects.timeline_files()
+    for _sub, name in list(used):
+        first = video_pipe.raw_of({"filename": name, "type": "temp"})
+        used |= {(first["subfolder"], first["filename"]), ("", video_pipe.raw_name(name)), ("", video_pipe.parts_name(name))}
+    names = {name for sub, name in used if sub is None}
+    where = lambda path: "" if path.parent == temp else path.parent.relative_to(temp).as_posix()                    # noqa: E731
+    return [path for path in _under(temp) if path.name not in names and (where(path), path.name) not in used]
+
+
+def clear(temp) -> None:
+    """Everything generated that is on no timeline goes, and the folders left empty by it."""
+    for path in spare(temp):
         try:
-            shutil.rmtree(old) if old.is_dir() and not old.is_symlink() else old.unlink()
+            path.unlink(missing_ok=True)
         except OSError:
-            pass
+            pass                                        # in use: the next start tries again
+    for folder in sorted((p for p in Path(temp).rglob("*") if p.is_dir() and not p.is_symlink()), key=lambda p: len(p.parts), reverse=True):
+        try:
+            folder.rmdir()
+        except OSError:
+            pass                                        # something stayed in it
 
 
 def table(state: Path, temp: Path, runs) -> dict:
@@ -59,7 +74,16 @@ def table(state: Path, temp: Path, runs) -> dict:
     def drop_temp():
         if runs.working() or jobs.busy():
             raise Busy("Something is being made right now. Wait until it is finished, or stop it, and delete then.")
-        empty(temp)
+        try:
+            clear(temp)
+        except OSError as exc:
+            raise Busy(f"A project could not be read ({exc.strerror or exc}), so nothing was deleted: it may need these files.") from exc
+
+    def generated():
+        try:
+            return spare(temp)
+        except OSError:
+            return []                                   # a project that cannot be read may need any of them
 
     def drop_taggers():
         if taggers.job.get("state") == "running":
@@ -73,9 +97,9 @@ def table(state: Path, temp: Path, runs) -> dict:
     prompts, thumbs, prints = taste.prompts_dir, lambda: config.MEDIA_DIR / "thumbnails", Path(state) / "media-hashes.json"
     only = lambda path: [path] if path.is_file() else []                      # noqa: E731
     return {
-        "generated": ("Generated files", "Clips, pictures, upscales and previews made since FunUI started. FunUI empties this by itself at every start.",
-                      "Delete everything generated since FunUI started? Clips on the timeline that show these files lose them. What is in the media bin or was exported stays.",
-                      lambda: _under(temp), drop_temp),
+        "generated": ("Generated files", "Clips, pictures, upscales and previews that are on no project's timeline. FunUI deletes them by itself at every start.",
+                      "Delete every generated file that is on no project's timeline? That includes the other takes of your scenes. Videos on a timeline, the media bin and exports stay.",
+                      generated, drop_temp),
         "prepared": ("Prepared reference videos", "Reference videos already cut and resized for a run. Made again when a run needs them.",
                      "Delete the prepared copies of your reference videos? The videos themselves stay.",
                      lambda: _under(videoprep.folder()), videoprep.forget),

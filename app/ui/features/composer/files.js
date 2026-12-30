@@ -43,6 +43,7 @@ export function files(app) {
     };
     const cacheRows = [
       ...caches.map((x) => row(x.title, `${x.hint} ${x.files} file${x.files === 1 ? "" : "s"} · ${size(x.size)}`, () => drop(x.title, x.lost, async () => {
+        if (x.id === "generated" && app.project) await app.project.flush();            // what is on the timeline is told by the saved project
         await app.api.deleteCache(x.id);
         if (x.id === "generated" && app.say) app.say("files.deleted");            // the open project may have been showing them
       }))),
