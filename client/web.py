@@ -804,6 +804,44 @@ def build_app(backend: Backend, cache: Optional[Path] = None, key: str = "") -> 
         answer["queueable"] = answer["queueable"] and not refused
         return web.json_response(answer)
 
+    @table.post(P + "/api/recipe")
+    async def _recipe(req):
+        """The settings a video was made with, put on the stations the page sends. `file`: {filename, subfolder, type} of a result, or {media_id} of a file in the bin."""
+        from . import recipe
+        from core import video_pipe
+        try:
+            body = await req.json()
+            file, slots = body["file"], body["slots"]
+            good = isinstance(file, dict) and isinstance(slots, list) and all(isinstance(s, dict) and isinstance(s.get("inputs") or {}, dict) for s in slots)
+        except (ValueError, KeyError, TypeError):
+            good = False
+        if not good:
+            return web.json_response({"error": "This needs a video and the stations to set."}, status=400)
+
+        def work():
+            if file.get("media_id"):
+                path = media.path_for(str(file["media_id"]))
+            else:
+                path = video_pipe.comfy_path(file.get("filename"), file.get("subfolder") or "", file.get("type") or "output")
+            if not path or not Path(path).is_file():
+                return {"error": "This video is no longer on this computer."}, 404
+            found = recipe.read(path)
+            if found is None:
+                return {"error": "This file holds no settings. Only a video that FunUI generated has them: not a render, and not one made with “Settings inside videos” off."}, 404
+            caps = _editor_caps(backend)
+            if not any(s.get("id") == "model" for s in slots):
+                family = stations.default_family(caps) or found["family"]
+                fresh = stations.slots_for(family, caps) if family in stations.families(caps) else []
+            else:
+                fresh = slots
+            try:
+                made, told = recipe.onto(fresh, found, caps)
+            except ValueError as exc:
+                return {"error": str(exc)}, 409
+            return {"slots": made, **told}, 200
+        answer, status = await off(work)
+        return web.json_response(answer, status=status)
+
     @table.post(P + "/api/backend/stop")
     async def _stop_backend(req):
         """Stop backend: the backend shuts down; the app stays open and says no backend is connected."""

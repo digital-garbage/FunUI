@@ -106,3 +106,48 @@ test("Edit moves only a picked video, and not past the ends; it leaves out and d
   assert.deepEqual(await greyed(), [true, true, true, true]);
   host.remove();
 });
+
+const files = (about) => {
+  const saved = [], host = document.createElement("div");
+  const project = { project: { id: "P", name: "Demo", scenes: [] }, flush: async () => {}, importProject: async (data) => { saved.push(["import", data]); } };
+  hub.setup({ host, app: { project, say() {}, selection: { ids: [], clips: [], clip: null, focus: null }, has: new Set(), on: () => () => {},
+    dom: { mac: false, saveBlob: (_b, name) => saved.push(name), download: (url) => saved.push(url) },
+    api: { projectVideos: async () => { if (!about) throw new Error("away"); return about; }, projectVideosUrl: (id) => `/${id}.zip`, importProjectVideos: async (f, withProject) => { saved.push([f.name, withProject]); return { files: 1, project: { name: "from zip" } }; } } } });
+  return { host, saved };
+};
+const wait = (ms = 20) => new Promise((r) => setTimeout(r, ms));
+const choice = (label) => [...document.querySelectorAll(".cx-choice-row")].filter((b) => b.textContent.startsWith(label)).at(-1);
+
+test("Save Project File asks what to save: only settings is one file, with the videos it is two", async () => {
+  const { host, saved } = files({ files: 2, size: 2.5e9, missing: 0 });
+  await pick(host, "File", "Save Project File"); await wait();
+  assert.match(choice("Settings and videos").textContent, /2\.5 GB/);
+  choice("Only settings").click(); await wait();
+  assert.deepEqual(saved, ["Demo.json"]);
+  await pick(host, "File", "Save Project File"); await wait();
+  choice("Settings and videos").click(); await wait();
+  assert.deepEqual(saved, ["Demo.json", "Demo.json", "/P.zip"]);
+});
+
+test("the settings can be saved when there are no videos, or the server does not say", async () => {
+  for (const about of [null, { files: 0, size: 0, missing: 0 }]) {
+    const { host, saved } = files(about);
+    await pick(host, "File", "Save Project File"); await wait();
+    assert.equal(choice("Settings and videos").disabled, true);
+    choice("Only settings").click(); await wait();
+    assert.deepEqual(saved, ["Demo.json"]);
+  }
+});
+
+test("Load Project File takes the project, its videos file, or both, and the videos go in first", async () => {
+  const doc = Object.assign(new Blob(['{"name":"from json","scenes":[]}']), { name: "Demo.json" }), zip = Object.assign(new Blob(["z"]), { name: "Demo.videos.zip" });
+  for (const [given, want] of [[[doc], [["import", { name: "from json", scenes: [] }]]], [[zip], [["Demo.videos.zip", false], ["import", { name: "from zip" }]]],
+    [[doc, zip], [["Demo.videos.zip", true], ["import", { name: "from json", scenes: [] }]]], [[zip, zip], []]]) {
+    const { host, saved } = files(null);
+    await pick(host, "File", "Load Project File"); await wait();
+    const input = [...document.querySelectorAll('input[type="file"]')].at(-1);
+    Object.defineProperty(input, "files", { value: given, configurable: true });
+    input.dispatchEvent(new window.Event("change", { bubbles: true })); await wait(40);
+    assert.deepEqual(saved, want);
+  }
+});

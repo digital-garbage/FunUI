@@ -377,7 +377,7 @@ export function createProject({ onChange, onError, onOpen, onStep, onSaved, onJo
       // a project file carries no media: a picture it named that is not in this bin is let go
       const lost = (id) => Boolean(here) && !here.has(id);
       const carried = dropMedia(project, lost);
-      if (carried) tell("Some pictures of this project are not in your media bin, so their slots are empty now. A project file carries no media.");
+      if (carried) tell("Some pictures of this project are not in your media bin, so their slots are empty now. Save the project with “Settings and videos” to take them along.");
       const away = missingMedia(project, lost), named = [["videos", "video clip"], ["sounds", "sound"], ["pictures", "picture overlay"]]
         .filter(([key]) => away[key]).map(([key, word]) => `${away[key]} ${word}${away[key] > 1 ? "s" : ""}`);
       if (named.length) tell(`Not in your media bin: ${named.join(", ")}. They stay on the timeline but have nothing to play. Add the files to the bin and put them on the timeline again, or remove them.`);

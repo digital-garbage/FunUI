@@ -808,3 +808,18 @@ test("the same take that is already in its place stays as it was cut and set", a
   assert.deepEqual(doc.video_clips, was);
   assert.equal(steps.length, 0);
 });
+
+test("a run says how its prompt was typed, for the settings inside the video; switched off in the project, it says to leave them out", async () => {
+  const sent = [];
+  const { app, doc } = rig("idle", { generate: async (a) => { sent.push(a); return true; } });
+  app.pipeline.slots = () => [{ id: "p", roles: [{ at: "generation.prompt", input: "text" }], inputs: {} }];
+  Object.assign(doc, { anchor: "Film.", postfix: "" });
+  const old = globalThis.fetch;
+  globalThis.fetch = async (url, init) => (String(url).endsWith("/prompt/expand") ? { ok: true, json: async () => { const b = JSON.parse(init.body); return { text: `${b.anchor} ${b.text}` }; } } : old(url, init));
+  try {
+    await app.runner.units(["a"]);
+    doc.editor_settings = { ...(doc.editor_settings || {}), video_recipe: false };
+    await app.runner.units(["a"]);
+  } finally { globalThis.fetch = old; }
+  assert.deepEqual(sent.map((s) => [s.made.typed, s.made.recipe]), [[{ text: "x", anchor: "Film.", postfix: "" }, undefined], [{ text: "x", anchor: "Film.", postfix: "" }, false]]);
+});

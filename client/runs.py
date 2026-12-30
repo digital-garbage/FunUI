@@ -59,6 +59,8 @@ class Runs:
             raise RuntimeError("No backend is connected.")
         from . import learning
         from core import log
+        extra = dict(extra or {})
+        recipe = self._recipe(session, manifest, extra)
         log.new_run()                                  # a warning said once is said again for each new generation
         began = time.perf_counter()
         manifest, pending, notes = learning.prepare(manifest, self.titles())
@@ -78,12 +80,39 @@ class Runs:
         _log_notes([f"Run: handed to the backend in {time.perf_counter() - began:.1f} s ({prepared - began:.1f} s preparing on this computer, "
                     f"{sent - prepared:.1f} s sending pictures and clips, {time.perf_counter() - sent:.1f} s for the backend to accept)"])
         with self.lock:
-            self.jobs[job["id"]] = {"client": client_id, "extra": dict(extra or {}), "seen": job, "outputs": None,
-                                    "learning": pending}
+            self.jobs[job["id"]] = {"client": client_id, "extra": extra, "seen": job, "outputs": None,
+                                    "learning": pending, "recipe": recipe}
         if not log_policy.xverbose:
             log.info("Run", f"Job {job['id'][:8]} submitted")
         self._say(job["id"])
         return job["id"]
+
+    @staticmethod
+    def _recipe(session, manifest: dict, extra: dict) -> Optional[dict]:
+        """How this run makes its video, to go into the finished file; None when the project keeps that out of its videos."""
+        from . import recipe
+        made = extra.get("funui_made") if isinstance(extra.get("funui_made"), dict) else {}
+        extra["funui_made"] = {k: v for k, v in made.items() if k not in ("typed", "recipe")}          # only for the file: every note about the run would carry it along
+        if not made:
+            extra.pop("funui_made")
+        if made.get("recipe") is False or made.get("preview"):
+            return None
+        try:
+            return recipe.of(manifest, session.conn.capabilities() or {}, made)
+        except Exception as exc:  # noqa: BLE001 -- the video matters more than the note in it
+            _log_notes([f"The settings of this run will not be in its video: {exc}"])
+            return None
+
+    def _sign(self, job_id: str, path: Path) -> None:
+        """Put the run's settings into its finished file (client/recipe.py). A file that cannot take them stays as it is."""
+        from . import recipe
+        with self.lock:
+            own = self.jobs[job_id].get("recipe")
+        if own:
+            try:
+                recipe.write(path, own)
+            except OSError:
+                pass
 
     @staticmethod
     def _send_learned(conn, manifest: dict) -> None:
@@ -363,7 +392,7 @@ class Runs:
         """Where a part of a streamed video is kept, named by what is in it: a part of an earlier run is never taken for this one's."""
         return self.cache / f"{job_id}-part-{sha[:20]}.mov"
 
-    def _join_parts(self, session, job_id: str, shas: list, path: Path, tmp: Path) -> None:
+    def _join_parts(self, session, job_id: str, shas: list, path: Path, tmp: Path, whole: bool = False) -> None:
         """The growing video is joined here, on this computer: each part the backend made is fetched once, and all of them are put end to end
         as they are (no re-encoding)."""
         from core import video_pipe
@@ -386,6 +415,8 @@ class Runs:
                 if os.strerror(code) in str(exc):
                     raise OSError(code, os.strerror(code)) from None
             raise ValueError(str(exc)) from None
+        if whole:
+            self._sign(job_id, tmp)
         tmp.replace(path)
 
     def _count_transfer(self, job_id: str, session) -> None:
@@ -441,7 +472,7 @@ class Runs:
                         raise RuntimeError("the backend went away before the result came back")
                     path = self.cache / name
                     self._wait_live(job_id)
-                    self._join_parts(session, job_id, list(shas), path, path.with_suffix(".mp4.part"))
+                    self._join_parts(session, job_id, list(shas), path, path.with_suffix(".mp4.part"), whole=True)
                     self._say_transfer(job_id)
                 except (OSError, RuntimeError, ServerError, ValueError) as exc:
                     if self._line_down(exc, job_id):
@@ -465,6 +496,7 @@ class Runs:
                             raise RuntimeError("the backend went away before the result came back")
                         tmp = path.with_suffix(path.suffix + ".part")
                         session.conn.download(sha, tmp)
+                        self._sign(job_id, tmp)
                         tmp.replace(path)
                         took = getattr(session.conn, "last_download", None)
                         if took and took["seconds"] > 0:

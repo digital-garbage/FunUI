@@ -11,6 +11,7 @@ import { inPlace, noteLast } from "../../shell/place.js";
 import { modelRate } from "../../shell/frame_grid.js";
 import { buildInputs, rolesAt, textsBefore } from "./inputs.js";
 import { offer } from "../../shell/actions.js";
+import { keepsRecipe, typedOf } from "../recipe/words.js";
 import { names } from "../../shell/bin.js";
 import { showCompare } from "./compare.js";
 import { brief } from "./brief.js";
@@ -242,7 +243,8 @@ export default {
           // The page's own guard does not see another tab: the backend's queue does. Asked per shot: between this run's shots it is empty.
           if (app.api.projectQueued && (await app.api.projectQueued(pid))) { tell("This project already has a run in the backend's queue (another tab or window?). Wait for it, or Stop it there."); break; }
           if (!p.project || p.project.id !== pid) { moved = true; waiting += 1; break; }          // the queue answer can take seconds
-          const asked = { frames, fps: effFps(root, snap), seed, rate: modelRate(frozen) || undefined, text: root.text || "", expandedText };          // travels with the run: a page loaded again puts the result where it belongs
+          const asked = { frames, fps: effFps(root, snap), seed, rate: modelRate(frozen) || undefined, text: root.text || "", expandedText,
+            typed: typedOf({ project: snap, scene: root, slots: frozen, sent: expandedText, before: textsBefore(app, root, snap) }), ...(keepsRecipe(snap) ? {} : { recipe: false }) };          // travels with the run: a page loaded again puts the result where it belongs
           const done = g.waitForTerminal();             // listening before the run starts, so a fast one is not missed
           said = false;
           current = sceneNo(snap, root.id);

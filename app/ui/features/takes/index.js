@@ -37,7 +37,10 @@ export default {
         const items = list.map((t, i) => ({ id: String(i), label: `Take ${i + 1}${made(t)}`, thumb: still(t), icon: "play", badge: mark(i === now ? sc.rating : t.rating) || undefined }));
         const step = (label, d, off, title) => c.button.sm({ label, title, disabled: off, onClick: go(d) });
         return [fold("scene-takes", at < 0 ? `${list.length} take${list.length === 1 ? "" : "s"}, none in use` : `Take ${at + 1} of ${list.length}`, [
-          c.gallery.adaptive({ id: "takes", items, selection: at < 0 ? [] : [String(at)], cols: 3, empty: "", onActivate: (it) => p.edit((x) => pickTake(x, x.scenes.find((s) => s.id === sc.id), Number(it.id), video && video.id)) })], "", true, [
+          c.gallery.adaptive({ id: "takes", items, selection: at < 0 ? [] : [String(at)], cols: 3, empty: "", onContext: (it, e) => {
+            const take = list[Number(it.id)], items = (app.videoMenu || []).flatMap((f) => { try { return f({ media: take.media, sceneId: sc.id }) || []; } catch { return []; } });
+            if (items.length) c.menu.context({ x: e.clientX, y: e.clientY, items: items.map(({ id, label }) => ({ id, label })), onPick: (id) => items.find((x) => x.id === id)?.run() });
+          }, onActivate: (it) => p.edit((x) => pickTake(x, x.scenes.find((s) => s.id === sc.id), Number(it.id), video && video.id)) })], "", true, [
           step("‹", -1, at <= 0, "Earlier: put the earlier take of this scene on the timeline. Each take keeps its own rating."),
           step("›", 1, at === list.length - 1, "Later: put the later take of this scene on the timeline. Each take keeps its own rating.")])];
       },

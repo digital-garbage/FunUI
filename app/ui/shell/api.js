@@ -187,6 +187,16 @@ export const api = {
     if (!res.ok) throw new Error((payload && payload.why) || `HTTP ${res.status}`);
     return payload;
   },
+  /** What a videos file of this project would hold -> { files, size, missing, beside (where Auto-save videos keeps one) }. */
+  projectVideos: (id) => call("GET", `/api/projects/${encodeURIComponent(id)}/videos-file`),
+  projectVideosUrl: (id) => `${BASE}/api/projects/${encodeURIComponent(id)}/videos-file?download=1`,
+  /** The zip as the raw body: its files go into place -> { files, project }. `withProject`: its project file was chosen too. */
+  async importProjectVideos(file, withProject) {
+    const res = await reach(`${BASE}/api/projects/import-videos${withProject ? "?alone=0" : ""}`, { method: "POST", body: file });
+    const payload = await res.json().catch(() => null);
+    if (!res.ok) throw new Error(((payload && payload.problems) || [])[0] || `HTTP ${res.status}`);
+    return payload;
+  },
   // LoRA training (the add-on module): training sets, rated results, taggers, and a run.
   trainState: () => call("GET", `${TRAIN}/state`),
   trainSets: () => call("GET", `${TRAIN}/sets`),
@@ -245,6 +255,8 @@ export const api = {
   rendersGone: (media) => call("POST", "/api/m/render/gone", { media }),
   tail: (pid, body) => call("POST", `/api/m/render/projects/${encodeURIComponent(pid)}/tail`, body),
   lastFrame: (pid, body) => call("POST", `/api/m/render/projects/${encodeURIComponent(pid)}/last-frame`, body),
+  /** The settings a video holds, laid over these stations -> { slots, missing, project }. `file`: { filename, subfolder, type }, or { media_id } of a file in the bin. */
+  recipe: (file, slots) => call("POST", "/api/recipe", { file, slots }),
   carryLog: (pid, body) => call("POST", `/api/m/render/projects/${encodeURIComponent(pid)}/carry-log`, body),
   suggestionStats: () => call("GET", "/api/shortcuts/suggestion_stats"),
   expandPrompt: (body) => call("POST", "/api/prompt/expand", { ...body, seed: 1 }),

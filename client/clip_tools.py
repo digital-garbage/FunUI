@@ -7,6 +7,7 @@ its own that the page polls, one at a time. The new file lands in this app's tem
 import asyncio
 import functools
 import os
+import re
 import shutil
 import threading
 import time
@@ -16,6 +17,7 @@ from aiohttp import web
 
 from core import jobs, video_pipe
 
+from . import recipe
 from .connection import DownloadStopped, ServerError, file_sha256
 
 SUBFOLDERS = {"upscale": "funui_upscaled", "interpolate": "funui_interpolated"}
@@ -75,6 +77,13 @@ def _followed(conn, remote: str, interrupted) -> dict:
             return got
 
 
+def _held(conn, src) -> str:
+    """The name the backend holds this result under, "" when it does not. A result is called by what it was when it came; the settings
+    written into the file since then change its own checksum, not the picture."""
+    stem = Path(src).stem
+    return stem if Path(src).suffix == ".mp4" and re.fullmatch(r"[0-9a-f]{64}", stem) and conn.has(stem)[0] else ""
+
+
 def run_tool(backend, tool, media, model, options, interrupted=lambda: None, on_here=lambda *shas: None) -> dict:
     """Blocking. Send the clip, wait for the backend's job, fetch the result. -> {"media": {filename, subfolder, type}}. `on_here(*shas)`:
     told what the backend holds and this computer has too."""
@@ -93,8 +102,8 @@ def run_tool(backend, tool, media, model, options, interrupted=lambda: None, on_
             if exc.status == 0:
                 raise ToolFailed(str(exc)) from None        # any other answer: this backend does not hold them all, the whole clip goes
     if started is None:
-        sha = file_sha256(Path(src))
         try:
+            sha = _held(conn, src) or file_sha256(Path(src))
             conn.upload(Path(src), sha, should_stop=lambda: _stopped(interrupted))
             if media.get("type") == "temp":                 # a result that went back up, not a file of the person's
                 on_here(sha)
@@ -126,6 +135,7 @@ def run_tool(backend, tool, media, model, options, interrupted=lambda: None, on_
     finally:
         for piece in files:
             piece.unlink(missing_ok=True)
+    recipe.carry(src, folder / name, tool, model or "", options)
     video_pipe.inherit_raw(media, name)             # the next shot continues from the picture before this step, not after it
     return {"media": {"filename": name, "subfolder": SUBFOLDERS[tool], "type": "temp"}}
 

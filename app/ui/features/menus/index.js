@@ -5,6 +5,8 @@ import { clipById, clipsOf, removeClips, swapPlaces } from "../../shell/clips.js
 import { shownScene, shownVideo } from "../../shell/selection.js";
 import * as edits from "../../shell/edits.js";
 
+const size = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(n / 1e6))} MB`);
+
 export default {
   id: "menus",
   mount: "menubar.menus",
@@ -23,11 +25,27 @@ export default {
     const actions = {
       save: async () => {
         await p.flush();
-        const open = p.project;
+        const open = p.project, about = await app.api.projectVideos(open.id).catch(() => null);          // no answer: the settings can be saved all the same
+        const which = await c.modal.choice({ title: "Save project file", subtitle: "Both can be opened with File ▸ Load Project File.", items: [
+          { id: "settings", label: "Only settings", hint: "A small file: scenes, timeline, pipeline and prompts. Videos and pictures stay on this computer." },
+          { id: "both", label: "Settings and videos", disabled: !(about && about.files), hint: about && about.files ? `A second file (${size(about.size)}) with the videos of the timeline, and the pictures and sounds this project uses. For another computer.` : "This project has no videos or pictures yet." },
+        ] }).result;
+        if (!which || p.project !== open) return;
         app.dom.saveBlob(new Blob([JSON.stringify(open, null, 2)], { type: "application/json" }), `${open.name || "project"}.json`);
+        if (which === "both") app.dom.download(app.api.projectVideosUrl(open.id), "");
+        if (which === "both" && about.missing) c.toast.warn({ text: `${about.missing === 1 ? "One file" : `${about.missing} files`} of the timeline ${about.missing === 1 ? "is" : "are"} no longer on this computer, so the videos file does not have ${about.missing === 1 ? "it" : "them"}.` });
       },
-      load: () => choose("Load project file", "a FunUI project .json", ".json,application/json", false, async ([file]) => {
-        let data; try { data = JSON.parse(await file.text()); } catch { throw new Error("That is not a project file."); }
+      load: () => choose("Load project file", "the project .json, its .videos.zip, or both together", ".json,.zip,application/json,application/zip", true, async (files) => {
+        const zips = files.filter((f) => /\.zip$/i.test(f.name)), docs = files.filter((f) => !zips.includes(f));
+        if (zips.length > 1 || docs.length > 1) throw new Error("Choose one project at a time: its .json, its .videos.zip, or both.");
+        let data = null;
+        if (docs.length) { try { data = JSON.parse(await docs[0].text()); } catch { throw new Error("That is not a project file."); } }
+        if (zips.length) {
+          const wait = c.notice.post({ id: "videos-in", tone: "info", title: "Bringing in the videos…", text: "The project opens when they are here." });
+          let got; try { got = await app.api.importProjectVideos(zips[0], Boolean(data)); } finally { wait.remove(); }
+          data = data || got.project;
+          app.say("media");
+        }
         await p.importProject(data, (text) => c.toast.warn({ text }));
       }),
       import: () => choose("Import media", "images, clips, audio", undefined, true, async (files) => {

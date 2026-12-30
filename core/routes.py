@@ -6,8 +6,11 @@ thin adapters over pure functions in `serve`.
 
 import asyncio
 import json
+import os
+import tempfile
 
 from . import (config, jobs, log, media,
+               project_videos,
                projects,
                prompt_build,
                shortcuts as shortcuts_mod,
@@ -170,6 +173,7 @@ def register(routes, prefix=None):
         found = projects.get(req.match_info["pid"])
         if found is None:
             return web.json_response({"problems": ["no such project"]}, status=404)
+        await asyncio.to_thread(project_videos.restore, found)
         return web.json_response(found.to_dict())
 
     @routes.put(P + "/api/projects/{pid}")
@@ -192,13 +196,72 @@ def register(routes, prefix=None):
             return _unwritten(exc, body.get("name") or pid)
         if saved.num_frames_per_scene != before.num_frames_per_scene:           # the Log keeps it: a length that changed on its own can be placed beside what else was going on
             log.info("projects", f"{saved.name or pid}: length changed from {before.num_frames_per_scene} to {saved.num_frames_per_scene} frames (saved from the page)")
+        project_videos.touch(saved)
         return web.json_response(saved.to_dict())
 
     @routes.delete(P + "/api/projects/{pid}")
     async def _projects_delete(req):
         if not projects.delete(req.match_info["pid"]):
             return web.json_response({"problems": ["no such project"]}, status=404)
+        await asyncio.to_thread(project_videos.forget, req.match_info["pid"])
         return web.json_response({"deleted": True})
+
+    @routes.get(P + "/api/projects/{pid}/videos-file")
+    async def _projects_videos(req):
+        """What a videos file of this project would hold; with `?download=1` the file itself, made while it is sent."""
+        found = projects.get(req.match_info["pid"])
+        if found is None:
+            return web.json_response({"problems": ["no such project"]}, status=404)
+        doc = found.to_dict()
+        if req.query.get("download") != "1":
+            files, _entries, gone = await asyncio.to_thread(project_videos.files_of, doc)
+            return web.json_response({"files": len(files), "size": await asyncio.to_thread(project_videos.size_of, files), "missing": gone,
+                                      "beside": str(project_videos.beside(found.id))})
+        safe = "".join(c if c.isascii() and (c.isalnum() or c in "._- ") else "_" for c in found.name).strip()[:64]
+        answer = web.StreamResponse(headers={"Content-Type": "application/zip", "Cache-Control": "no-store",
+                                             "Content-Disposition": f'attachment; filename="{safe or found.id}.videos.zip"'})
+        await answer.prepare(req)
+        loop = asyncio.get_running_loop()
+
+        class Out:                                     # what the zip writes goes to the browser, a megabyte at a time
+            def __init__(self):
+                self.kept = bytearray()
+
+            def write(self, data):
+                self.kept += data
+                if len(self.kept) >= project_videos.BLOCK:
+                    self.flush()
+                return len(data)
+
+            def flush(self):
+                if self.kept:
+                    data, self.kept = bytes(self.kept), bytearray()
+                    asyncio.run_coroutine_threadsafe(answer.write(data), loop).result()
+
+        out = Out()
+
+        def work():
+            project_videos.write(doc, out)
+            out.flush()
+        await asyncio.to_thread(work)
+        await answer.write_eof()
+        return answer
+
+    @routes.post(P + "/api/projects/import-videos")
+    async def _projects_import_videos(req):
+        """Take a videos file (the zip, as the raw request body): its files go into place, the project in it is given back for the page to open."""
+        fd, tmp = tempfile.mkstemp(suffix=".zip")
+        try:
+            with os.fdopen(fd, "wb") as out:
+                async for chunk in req.content.iter_chunked(project_videos.BLOCK):
+                    await asyncio.to_thread(out.write, chunk)
+            return web.json_response(await asyncio.to_thread(project_videos.take_in, tmp, req.query.get("alone") != "0"))
+        except ValueError as exc:
+            return web.json_response({"problems": [str(exc)]}, status=400)
+        except OSError as exc:
+            return web.json_response({"problems": [f"The videos could not be written: {exc.strerror or exc}"]}, status=507)
+        finally:
+            os.unlink(tmp)
 
     @routes.post(P + "/api/projects/import")
     async def _projects_import(req):
