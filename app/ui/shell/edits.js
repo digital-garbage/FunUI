@@ -68,6 +68,19 @@ export function addScene(p, sourceType = "carry") {
   return sc;
 }
 
+/** A copy of one scene on the end of the plan, where no other scene's place on Video 1 moves. What it asks for is copied; its takes and rating are not. */
+export function duplicateScene(p, id) {
+  const from = (p.scenes || []).find((s) => s.id === id);
+  if (!from) return null;
+  const sc = { ...JSON.parse(JSON.stringify(from)), id: newId(), rating: "", rated: {} };
+  p.scenes.push(sc);
+  for (const [key, kept] of Object.entries(p.before_all || {})) {          // what it goes back to when "all scenes" is taken off again
+    if (key === "references") for (const ids of Object.values(kept)) { if (ids.includes(id)) ids.push(sc.id); }
+    else if (id in kept) kept[sc.id] = kept[id];
+  }
+  return sc;
+}
+
 /** Every picture in any scene's own reference list. The pinned ones (project.fixed_references) are a separate setting and are not counted. */
 export function allReferences(p) {
   return new Set((p.scenes || []).flatMap((s) => s.references || []));

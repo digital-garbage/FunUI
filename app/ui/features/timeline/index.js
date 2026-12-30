@@ -5,7 +5,7 @@ import { composer as c } from "../../composer/composer.js";
 import { clock } from "../../shell/scenes.js";
 import * as clips from "../../shell/clips.js";
 import { inPlace } from "../../shell/place.js";
-import { addScene, removeScene } from "../../shell/edits.js";
+import { addScene, duplicateScene, removeScene } from "../../shell/edits.js";
 import { splitTrack } from "../../shell/audio.js";
 import { split as splitOverlay } from "../../shell/overlays.js";
 import { sceneLane, videoLane } from "./lanes.js";
@@ -54,6 +54,14 @@ const stage = {
       onActivate: (id) => { const own = owner(id); if (own?.activate) own.activate(id); },
       onMove: (id, d, ids) => { const own = owner(id); if (own) own.move(id, d); else edit((pr) => clips.move(pr, ids, d)); },
       onInsert: (id, at, ids) => edit((pr) => clips.insert(pr, ids, at)),
+      onContext: (id, e) => {
+        const video = clips.clipById(p.project, id), scene = !video && p.scenes.find((s) => s.id === id);
+        if (!video && !scene) return;
+        const more = video ? (app.videoMenu || []).flatMap((f) => { try { return f({ media: video.media, media_ref: video.media_ref, sceneId: video.scene_id }) || []; } catch { return []; } }) : [];
+        const own = video ? more : [{ id: "duplicate", label: "Duplicate", run: () => { const made = edit((pr) => duplicateScene(pr, id)); if (made) sel.pick(made.id); } }];
+        const items = [...own, { id: "remove", label: "Remove", danger: true, run: (video ? clipActions(video) : sceneActions(scene))[0].onClick }];
+        c.menu.context({ x: e.clientX, y: e.clientY, items: items.map(({ run, ...item }) => item), onPick: (picked) => items.find((x) => x.id === picked)?.run() });
+      },
       onTrim: (id, edge, d) => {
         const own = owner(id);
         if (own) return own.trim(id, edge, d);

@@ -155,3 +155,11 @@ test("a lane that is only a plan can be picked and says its note, but not dragge
   assert.ok(seen.every((x) => x === "a") && seen.length, JSON.stringify(seen));
   view.destroy();
 });
+
+test("a right-click on a clip is reported with its id, and the browser's own menu stays away", () => {
+  const seen = [];
+  const view = composer.timeline.stage({ lanes: [{ id: "v", label: "V", kind: "video", clips: [{ id: "a", start: 0, dur: 2 }] }], onContext: (id, e) => seen.push([id, e.clientX]) });
+  const event = new window.MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 40 });
+  view.node.querySelector(".cx-nle-clip").dispatchEvent(event);
+  assert.deepEqual([seen, event.defaultPrevented], [[["a", 40]], true]);
+});

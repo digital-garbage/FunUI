@@ -7,6 +7,7 @@
 //            actions?: [{ label, title, onClick, disabled? }], selected?, focus?, excluded?, rating?, trim?, room?: [sec, sec], wave?: [0..1] }
 //          `room`: how far its start and its end can be pulled out
 //   callbacks: onSeek(sec) onSelect(id, { additive, range }) onTrim(id, "in"|"out", deltaSec) onMove(id, deltaSec, ids) onInsert(id, atSec, ids)
+//              onContext(id, event): a right-click on a clip, or the menu key while it has the focus
 //              `ids`: every clip that was dragged along
 
 import { define } from "../internals/register.js";
@@ -56,7 +57,7 @@ const clock = (s) => {
   return `${String(Math.floor(whole / 60)).padStart(2, "0")}:${String(whole % 60).padStart(2, "0")}${s % 1 >= 0.5 ? ".5" : ""}`;
 };
 
-define("timeline", "stage", ({ pxPerSecond = 80, label = "Timeline", lanes: initial = [], onSeek, onSelect, onTrim, onMove, onInsert, onActivate, onClear } = {}) => {
+define("timeline", "stage", ({ pxPerSecond = 80, label = "Timeline", lanes: initial = [], onSeek, onSelect, onTrim, onMove, onInsert, onActivate, onClear, onContext } = {}) => {
   let px = pxPerSecond;
   let lanes = initial;
   let playhead = 0;
@@ -169,6 +170,7 @@ define("timeline", "stage", ({ pxPerSecond = 80, label = "Timeline", lanes: init
     cell.style.width = `${Math.max(MIN_CLIP_PX, clip.dur * px)}px`;
     if (clip.dur * px < READABLE_PX) { cell.classList.add("cx-narrow"); cell.title = clip.title || clip.body || ""; }
     cell.addEventListener("dblclick", (e) => { if (!e.target.closest("[data-action]")) onActivate?.(clip.id); });
+    if (onContext) cell.addEventListener("contextmenu", (e) => { e.preventDefault(); onContext(clip.id, e); });
     cell.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onSelect && onSelect(clip.id, {}); } });
 
     let slipping = false;

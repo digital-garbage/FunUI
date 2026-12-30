@@ -171,7 +171,7 @@ All overlays use the portal, the z-ladder and the dismiss stack.
 | `stage` | `overlay` | A transparent layer over a picture holding text and pictures that can be dragged and resized. Gives data (`items`: position as 0..1, size in picture pixels, colours, text); `onMove(id, {x, y})` and `onResize(id, factor)` report numbers, never styles. `.fit(w, h)` sizes it to the picture inside its parent, `.setItems(items)` draws, `.busy` is true during a gesture. |
 | `ruler` | `default` | `label`, `total`, `marks` |
 | `track` | `default` | `label`, `pxPerSecond`, `playhead`, `selection`, `items` |
-| `timeline` | `stage` | `pxPerSecond`, `lanes`. Methods `setLanes`, `setPlayhead`, `setZoom`. |
+| `timeline` | `stage` | `pxPerSecond`, `lanes`. `onContext(id, event)`: a right-click on a clip. Methods `setLanes`, `setPlayhead`, `setZoom`. |
 
 ## Internals
 

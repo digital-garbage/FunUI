@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { addScene, removeScene, dropMedia, withGuides, missingMedia, useForAll, referenceForAll } from "../edits.js";
+import { addScene, duplicateScene, removeScene, dropMedia, withGuides, missingMedia, useForAll, referenceForAll } from "../edits.js";
 
 const mk = (extra = {}) => ({
   num_frames_per_scene: 97, frame_rate: 25, scene_renders: {},
@@ -109,4 +109,16 @@ test("what the timeline plays from the media bin and is not there is counted, ea
   assert.deepEqual(missingMedia(p, (id) => id !== "here"), { videos: 1, sounds: 2, pictures: 1 });
   assert.deepEqual(missingMedia(p, () => false), { videos: 0, sounds: 0, pictures: 0 });
   assert.equal(JSON.stringify(p), before);
+});
+
+test("a copy of a scene goes on the end with everything it asks for, without its rating and takes", () => {
+  const p = mk({ scene_renders: { a: { media: { filename: "x.mp4" } } }, scene_variants: { a: [{ media: { filename: "x.mp4" } }] }, before_all: { first_frame: { a: "old" }, references: { r1: ["a"], r2: ["b"] } } });
+  Object.assign(p.scenes[0], { rating: "9", rated: { at: 3 }, references: ["r1"], guide_frames: [{ media: "g", at: 1, strength: 1 }] });
+  const sc = duplicateScene(p, "a");
+  assert.deepEqual([p.scenes.map((s) => s.text), sc.rating, sc.rated, sc.references, sc.source], [["A", "B", "A"], "", {}, ["r1"], { type: "empty" }]);
+  assert.ok(sc.id !== "a" && !(sc.id in p.scene_renders) && !(sc.id in p.scene_variants));
+  assert.deepEqual(p.before_all, { first_frame: { a: "old", [sc.id]: "old" }, references: { r1: ["a", sc.id], r2: ["b"] } });
+  sc.guide_frames[0].at = 5;
+  assert.equal(p.scenes[0].guide_frames[0].at, 1);
+  assert.equal(duplicateScene(p, "nobody"), null);
 });
