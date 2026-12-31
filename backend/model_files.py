@@ -6,6 +6,7 @@ used where it lies (soft migration). Files are named by their sha256, which is
 computed once and remembered by size and modification time in FunUI's own folder.
 """
 
+import logging
 import os
 import threading
 import time
@@ -15,6 +16,8 @@ from typing import Dict, Iterable, List, Optional, Tuple
 
 from . import weights
 
+log = logging.getLogger(__name__)
+
 # the backend folder names and the kind of file FunUI expects in each.
 COMFY_FOLDERS = {
     "checkpoints": "checkpoint", "diffusion_models": "denoiser", "unet": "denoiser",
@@ -23,6 +26,7 @@ COMFY_FOLDERS = {
 }
 SUFFIXES = (".safetensors", ".sft", ".gguf")
 TORCH_ARCHIVES = (".pt",)        # SparkStreamer's adapter: read only with weights_only, listed for the Streaming module (a LoRA picker never takes it)
+SETTLED = 60                 # seconds without a change after which a file counts as downloaded
 MAX_FILES = 20000            # a folder list pointing at a whole disk must not make every scan endless
 GUESSES = ("~/ComfyUI", "~/comfy/ComfyUI", "~/Documents/ComfyUI", "/workspace/ComfyUI", "/opt/ComfyUI", "/ComfyUI")
 
@@ -79,8 +83,7 @@ def extra_paths(install: Path) -> List[Tuple[Path, str]]:
         import yaml
         config = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     except Exception:
-        import logging
-        logging.getLogger(__name__).warning("%s could not be read, so its model folders are not listed", path)
+        log.warning("%s could not be read, so its model folders are not listed", path)
         return out
     if not isinstance(config, dict):
         return out
@@ -115,6 +118,16 @@ def _unchanged(f: ModelFile) -> bool:
     return False
 
 
+def _is_model(path: Path, kind: str) -> bool:
+    """Whether a file without an ending holds a model's weights, by its header."""
+    from . import gguf_weights
+    try:
+        weights.header(path)
+        return kind == "denoiser" or not gguf_weights.is_gguf(path)
+    except weights.WeightsError:
+        return False
+
+
 def _called(f: ModelFile, name: str, folders: int = 6) -> List[str]:
     """The name alone, then with one folder more each time."""
     out, parts = [name], list(f.path.parent.parts)
@@ -131,6 +144,7 @@ class Library:
         self.hash_cache.parent.mkdir(parents=True, exist_ok=True)
         self.comfy = comfy_installs(comfy, guess_comfy)
         self.files: Dict[Path, ModelFile] = {}
+        self._told = set()                          # files the Log already named as not offered, by path, size and time
         self._lock = threading.Lock()
 
     def folders(self) -> List[Tuple[Path, str, str]]:
@@ -167,6 +181,8 @@ class Library:
                         if kind not in ("lora", "spark_adapter"):
                             continue
                         file_kind = "spark_adapter"       # a .pt in the loras or spark folder is an adapter of that kind, never a LoRA
+                    elif "." not in name.split("?")[0]:
+                        pass                             # no ending, as wget names a download from Civitai: its content decides, below
                     elif not low.endswith(SUFFIXES) or (low.endswith(".gguf") and kind != "denoiser"):
                         continue                         # a .gguf is read for the denoiser only
                     path = Path(root) / name
@@ -179,6 +195,8 @@ class Library:
                         continue
                     old = self.files.get(real)
                     same = old is not None and old.size == st.st_size and old.mtime_ns == st.st_mtime_ns
+                    if not same and not low.endswith(SUFFIXES + TORCH_ARCHIVES) and not _is_model(real, kind):
+                        continue
                     # shown under the name it has in the folder (a link keeps its own name)
                     found[real] = ModelFile(real, file_kind, source, st.st_size, old.sha256 if same else None,
                                             st.st_mtime_ns, name=path.name)
@@ -238,7 +256,27 @@ class Library:
                 continue
 
     def listing(self) -> List[dict]:
-        return [shown for _f, shown in self.named()]
+        named = self.named()
+        self._tell_hidden(named)
+        return [shown for _f, shown in named]
+
+    def _tell_hidden(self, named) -> None:
+        """Files no picker offers, in the Log once with the reason. One that is still growing is a download: nothing is said yet."""
+        from . import identify
+        unknown = []
+        for f, shown in named:
+            what = (f.path, f.size, f.mtime_ns)
+            if shown.get("fits") != [] or what in self._told or time.time() - f.mtime_ns / 1e9 < SETTLED:
+                continue
+            self._told.add(what)
+            broken = identify.broken(f.path)
+            if broken:
+                log.warning("Not offered: %s", broken)
+            else:
+                unknown.append(f"{f.path.parent.name}/{f.path.name}")
+        if unknown:
+            more = f" and {len(unknown) - 10} more" if len(unknown) > 10 else ""
+            log.info("Not offered, their layers match no model FunUI knows for that folder: %s%s", ", ".join(unknown[:10]), more)
 
     def named(self) -> List[tuple]:
         """Every file under a name of its own. Different files of the same name all carry their folders, as many as tell them apart, so that a file added

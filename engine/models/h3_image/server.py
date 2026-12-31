@@ -32,8 +32,8 @@ WORKING_PER_TOKEN = 192 << 10
 
 
 def load_image_denoiser(path, dtype=torch.float32):
-    sd = weights.mapped(path, packed=True)
-    _, meta = weights.header(path)
+    tensors, meta = weights.header(path)
+    sd = weights.mapped(path, dit.key_prefix_of(tensors), packed=True)
     cfg = dit.config_from_state_dict(gguf_weights.logical_view(sd), meta)
     if cfg is None or cfg.pop("image_model") != "minimax_h3_image":
         raise ValueError(f"{Path(path).name} is not a MiniMax H3-Image denoiser.")

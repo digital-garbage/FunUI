@@ -1045,6 +1045,12 @@ def dropped_blocks(metadata) -> list:
         return []
 
 
+def key_prefix_of(names) -> str:
+    """What stands in front of the denoiser's tensor names: nothing, or what ComfyUI and some merge tools put there when they save."""
+    from backend.gguf_weights import STRIP
+    return next((p for p in STRIP if p + "video_patch_proj.weight" in names), "")
+
+
 def config_from_state_dict(state_dict, metadata=None, key_prefix=""):
     """Constructor kwargs from a state dict (tensors or plain shape tuples) and the safetensors metadata.
 

@@ -43,6 +43,24 @@ def _ltx(names: set, kind: str) -> List[str]:
     return [f"ltx:{part}" for part in out]
 
 
+def _h3(tensors: Dict[str, dict], meta) -> List[str]:
+    from engine.models.h3 import dit
+    prefix = dit.key_prefix_of(tensors)
+    cfg = dit.config_from_state_dict(_meta_state({k: v for k, v in tensors.items() if k.startswith(prefix)}), meta, prefix)
+    image = cfg.get("image_model") if cfg else None
+    return {"minimax_h3": ["h3:denoiser"], "minimax_h3_image": ["h3_image:denoiser"]}.get(image, [])
+
+
+def broken(path: Path) -> str:
+    """What is wrong with the file itself, "" when it is whole."""
+    from . import weights
+    try:
+        weights.header(path)
+    except weights.WeightsError as exc:
+        return str(exc)
+    return ""
+
+
 def fits(path: Path, kind: str) -> Optional[List[str]]:
     """["family:part", ...] this file can fill, [] when it is none of the known models' parts, None when it cannot be told."""
     from . import weights
@@ -52,7 +70,7 @@ def fits(path: Path, kind: str) -> Optional[List[str]]:
         if kind == "checkpoint":
             sd15 = ("model.diffusion_model.input_blocks.0.0.weight" in names and "first_stage_model.decoder.conv_in.weight" in names
                     and any(n.startswith("cond_stage_model.") for n in names))
-            return ["sd15:denoiser"] if sd15 else _ltx(names, "checkpoint")
+            return ["sd15:denoiser"] if sd15 else _ltx(names, "checkpoint") or _h3(tensors, meta)
         if kind == "corrector":
             return ["h3:corrector"] if "h3_corrector" in (meta or {}) else []
         if kind == "text_encoder":
@@ -76,10 +94,9 @@ def fits(path: Path, kind: str) -> Optional[List[str]]:
             ltx = _ltx(names, kind)
             if ltx:
                 return ltx
-            from engine.models.h3 import dit
-            cfg = dit.config_from_state_dict(_meta_state(tensors), meta)
-            image = cfg.get("image_model") if cfg else None
-            return {"minimax_h3": ["h3:denoiser"], "minimax_h3_image": ["h3_image:denoiser"]}.get(image, [])
+            return _h3(tensors, meta)
+    except weights.NotAModel:
+        return []
     except weights.UnfinishedFile as exc:              # still downloading, or a broken copy: offered once it is whole
         log.info("%s", exc)
         return []

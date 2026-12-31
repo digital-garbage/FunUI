@@ -169,3 +169,24 @@ def test_layers_unpack_once_where_the_card_has_the_room_and_stay_packed_where_it
     assert part.bytes == server.finished_bytes(net)
     with memory.use("h3.dit") as module:
         assert isinstance(module.blocks[0].attn.qkv_proj, Int8RotLinear)
+
+
+@pytest.mark.parametrize("prefix", ["", "model.diffusion_model.", "diffusion_model."])
+def test_an_int8_h3_file_is_recognized_and_loaded_whatever_stands_in_front_of_its_names(tmp_path, prefix):
+    from safetensors.torch import save_file
+    from backend import identify
+    from engine.models.h3 import dit, server
+    from engine.models.h3.tests.test_training_step import TINY
+    state = {k: torch.rand(v.shape) for k, v in dit.MiniMaxH3Model(**TINY, dtype=torch.float32).state_dict().items()}
+    layer = "blocks.0.attn.qkv_proj"
+    rows = state[layer + ".weight"].shape[0]
+    state[layer + ".weight"] = torch.randint(-9, 9, state[layer + ".weight"].shape, dtype=torch.int8)
+    state[layer + ".weight_scale"] = torch.ones(rows, 1)
+    state[layer + ".comfy_quant"] = torch.tensor(list(json.dumps({"format": "int8_tensorwise"}).encode()), dtype=torch.uint8)
+    path = tmp_path / "diffusion_models" / "merged.safetensors"
+    path.parent.mkdir()
+    save_file({**{prefix + k: v for k, v in state.items()}, **({"first_stage_model.x": torch.zeros(1)} if prefix else {})}, str(path))
+    assert identify.fits(path, "denoiser") == identify.fits(path, "checkpoint") == ["h3:denoiser"]
+    net = server.load_denoiser(path)
+    assert torch.equal(net.condition_proj.weight, state["condition_proj.weight"])
+    assert type(net.blocks[0].attn.qkv_proj).__name__ != "Linear"

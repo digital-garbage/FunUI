@@ -62,8 +62,8 @@ def _cast_and_load(model, sd, keep_stored=()):
 
 
 def load_denoiser(path, dtype=torch.float32):
-    sd = weights.mapped(path, packed=True)
-    _, meta = weights.header(path)
+    tensors, meta = weights.header(path)
+    sd = weights.mapped(path, dit.key_prefix_of(tensors), packed=True)
     for key in [k for k in sd if k.endswith(".comfy_attention.config")]:        # a merge made in the backend carries each block's attention setting for the backend's own attention; the model here has no such tensor
         del sd[key]
     cfg = dit.config_from_state_dict(gguf_weights.logical_view(sd), meta)

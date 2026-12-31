@@ -33,6 +33,10 @@ class WeightsError(ValueError):
     """A model file FunUI will not use, with the reason."""
 
 
+class NotAModel(WeightsError):
+    """A web page or an error message under a model file's name, which is what a download that needs a login leaves behind."""
+
+
 class UnfinishedFile(WeightsError):
     """A file that ends before its own header says it does."""
 
@@ -53,6 +57,8 @@ def header(path) -> Tuple[Dict[str, dict], Dict[str, str]]:
                 raise UnfinishedFile(f"{path.name} is too short to be a safetensors file.")
             (size,) = struct.unpack("<Q", raw)
             if size <= 0 or size > MAX_HEADER:
+                if raw.lstrip()[:1] in (b"<", b"{"):
+                    raise NotAModel(f"{path.name} is a web page or an error message, not a model. Its download probably needed a login.")
                 raise WeightsError(f"{path.name} does not have a readable safetensors header.")
             body = f.read(size)
         if len(body) < size:

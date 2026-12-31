@@ -1,5 +1,6 @@
 import hashlib
 import json
+import os
 
 import pytest
 
@@ -338,3 +339,41 @@ def test_pieces_of_a_run_that_ended_with_the_server_go_at_the_next_start(tmp_pat
     server = build(tmp_path, guess_comfy=False, device="cpu")
     assert not server.assets.has(lost) and all(server.assets.has(sha) for sha in done.results["video_parts"])
     assert not list(assets.unfinished.iterdir())
+
+
+def test_a_file_no_picker_offers_is_named_in_the_log_once_with_the_reason(tmp_path, caplog):
+    caplog.set_level("INFO")
+    folder = tmp_path / "models" / "diffusion_models"
+    _safetensors(folder / "strange.safetensors", 64)
+    whole = (folder / "strange.safetensors").read_bytes()
+    (folder / "cut.safetensors").write_bytes(whole[:-10])
+    (folder / "empty.safetensors").write_bytes(b"")
+    (folder / "login.safetensors").write_bytes(b'{"error":"Unauthorized","message":"log in to download"}')
+    for f in folder.iterdir():
+        os.utime(f, (1, 1))
+    (folder / "growing.safetensors").write_bytes(whole[:-10])
+    lib = Library(tmp_path / "models", tmp_path / "state", guess_comfy=False)
+    lib.scan()
+    assert all(f["fits"] == [] for f in lib.listing())
+    text = caplog.text
+    assert "cut.safetensors is cut short" in text and "empty.safetensors is too short" in text and "login.safetensors is a web page" in text
+    assert "match no model FunUI knows for that folder: diffusion_models/strange.safetensors" in text and "Not offered: growing" not in text
+    caplog.clear()
+    lib.scan()
+    lib.listing()
+    assert "Not offered" not in caplog.text
+
+
+def test_a_download_saved_without_its_ending_is_found_by_its_content(tmp_path):
+    folder = tmp_path / "models" / "loras"
+    _safetensors(folder / "x.safetensors", 4)
+    whole = (folder / "x.safetensors").read_bytes()
+    (folder / "x.safetensors").unlink()
+    (folder / "12345?type=Model&format=SafeTensor").write_bytes(whole)
+    (folder / "678").write_bytes(whole + b"")
+    (folder / "README").write_text("about these files")
+    (folder / "x.safetensors.part").write_bytes(whole)
+    (folder / "login").write_bytes(b"<!DOCTYPE html><html></html>")
+    lib = Library(tmp_path / "models", tmp_path / "state", guess_comfy=False)
+    for _again in range(2):
+        assert sorted(f.name for f in lib.scan()) == ["12345?type=Model&format=SafeTensor", "678"]
