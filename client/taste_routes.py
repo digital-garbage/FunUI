@@ -48,13 +48,6 @@ def register(table, base: str) -> None:
             return bad(str(exc))
         return web.json_response(out)
 
-    @table.post(base + "/generation")
-    async def _generation(req):
-        """A Generate is starting: captures still waiting for a rating are forgotten, except the run it just queued."""
-        body = await req.json() if req.can_read_body else {}
-        keep = body.get("prompt_id") if isinstance(body, dict) and isinstance(body.get("prompt_id"), str) else None
-        return web.json_response({"dropped": await asyncio.to_thread(store.new_generation, keep)})
-
     @table.delete(base + "/keys/{name}")
     async def _delete(req):
         name = req.match_info["name"]

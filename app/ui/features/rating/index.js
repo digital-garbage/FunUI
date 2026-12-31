@@ -1,4 +1,4 @@
-// "Scene N · Rate…": say how a render turned out. FunUI's taste learns from it on the next Generate.
+// "Scene N · Rate…": say how a render turned out. The rating is saved and learned from at once; the next Generate uses it.
 import { composer as c } from "../../composer/composer.js";
 import { inPlace } from "../../shell/place.js";
 import { ownRuns } from "../../shell/chatkit.js";
@@ -67,6 +67,7 @@ export default {
       if (!t) return;
       // What was rated and when: the prompt that made the render (the scene's text, for a render that did not keep it); when, for a run of dislikes.
       p.edit((pr) => { const s = t.held(pr); if (s) { s.rating = value; s.rated = nameOf(value) ? { text: t.render.text ?? t.root.text ?? "", at: Date.now() } : {}; } return s; });
+      p.flush?.();              // on disk now, not at the next autosave: a restart right after must not lose it
       const taste = tasteOf(value);
       if (!t.render.promptId || taste === null) return;      // no run to pair it with, or a word that teaches nothing: it stays a label
       const body = taste === "clear" ? { rating: null, axis: null } : taste;
@@ -130,7 +131,7 @@ export default {
       } });
       const issues = faultsOf(t.rating);
       const now = issues && Object.keys(issues).length > 1 ? `${Object.keys(issues).length} issues` : nameOf(t.rating);
-      const button = c.button.sm({ icon: now ? undefined : "star", label: now ? `★ ${now.split(" - ")[0]}` : "Rate scene…", minChars: 12, tone: now ? "neutral" : "ghost", title: `${now ? `Rated: ${now}. ` : ""}Rate this video: features that learn from ratings use it on the next generation`,
+      const button = c.button.sm({ icon: now ? undefined : "star", label: now ? `★ ${now.split(" - ")[0]}` : "Rate scene…", minChars: 12, tone: now ? "neutral" : "ghost", title: `${now ? `Rated: ${now}. ` : ""}Rate this video, now or later. The rating is saved and learned from right away`,
         onClick: async () => {
           const items = [
             ...CHOICES.map((o) => ({ id: o.value, label: o.label, hint: o.hint })),

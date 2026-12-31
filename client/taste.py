@@ -4,15 +4,14 @@ Ported from v5 (modules/system/taste/store.py) to the client, with numpy instead
 with the projects, not on a rented server, so they survive a new rental. Layout:
 `<state>/taste/<key>/<kind>.npz` holds the rated rows (`meta`: their JSON, `r<i>.<name>`: what each run
 captured); `<kind>.pending.npz` holds the latest run's capture and `<kind>.<job id>.pending.npz` the
-earlier runs' of the SAME Generate. Files load with allow_pickle off, so an imported key runs no code.
+earlier runs'. Files load with allow_pickle off, so an imported key runs no code.
 A key is a folder, so deleting one is one folder and a kind is one file.
 
-A capture waits for a rating until the next Generate starts (`new_generation`), then is forgotten:
-nothing is learned from a clip nobody rated. A Generate can be several runs (one per scene that
-starts its own run), so every run of the latest Generate waits, each TAGGED with the ComfyUI prompt
-id it came from -- rating a clip whose capture was dropped is refused and said, never paired with
-the wrong run. Changing your mind on a clip already recorded updates its row instead of adding a
-second one.
+A rating is written and learned from the moment it is given. Until then the capture waits on disk, through
+later Generates and restarts of the app, and only the oldest go (MAX_PENDING, MAX_PENDING_BYTES): nothing is
+learned from a clip nobody rated. Each is TAGGED with the run it came from -- rating a clip whose capture was
+dropped is refused and said, never paired with the wrong run. Changing your mind on a clip already recorded
+updates its row instead of adding a second one.
 
 A run is named by its job id (v5: the ComfyUI prompt id); the API keeps the name `prompt_id`.
 """
@@ -259,25 +258,30 @@ def _write_latest(state):
     os.replace(tmp, _latest_path())
 
 
-MAX_PENDING = 64          # earlier runs of one Generate kept waiting, per kind
+MAX_PENDING = 64          # earlier runs kept waiting for a rating, per kind
+MAX_PENDING_BYTES = 1 << 30          # and what they may take on disk together, per kind
+MAX_RUNS = 512            # runs whose kinds are remembered
 _PID = re.compile(r"\A[A-Za-z0-9_-]{1,80}\Z")      # a prompt id names a file: only plain ones may
 
 
 def _pending_path(key, kind, prompt_id=None):
-    """The latest run's waiting capture (no id), or an earlier run's of the same Generate."""
+    """The latest run's waiting capture (no id), or an earlier run's."""
     return _dir(key) / (f"{kind}.pending.npz" if prompt_id is None else f"{kind}.{prompt_id}.pending.npz")
 
 
 def _prune_aside(key, kind):
-    aside = sorted(_dir(key).glob(f"{kind}.*.pending.npz"), key=lambda p: p.stat().st_mtime_ns)
-    for old in aside[:-MAX_PENDING]:
-        old.unlink(missing_ok=True)
+    aside = sorted(((p, p.stat()) for p in _dir(key).glob(f"{kind}.*.pending.npz")), key=lambda one: one[1].st_mtime_ns, reverse=True)
+    held = 0
+    for n, (path, stat) in enumerate(aside):
+        held += stat.st_size
+        if n >= MAX_PENDING or held > MAX_PENDING_BYTES:
+            path.unlink(missing_ok=True)
 
 
 def capture(key, kind, rows, prompt_id=None, keep=MAX_ROWS, only=None, mixed=False):
-    """This run's capture for `kind`, waiting for a rating until the next Generate starts.
+    """This run's capture for `kind`, waiting for a rating.
 
-    The previous run's capture of the same Generate is kept aside, not overwritten. Kept in the
+    The previous run's capture is kept aside, not overwritten. Kept in the
     dtype given: a banked latent stays half precision. `keep` caps how many rated rows this kind
     holds, oldest dropped first. `only="liked"`: a kind that learns from liked clips alone does not
     bank a disliked one (it could only push the liked ones out under `keep`). `mixed`: its rows are
@@ -302,38 +306,7 @@ def capture(key, kind, rows, prompt_id=None, keep=MAX_ROWS, only=None, mixed=Fal
         kinds = runs.setdefault(prompt_id, {}).setdefault(key, [])
         if kind not in kinds:
             kinds.append(kind)
-        _write_latest({"key": key, "prompt_id": prompt_id, "runs": runs, "forgot": state.get("forgot", [])})
-
-
-def _held_by(path, prompt_id):
-    """Whether a waiting capture is `prompt_id`'s. An earlier run's carries its id in the name; only the latest
-    (`<kind>.pending.npz`) is opened, and one that cannot be read is nobody's (it must not stop the rest going)."""
-    if path.name.count(".") > 2:
-        return path.name.split(".")[1] == prompt_id
-    try:
-        return (_read(path, None) or {}).get("prompt_id") == prompt_id
-    except Exception:  # noqa: BLE001
-        return False
-
-
-def new_generation(keep=None):
-    """A Generate is starting: every capture still waiting for a rating is forgotten, but `keep`'s (the run this
-    Generate already queued, which may have captured before this call). -> how many were dropped."""
-    with _LOCK:
-        dropped = 0
-        for key in keys():
-            for path in _dir(key).glob("*.pending.npz"):
-                if keep is not None and _held_by(path, keep):
-                    continue
-                path.unlink(missing_ok=True)
-                dropped += 1
-        state = _read_latest()
-        if state:
-            runs = state.get("runs", {})
-            # remembered so a late rating can say this was why, and only then
-            forgot = [*state.get("forgot", []), *(p for p in runs if p != keep)][-256:]
-            _write_latest({"key": state.get("key"), "runs": {p: v for p, v in runs.items() if p == keep}, "forgot": forgot})
-    return dropped
+        _write_latest({"key": key, "prompt_id": prompt_id, "runs": dict(list(runs.items())[-MAX_RUNS:])})
 
 
 def _read_latest():
@@ -352,7 +325,7 @@ def blind(rows, to):
 
 
 def _restore_pending(key, kind, prompt_id, rows, keep, only=None, mixed=False):
-    """A cleared rating puts the capture back to waiting (until the next Generate), so the clip can be
+    """A cleared rating puts the capture back to waiting, so the clip can be
     rated again. The latest slot if it is free or already this run's, else aside under the prompt id."""
     latest = _pending_path(key, kind)
     held = _open(latest, None)
@@ -404,8 +377,8 @@ def _marks(faults, marks):
 def rate(prompt_id, rating, axis=None, faults=None, marks=None):
     """-> {"recorded": [kinds], "updated": [kinds], "why": str|None}.
 
-    `rating` None clears: the row is removed, nothing is learned from that clip -- and while its
-    Generate is still the latest, the capture waits again so it can be rated again.
+    `rating` None clears: the row is removed, nothing is learned from that clip, and the
+    capture waits again so it can be rated again.
     A dislike may include either a legacy axis or a map of aspect-specific faults.
     A replacement vote clears any earlier details. Marked words and regions stay while the
     vote still names what they belong to, until `marks` says to clear them.
@@ -481,11 +454,8 @@ def rate(prompt_id, rating, axis=None, faults=None, marks=None):
         if not entry:
             if frozen and all(k in frozen for k in keys()):      # an older clip no key remembers: with every key frozen, nothing may learn from it anywhere
                 out["frozen"] = sorted(frozen)
-            out["reason"] = "forgotten" if prompt_id in state.get("forgot", []) else "nothing"   # a label the app can act on; `why` is for people
-            out["why"] = ("a new Generate started before this clip was rated, and unrated clips are forgotten then"
-                          if out["reason"] == "forgotten" else
-                          "this run captured nothing: no learning feature acted on it, or the run reused an "
-                          "earlier result instead of sampling again")
+            out["why"] = ("nothing is kept of how this clip was made: no learning feature acted on it, the run reused an "
+                          "earlier result instead of sampling again, or it is from too long ago")
             if out.get("frozen"):
                 out["why"] = "learning is frozen: the rating is kept, but nothing learns from it"
             return out
@@ -538,8 +508,8 @@ def rate(prompt_id, rating, axis=None, faults=None, marks=None):
         elif out.get("frozen") and not out["recorded"]:
             out["why"] = "learning is frozen for this key: the rating is kept, but nothing learns from it"
         elif not out["recorded"] and not out.get("skipped"):
-            out["why"] = ("this clip's capture was not kept (more runs waited than are kept, or it was "
-                          "cleared); nothing was learned")
+            out["why"] = ("too many newer clips were made since, or what was learned was deleted; "
+                          "nothing was learned from this one")
     return out
 
 

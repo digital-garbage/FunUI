@@ -62,16 +62,14 @@ test("a queue the backend refuses is said in the refusal's own words, not thrown
   assert.match(document.body.textContent, /node 7 refused the graph/);
 });
 
-test("a batch of takes runs the unit N times, keeps every render as a take, and starts one taste generation for all of them", async () => {
-  let queued = 0, fresh = 0, n = 0;
+test("a batch of takes runs the unit N times, and keeps every render as a take", async () => {
+  let queued = 0, n = 0;
   const { app, doc } = rig("idle", { generate: async () => { queued += 1; return true; }, waitForTerminal: () => Object.assign(Promise.resolve("done"), { cancel() {} }) });
-  app.api.newTasteGeneration = () => { fresh += 1; return Promise.resolve({}); };
   const g = app.generate;
   Object.defineProperty(g.run.state, "images", { get: () => [{ filename: `t${++n}.mp4` }] });
   g.run.state.promptId = "p";
   await app.runner.units(["a"], 3);
   assert.equal(queued, 3);
-  assert.equal(fresh, 1, "all takes stay pending for a rating");
   assert.deepEqual(doc.scene_variants.a.map((t) => t.media.filename), ["t1.mp4", "t2.mp4", "t3.mp4"]);
   assert.equal(doc.scene_renders.a.media.filename, "t3.mp4");
 });

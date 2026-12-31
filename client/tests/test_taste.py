@@ -40,22 +40,62 @@ def test_every_run_of_one_generate_waits_for_its_own_rating():
     assert [float(r["rows"]["25"][0]) for r in rows] == [2.0, 1.0, 3.0]    # each row holds ITS run's capture
 
 
-def test_a_new_generate_forgets_what_nobody_rated():
+def test_an_unrated_clip_can_be_rated_after_later_generates_and_a_restart():
+    for i in range(1, 6):
+        store.capture("fox", "reins", {25: _v(i)}, prompt_id=f"p{i}")
+    store._loaded.clear()                                                  # a new process: only what is on disk is there
+    assert store.rate("p2", "liked")["recorded"] == ["reins"]
+    assert store.rate("p5", "disliked")["recorded"] == ["reins"]
+    store.capture("fox", "reins", {25: _v(6)}, prompt_id="p6")
+    assert store.rate("p1", "liked")["recorded"] == ["reins"]
+    store._loaded.clear()
+    rows = {r["prompt_id"]: float(r["rows"]["25"][0]) for r in store.load("fox", "reins")["rows"]}
+    assert rows == {"p2": 2.0, "p5": 5.0, "p1": 1.0}                       # each with its own run's capture
+
+
+def test_what_waits_is_bounded_in_number_and_size_and_the_oldest_go(monkeypatch):
+    waiting = lambda: len(list((store.ROOT / "fox").glob("*.pending.npz")))
+    monkeypatch.setattr(store, "MAX_PENDING", 3)
+    for i in range(6):
+        store.capture("fox", "reins", {25: _v(i)}, prompt_id=f"p{i}")
+    assert waiting() == 4                                                  # the latest and three before it
+    out = store.rate("p0", "liked")
+    assert out["recorded"] == [] and "too many newer clips" in out["why"]
+    assert store.rate("p2", "liked")["recorded"] == ["reins"]
+    monkeypatch.setattr(store, "MAX_PENDING_BYTES", 1)
+    store.capture("fox", "reins", {25: _v(7)}, prompt_id="p7")
+    assert waiting() == 1 and store.rate("p7", "liked")["recorded"] == ["reins"]
+    monkeypatch.setattr(store, "MAX_RUNS", 2)
+    store.capture("fox", "reins", {25: _v(8)}, prompt_id="p8")
+    assert list(store._read_latest()["runs"]) == ["p7", "p8"]
+
+
+def test_the_app_learns_from_a_rating_while_no_backend_is_connected(tmp_path):
+    import asyncio
+    from aiohttp import web
+    from aiohttp.test_utils import TestClient, TestServer
+    from client import taste_routes
+
     store.capture("fox", "reins", {25: _v(1)}, prompt_id="p1")
     store.capture("fox", "reins", {25: _v(2)}, prompt_id="p2")
-    assert store.new_generation() == 2
-    out = store.rate("p1", "liked")
-    assert out["recorded"] == [] and "new Generate" in out["why"]
-    assert store.rate("p2", "liked")["recorded"] == []
-    assert not list((store.ROOT / "fox").glob("*.pending.npz"))
-    store.capture("fox", "reins", {25: _v(3)}, prompt_id="p3")           # the next Generate's runs still work
-    assert store.rate("p3", "liked")["recorded"] == ["reins"]
+
+    async def go():
+        table, app = web.RouteTableDef(), web.Application()
+        taste_routes.register(table, "")
+        app.add_routes(table)
+        async with TestClient(TestServer(app)) as c:
+            for rating in ("liked", "liked", "disliked"):
+                assert (await c.post("/api/m/taste/rate", json={"prompt_id": "p1", "rating": rating})).status == 200
+                store._loaded.clear()
+                assert sum(store.counts("fox", "reins")) == 1              # there at once, and once
+    asyncio.run(go())
+    assert store.counts("fox", "reins") == (0, 1)
 
 
-def test_rated_rows_survive_a_new_generate():
+def test_a_rating_can_be_changed_after_newer_clips():
     store.capture("fox", "reins", {25: _v(1)}, prompt_id="p1")
     store.rate("p1", "liked")
-    store.new_generation()
+    store.capture("fox", "reins", {25: _v(2)}, prompt_id="p2")
     assert store.counts("fox", "reins") == (1, 0)
     assert store.rate("p1", "disliked")["updated"] == ["reins"]            # changing your mind still works
 
@@ -149,7 +189,7 @@ def test_the_learners_read_through_the_blind_view():
     assert [r["reward"] for r in h.rows("k")] == [-1.0, -1.0]
 
 
-def test_a_cleared_rating_can_be_given_again_while_its_generate_is_the_latest():
+def test_a_cleared_rating_can_be_given_again():
     store.capture("fox", "reins", {25: _v(1)}, prompt_id="p1")
     store.rate("p1", "liked")
     store.rate("p1", None)                                  # "I take it back"
@@ -157,9 +197,8 @@ def test_a_cleared_rating_can_be_given_again_while_its_generate_is_the_latest():
     out = store.rate("p1", "disliked")
     assert out["recorded"] == ["reins"] and store.counts("fox", "reins") == (0, 1)
     store.rate("p1", None)
-    store.new_generation()                                  # the next Generate: nothing waits any more
-    out = store.rate("p1", "liked")
-    assert out["recorded"] == [] and out["why"]
+    store.capture("fox", "reins", {25: _v(2)}, prompt_id="p2")
+    assert store.rate("p1", "liked")["recorded"] == ["reins"] and store.counts("fox", "reins") == (1, 0)
 
 
 def test_a_cleared_rating_beside_a_newer_run_goes_aside_not_over_it():
@@ -175,17 +214,7 @@ def test_a_cleared_rating_beside_a_newer_run_goes_aside_not_over_it():
 
 def test_a_rating_says_why_when_nothing_was_kept_for_the_clip():
     out = store.rate("never-captured", "liked")
-    assert out["recorded"] == [] and "captured nothing" in out["why"]
-    assert "new Generate" not in out["why"]          # nothing started since: blaming one would be false
-
-
-def test_a_clip_that_captured_nothing_is_not_blamed_on_a_later_generate():
-    store.capture("k", "vel", {"a": np.zeros(2, np.float32)}, prompt_id="p1")
-    store.new_generation()
-    store.capture("k", "vel", {"a": np.zeros(2, np.float32)}, prompt_id="p2")   # p2 ran and kept p1's forgetting on record
-    first, third = store.rate("p1", "liked"), store.rate("p3", "liked")
-    assert "new Generate" in first["why"] and first["reason"] == "forgotten"
-    assert "captured nothing" in third["why"] and third["reason"] == "nothing"
+    assert out["recorded"] == [] and "no learning feature acted on it" in out["why"]
 
 
 def test_deleting_a_key_leaves_other_keys_runs_ratable_and_one_run_can_wait_under_two_keys():
@@ -274,22 +303,6 @@ def test_a_kind_of_mixed_sizes_exports_and_imports(tmp_path):
     store.export_key("bear", tmp_path / "b.zip")
     with pytest.raises(ValueError):
         store.import_key("cub", tmp_path / "b.zip")
-
-
-def test_a_new_generate_spares_the_run_it_already_queued():
-    """The 'new Generate' call goes out after its first run is queued; a short run may have captured first."""
-    store.capture("k", "vel", {"a": np.zeros(2, np.float32)}, prompt_id="old")
-    store.capture("k", "vel", {"a": np.zeros(2, np.float32)}, prompt_id="mine")
-    store.new_generation(keep="mine")
-    assert store.rate("mine", "liked")["recorded"] == ["vel"]
-    assert store.rate("old", "liked")["reason"] == "forgotten"
-
-
-def test_an_unreadable_waiting_capture_does_not_stop_a_new_generate_forgetting_the_rest():
-    store.capture("k", "vel", {"a": np.zeros(2, np.float32)}, prompt_id="old")
-    store._pending_path("k", "vel").write_bytes(b"not a tensor file")
-    assert store.new_generation(keep="mine") >= 1
-    assert not store._pending_path("k", "vel").exists()
 
 
 def test_a_frozen_key_keeps_what_it_learned_and_ignores_new_ratings():
