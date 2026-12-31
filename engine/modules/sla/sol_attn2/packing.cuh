@@ -42,19 +42,14 @@ __device__ __forceinline__ uint32_t encode8(const float *x, float scale) {
     return v;
 }
 
+// FunUI: worked out from the bits instead of with cvt.rn.f16x2.e2m1x2. ptxas 12.8 reads the upper two bytes of v from the wrong
+// register there, so half of the values came back as zeros.
 __device__ __forceinline__ void decode8(uint32_t v, float *out) {
-    uint32_t h[4];
-    asm("{ .reg .b8 a,b,c,d;"
-        " mov.b32 {a,b,c,d},%4;"
-        " cvt.rn.f16x2.e2m1x2 %0,a;"
-        " cvt.rn.f16x2.e2m1x2 %1,b;"
-        " cvt.rn.f16x2.e2m1x2 %2,c;"
-        " cvt.rn.f16x2.e2m1x2 %3,d; }"
-        : "=r"(h[0]),"=r"(h[1]),"=r"(h[2]),"=r"(h[3]) : "r"(v));
 #pragma unroll
-    for (int i=0;i<4;++i) {
-        float2 f=__half22float2(*reinterpret_cast<__half2*>(&h[i]));
-        out[2*i]=f.x; out[2*i+1]=f.y;
+    for (int i=0;i<8;++i) {
+        const uint32_t c=v>>(4*i), m=c&7u;
+        const uint32_t size=m<2u ? m*0x3f000000u : (m+252u)<<22;          // 0, 0.5, then 1, 1.5, 2, 3, 4, 6
+        out[i]=__uint_as_float(size | ((c&8u)<<28));
     }
 }
 

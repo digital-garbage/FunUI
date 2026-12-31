@@ -8,6 +8,8 @@ Generation" (arXiv:2612.45446).
 
 Changed here:
 * the anonymous namespace of prep.cu has a name, so that its kernels can be found in the compiled file;
+* packing.cuh, decode8(): reads the 4-bit numbers from their bits, because ptxas 12.8 compiles the original to code that reads the
+  wrong register;
 * core.cu, approximate(): the base of the 4-bit weights is the best block average itself instead of 64 times it, and it moves up with later
   groups. In rows that attend evenly the weights of single tokens fell below the smallest scale and counted too much.
 core.cubin and prep.cubin are these sources compiled by build.py with NVIDIA's CUDA compiler 12.8.
