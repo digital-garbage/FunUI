@@ -1996,3 +1996,9 @@ def test_a_missing_lora_stops_the_run_only_when_it_would_be_read(strengths, off,
     if not blocks and not off:
         sent = answer["prompt"]["settings"]["lora"]
         assert sent["file_1"] == "" and sent["file_2"] == "e" * 64
+
+
+def test_a_saved_choice_that_was_removed_runs_as_the_one_that_took_its_place():
+    slots = lambda method: [{"id": "module.sla", "module": "sla", "inputs": {"enabled": True, "method": method, "tau": 1.1}}]
+    values, problems = stations.module_settings(slots("sol-attn2"), _every_module())
+    assert problems == [] and values["sla"]["method"] == "sol-attn" and values["sla"]["tau"] == 1.1

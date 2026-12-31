@@ -2,6 +2,3 @@
 # explicit declaration means a checkout with core.autocrlf=true can never treat
 # one as text and rewrite its bytes.
 *.woff2 binary
-
-# Compiled GPU kernels.
-*.cubin binary

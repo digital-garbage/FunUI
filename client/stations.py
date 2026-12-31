@@ -644,6 +644,11 @@ def switched_off(tree: dict, caps: dict) -> set:
     return ids - {i for i in keep if isinstance(i, str)}            # what this one run is about (a training preview's LoRA) is on, whatever is off
 
 
+def _current(value, spec):
+    """A saved choice that was removed since, as the one that took its place."""
+    return (spec.get("renamed_options") or {}).get(value, value) if isinstance(value, str) else value
+
+
 def module_settings(slots: List[dict], caps: dict) -> Tuple[Dict[str, dict], List[str]]:
     """What the stations and the menus hold, as the compiler's settings: file names become the files' sha256."""
     out, problems = {}, []
@@ -663,7 +668,7 @@ def module_settings(slots: List[dict], caps: dict) -> Tuple[Dict[str, dict], Lis
             if spec["type"] == "model":
                 values[key] = _file_setting(value, spec, caps, slot["id"], decl, slot.get("inputs") or {}, off, problems)
             else:
-                values[key] = value
+                values[key] = _current(value, spec)
         out[module_id] = values
     # The prompt menu saves its public id. Older projects can carry the
     # engine id as well, so the current editor value must win in either order.
@@ -682,7 +687,7 @@ def module_settings(slots: List[dict], caps: dict) -> Tuple[Dict[str, dict], Lis
             if spec["type"] == "model":
                 values[key] = _file_setting(value, spec, caps, "settings", decl, own, off, problems)
             else:
-                values[key] = value
+                values[key] = _current(value, spec)
         out[module_id] = values
     return out, problems
 
