@@ -168,3 +168,78 @@ def test_synthetic_preference_can_reverse_after_two_hundred_votes():
         scores.append(score)
         rows.append({"reward": 1 if score > 0 else -1, "rows": {policy.ROW: np.array([0., *plan, 0., 0., 0.])}})
     assert np.mean(scores[100:200]) > .55 and np.mean(scores[300:]) > .55
+
+
+def test_distinct_favorites():
+    def vote(sign, reward=1):
+        return {"rows": {policy.ROW: np.array([0., .35, .6, sign, 0., 0., 0., 0., 0.])}, "reward": reward}
+    history = [vote(1), vote(-1)] * 12
+    run = SimpleNamespace(settings=dict(ON, favorites=True), seed=0)
+    draws = []
+    for seed in range(32):
+        run.seed = seed
+        stats = {}
+        trial = policy.choose(run, [], history, stats=stats)[0]
+        assert stats["favorites"] == 2
+        assert trial == policy.choose(run, [], history)[0]
+        draws.append(trial[2])
+    assert min(draws) < -.9 and max(draws) > .9
+    policy.choose(run, [], history + [vote(-1, -1)] * 15, stats=stats)
+    assert stats["favorites"] == 1
+
+
+def test_wider_reading(bench, monkeypatch):
+    from dataclasses import replace
+    monkeypatch.setattr(tiny_h3, "TEXT", replace(tiny_h3.TEXT, num_hidden_layers=12))
+    plain, old, _, _ = send(bench, ON)
+    settings = dict(ON, wide_interpret=True)
+    made, data, pending, _ = send(bench, settings)
+    assert not same(plain, made)
+    np.testing.assert_array_equal(data[policy.ROW][:6], old[policy.ROW][:6])
+    assert data[policy.WIDE].shape == (9,) and np.linalg.norm(data[policy.WIDE][6:]) > 0
+    assert same(plain, send(bench, ON)[0])
+    learning.finish("wide", pending, {"captures": made.captures})
+    taste.rate("wide", "liked")
+    following = send(bench, settings)[0]
+    assert any("extra layers from 1 rating" in n for n in following.notes)
+
+
+@pytest.mark.parametrize("options", [{}, {"motion_continuity": False, "cache": "on"},
+                                     {"mode": "mix"}, {"continue_wording": True}, {"timed": "1: a bird flies"}])
+def test_evolving_stream(bench, options):
+    def stream(vary):
+        settings = dict(ON, evolve_chunks=vary, motion_taste=True)
+        request = bench.request({"attention_steering": settings, "streaming": {"enabled": True, **options}})
+        manifest, pending, _ = learning.prepare({**request, "taste": {"key": "fox"}})
+        made = bench.clip(manifest)
+        kept = {n: learning.decode_array(e) for n, e in made.captures["attention_steering"].items()}
+        return made, kept, pending
+
+    plain, base, _ = stream(False)
+    made, data, pending = stream(True)
+    assert any("2 chunks, 18 observations" in n for n in made.notes), [n for n in made.notes if "Steering" in n]
+    assert torch.equal(plain.latents[0], made.latents[0])
+    assert not torch.equal(plain.latents[-2], made.latents[-2])
+    assert not np.allclose(base[policy.ROW][3:6], data[policy.ROW][3:6])
+    assert not np.array_equal(base["motion_v1"], data["motion_v1"])
+    learning.finish("stream", pending, {"captures": made.captures})
+    taste.rate("stream", "liked")
+    assert any("interpretation from 1 rating," in n for n in stream(True)[0].notes)
+
+
+def test_wide_ratings_and_fixed_exploration():
+    from engine.modules.attention_steering.interpret_h3 import evolve, independent
+    run = SimpleNamespace(settings=dict(ON, wide_interpret=True, manual_exploration=True,
+                                        interpret_exploration=0.), seed=4)
+    row = np.array([0., .35, .6, 1., 0., 0., 0., 0., 0.])
+    for reward in (1, -1):
+        plan = {}
+        policy.choose(run, [], [{"reward": reward, "rows": {policy.ROW: row, policy.WIDE: row}}], plan=plan)
+        np.testing.assert_allclose(plan["wide_direction"], [reward, 0., 0.])
+    axis = torch.tensor([1., 0., 0.])
+    assert torch.equal(evolve(axis, 12, 0.), axis)
+    raw = torch.eye(6)[:, None, :]
+    raw[3:] += raw[:3]
+    torch.testing.assert_close(independent(raw)[:, 0], torch.eye(6))
+    raw[3:] = raw[:3]
+    assert not independent(raw)[3:].any()

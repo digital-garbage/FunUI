@@ -1,9 +1,10 @@
-"""Local preference over three changes in the encoder's reading. History stays on the client."""
+"""Local preference over changes in the encoder's reading. History stays on the client."""
 import numpy as np
 
 from .text_dials import READINGS
 
 ROW = "interpret_v1"
+WIDE = "interpret_wide_v1"
 DEFAULT = (.35, .60)
 HALF_LIVES = (150., 15.)
 # Each memory gets its own normalization so more old votes cannot drown out recent changes.
@@ -49,6 +50,30 @@ def preference(samples, signs, weights):
     balance = np.minimum(w @ (signs > 0), w @ (signs < 0))
     confidence = min(1., agreement / .5) * (SHARES @ (balance / (balance + 2)))
     return center, float(confidence)
+
+
+def favorites(samples, signs, weights):
+    """Find up to six distinct neighborhoods with repeated likes, discount nearby dislikes."""
+    axes = samples[:, 3:6]
+    left = signs > 0
+    mass = SHARES @ weights
+    result = []
+    while left.sum() >= 2 and len(result) < 6:
+        # Start with the strongest remaining example, then refine around its neighbors.
+        anchor = axes[np.argmax(mass * left)]
+        group = left & (axes @ anchor >= .7)
+        if not group.any():
+            break
+        left[group] = False
+        if group.sum() < 2:
+            continue
+        direction = unit(mass[group] @ axes[group])
+        support = mass[group].sum()
+        opposition = mass[(signs < 0) & (axes @ direction >= .7)].sum()
+        score = support * (support + 1) / (support + opposition + 1)
+        if support > opposition and all(direction @ d < .75 for d, _ in result):
+            result.append((direction, score))
+    return result
 
 
 def choose(run, local, rows, *, stats=None, plan=None):
@@ -104,6 +129,15 @@ def choose(run, local, rows, *, stats=None, plan=None):
         strength = float(np.clip(strength + exploration * rng.uniform(-.18, .18), .05, 2.))
     # The three axes point from earlier to final. With no evidence, sample
     # both signs equally. A manual zero needs a repeatable fallback across seeds.
+    if history and run.settings.get("favorites"):
+        modes = favorites(np.stack([x for _, x in history]), np.array(signs), weights)
+        if stats is not None:
+            stats["favorites"] = len(modes)
+        if len(modes) > 1:
+            scores = np.array([score for _, score in modes])
+            index = rng.choice(len(modes), p=scores / scores.sum()) if exploration else scores.argmax()
+            center, score = modes[index]
+            confidence = float(score / (score + 4))
     noise = unit(rng.standard_normal(3))
     if np.linalg.norm(center) < 1e-8:
         center = unit(rng.standard_normal(3)) if exploration else unit(np.array([1., -1., 1.]))
@@ -123,4 +157,25 @@ def choose(run, local, rows, *, stats=None, plan=None):
         result = motion_taste.select(trial, controls, history, nearby, unit(center), radius, rng)
         if stats is not None:
             stats["motion_taste"] = result
+    if plan is not None and run.settings.get("wide_interpret"):
+        extra, indices = [], []
+        for i, (row, _) in enumerate(history):
+            x = row["rows"].get(WIDE)
+            if (isinstance(x, np.ndarray) and x.shape == (9,) and x.dtype.kind == "f"
+                    and np.isfinite(x).all() and x[0] == mode and np.abs(x[3:]).max() <= 1.001
+                    and abs(np.linalg.norm(x[3:6]) - 1.) < .002):
+                extra.append(x.astype(float))
+                indices.append(i)
+        axis, certainty = np.zeros(3), 0.
+        if extra:
+            # Prefer combinations that worked near the chosen main direction.
+            match = np.stack([history[i][1][3:6] for i in indices]) @ trial[2:]
+            axis, certainty = preference(np.stack(extra), np.array(signs)[indices],
+                                         weights[:, indices] * (.15 + .85 * np.maximum(match, 0.)**2))
+        if np.linalg.norm(axis) < 1e-8:
+            axis = rng.standard_normal(3) if exploration else np.array([1., 1., -1.])
+        offset = unit(axis) + 2 * exploration / (1 + 5 * certainty) * unit(rng.standard_normal(3))
+        plan["wide_direction"] = unit(offset if np.linalg.norm(offset) > 1e-8 else axis).tolist()
+        if stats is not None:
+            stats["wide_ratings"] = len(extra)
     return trial, len(history)

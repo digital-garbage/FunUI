@@ -1,14 +1,16 @@
-"""One positive reading, three depths, one change after H3's token refiner."""
+"""One positive reading, multiple depths, one change after H3's token refiner."""
 from contextlib import ExitStack, contextmanager
+
+import math
 
 import torch
 from torch.nn.functional import normalize
 
-from .interpretation import ROW, READINGS
+from .interpretation import ROW, WIDE, READINGS
 
 
 @contextmanager
-def collect(model, text):
+def collect(model, text, wide=False):
     """Take the tail of the last reading only. Pictures, template and first reading stay out."""
     depths = {}
     with ExitStack() as stack:
@@ -22,7 +24,8 @@ def collect(model, text):
                 return save
 
             if n:
-                for index, fraction in enumerate((.2, .6, .9)):
+                fractions = (.2, .6, .9) + ((.4, .75, .96) if wide else ())
+                for index, fraction in enumerate(fractions):
                     layer = layers[int(len(layers) * fraction)]
                     stack.callback(layer.register_forward_pre_hook(take(index)).remove)
         yield depths
@@ -37,6 +40,29 @@ def change(words, basis, direction, strength):
     tangent = axis - (axis * along).sum(-1, keepdim=True) * along
     new = size * normalize(along + strength * normalize(tangent, dim=-1), dim=-1)
     return torch.where(torch.isfinite(new).all(-1, keepdim=True), new, old).to(words)
+
+
+def independent(basis):
+    """Keep the original axes intact. Remove their span from the extra directions per token."""
+    frame = []
+    for vector in basis:
+        for axis in frame:
+            vector = vector - (vector * axis).sum(-1, keepdim=True) * axis
+        size = vector.norm(dim=-1, keepdim=True)
+        frame.append(torch.where(size > 1e-4, vector / size.clamp_min(1e-4), 0.))
+    return torch.cat((basis[:3], torch.stack(frame[3:])))
+
+
+def evolve(axis, index, exploration):
+    """Smooth bounded turns around the initial choice. Never accumulate a random walk."""
+    if not index or not exploration:
+        return axis
+    side = torch.roll(axis, 1) - torch.roll(axis, -1)
+    if side.norm() < 1e-5:
+        side = axis.new_tensor([1., -1., 0.])
+    side = normalize(side, dim=0)
+    turn = math.sin(index * .83) * side + (1 - math.cos(index * .83)) * torch.linalg.cross(axis, side)
+    return normalize(axis + .55 * exploration * turn, dim=0)
 
 
 def attach(run, plan):
@@ -56,27 +82,63 @@ def attach(run, plan):
         return None
     net, state = run.model.denoiser, run.hooks.state
     mode = READINGS.index(getattr(run.model, "reading", "once"))
-    basis = initial = None
-    observations = {}
-    changed = None
-    count = stop - start
+    wide = run.learned.get("wide_direction") if run.settings.get("wide_interpret") else None
+    if wide is not None and (not isinstance(wide, list) or len(wide) != 3
+                             or not all(isinstance(v, (float, int)) for v in wide)
+                             or not .999 <= sum(v*v for v in wide) <= 1.001):
+        raise ValueError("Invalid wide interpretation direction")
+    axes = torch.tensor(plan[2:] + (wide or []), device="cpu", dtype=torch.float32).view(-1, 3)
+    vary = run.settings.get("evolve_chunks")
+    main_read = [values["prompt"], depths, None]
+    basis = initial = changed = current = None
+    observations, draws = {}, {}
+    pending, totals = {}, {}
+    chunks = seen = 0
+
+    def encode_read(encode, text):
+        with collect(run.model, text, bool(wide)) as extra:
+            cond = encode(text)
+        return cond, [cond.embeds, extra, None]
+
+    values["encode_read"] = encode_read
 
     def interpret(words, main):
-        nonlocal basis, initial, changed
+        nonlocal basis, initial, changed, current, start, stop
         initial = None
-        if not main or values.get("prompt_dropped") or not values.get("own_prompt", True) or words.shape[1] < stop:
+        reading = main_read if values.get("own_prompt", True) else values.get("chunk_read")
+        if not main or values.get("prompt_dropped") or reading is None:
             return words
+        prompt, taps, basis = reading
+        stop = prompt.shape[1]
+        if words.shape[1] < stop or (basis is None and not taps):
+            return words
+        count = basis.shape[1] if basis is not None else min(stop - 1, taps[0].shape[0])
+        if count <= 0:
+            return words
+        start = stop - count
         if basis is None:
-            # Use the same projection as H3, subtracting the projected zero
-            # to remove its bias. No additional reader or denoiser pass.
-            final = normalize(values["prompt"][0, start:stop].to(words.device).float(), dim=-1)
-            delta = torch.cat([final - normalize(depths[i][-count:].to(final), dim=-1) for i in range(3)])
-            depths.clear()
+            final = normalize(prompt[0, start:stop].to(words.device).float(), dim=-1)
+            n = 6 if wide and len(taps) == 6 else 3
+            delta = torch.cat([final - normalize(taps[i][-count:].to(final), dim=-1) for i in range(n)])
+            taps.clear()
             projected = net.condition_proj(torch.cat([delta, torch.zeros_like(delta[:1])]).to(words)).float()
-            basis = normalize((projected[:-1] - projected[-1]).view(3, count, -1), dim=-1)
+            basis = normalize((projected[:-1] - projected[-1]).view(n, count, -1), dim=-1)
+            if n == 6:
+                basis = independent(basis)
+                if not bool(basis[3:].any()):
+                    basis = basis[:3].clone()
+            reading[2] = basis
+        index = values.get("reading_index", 0) if vary else 0
+        key = index, len(basis), basis.device
+        if key not in draws:
+            draws.clear()
+            draw = torch.stack([evolve(axis, index, exploration) for axis in axes[:len(basis)//3]])
+            draws[key] = draw, draw.flatten().to(basis)
+        draw, direction = draws[key]
         old = words[0, start:stop]
-        initial = change(old, basis, basis.new_tensor(plan[2:]), strength)
-        if changed is None:
+        initial = change(old, basis, direction, strength)
+        if not state.probing and not state.reading and changed is None:
+            current = draw
             changed = (initial != old).any()
         result = words.clone()
         result[0, start:stop] = initial
@@ -90,6 +152,29 @@ def attach(run, plan):
         shift = normalize(out[start:stop].float() - initial.to(out.device).float(), dim=-1)
         observations[key] = (basis.to(out.device) * shift).sum(-1).mean(-1)
 
+    def commit():
+        nonlocal chunks, seen, changed, current
+        if pending:
+            chunks += 1
+            seen += len(observations)
+            for name, data in pending.items():
+                totals[name] = totals.get(name, 0.) + data
+        pending.clear()
+        observations.clear()
+        changed = current = None
+
+    def save():
+        for name, data in totals.items():
+            mean = data / chunks
+            run.capture(name, torch.cat((axes.new_tensor([mode, strength, exploration]),
+                                         normalize(mean[:3], dim=0), mean[3:])))
+        if chunks:
+            run.note(f"Steering applied, interpretation measured across {chunks} chunks, "
+                     f"{seen} observations, one clip" + (", varying direction" if vary and exploration and chunks > 1 else ""))
+
+    values["commit_read"] = commit
+    values["save_read"] = save
+
     def finish():
         if not observations or not bool(changed):
             run.note("Learned interpretation skipped: no matching prompt changes")
@@ -97,7 +182,11 @@ def attach(run, plan):
         response = torch.stack([x.to(basis.device) for x in observations.values()]).mean(0).cpu()
         if not torch.isfinite(response).all():
             return False
-        run.capture(ROW, torch.cat([torch.tensor([mode, *plan], dtype=torch.float32, device="cpu"), response]))
+        for name, axis, shift in zip((ROW, WIDE), current, response.view(-1, 3)):
+            if "stream_chunk" in values:
+                pending[name] = torch.cat((axis, shift))
+            else:
+                run.capture(name, torch.cat((axes.new_tensor([mode, strength, exploration]), axis, shift)))
         count = run.learned.get("interpretation_ratings")
         history = f" from {count} rating{'s' if count != 1 else ''}" if isinstance(count, int) and count >= 0 else ""
         line = f"Learned interpretation{history}, strength {strength:.3f}, exploration {exploration:.3f}, {len(observations)} observations"
@@ -106,6 +195,13 @@ def attach(run, plan):
             confidence, radius = stats.get("confidence"), stats.get("radius")
             if isinstance(confidence, (int, float)) and 0 <= confidence <= 1 and isinstance(radius, (int, float)) and 0 <= radius <= 2:
                 line += f", direction confidence {confidence:.2f}, random weight {radius:.2f}"
+            if "favorites" in stats:
+                line += f", {int(stats['favorites'])} favorite directions"
+            if len(basis) == 6:
+                votes = int(stats.get("wide_ratings", 0))
+                line += f", extra layers from {votes} rating{'s' if votes != 1 else ''}"
+            elif wide:
+                line += ", extra layers unavailable"
             motion = stats.get("motion_taste")
             if isinstance(motion, str) and motion.replace(" + ", "").replace(" ", "").isalnum() and len(motion) <= 32:
                 line += f", motion taste {motion}"

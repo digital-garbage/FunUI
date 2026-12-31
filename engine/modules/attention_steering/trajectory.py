@@ -4,19 +4,19 @@ import torch
 BLOCKS = (10, 25, 40, 43, 45, 48)
 
 
-def sites(layout, device):
+def sites(layout, device, prefix=0):
     signature = getattr(layout, "signature", None)
     if not signature or len(signature) != 5:
         return None
     _, frames, h, w, _ = signature
     h, w = h // 2, w // 2  # H3 packs each 2x2 latent patch into one video row
     span = next(((a, b) for a, b, kind in layout.segments if kind == "video"), None)
-    if not span or frames < 2 or min(h, w) < 3 or span[1] - span[0] != frames*h*w:
+    if not span or frames - prefix < 2 or min(h, w) < 3 or span[1] - span[0] != frames*h*w:
         return None
     # Four adjacent-frame pairs, 6x6 interior points and their 3x3 search windows.
     def axis(last, n):
         return torch.linspace(0, last, n, device=device).round().long()
-    t, y, x = torch.meshgrid(axis(frames-2, 4), axis(h-3, 6)+1, axis(w-3, 6)+1, indexing="ij")
+    t, y, x = torch.meshgrid(axis(frames-prefix-2, 4)+prefix, axis(h-3, 6)+1, axis(w-3, 6)+1, indexing="ij")
     center = span[0] + (t*h+y)*w+x
     offsets = torch.cartesian_prod(torch.arange(-1, 2, device=device), torch.arange(-1, 2, device=device))
     window = center[..., None] + h*w + offsets[:, 0]*w + offsets[:, 1]

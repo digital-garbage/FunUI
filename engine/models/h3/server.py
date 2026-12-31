@@ -1144,7 +1144,7 @@ def _run(manifest, ctx) -> dict:
         if (steering.get("enabled") and steering.get("interpret") and not steering.get("force")
                 and ((manifest.get("learned") or {}).get("attention_steering") or {}).get("interpretation")):
             from engine.modules.attention_steering.interpret_h3 import collect
-            capture = collect(model, spoken)
+            capture = collect(model, spoken, steering.get("wide_interpret"))
         with capture as depths:
             cond = model.encode(spoken, precision, images=images_in, **({"ref_items": ref_items} if ref_items else {}))
     _say(ctx, f"prompt encoded in {time.perf_counter() - began:.1f} s: {moved:.1f} s to bring the text model to the card, "

@@ -212,11 +212,13 @@ def run(env: Env) -> dict:
     if mix is not None:
         cache = None
     timed = list(cfg.get("timed") or [])
-    conds, used = {}, set()
+    conds, used, readings = {}, set(), {}
 
     lead = bool(cfg.get("continue_wording", False)) and env.encode is not None and mix is None      # Mix Forcing reads one plain prompt per chunk
 
     def cond_of(i):
+        env.sample_values["reading_index"] = i
+        env.sample_values.pop("chunk_read", None)
         cond = chunk_cond(i)
         own = cond is env.cond and not env.sample_values.get("prompt_dropped")
         env.sample_values["chunk_prompt"] = None if own else getattr(cond, "embeds", None)
@@ -232,13 +234,22 @@ def run(env: Env) -> dict:
             if env.encode is None or (k < 0 and not key[1]):
                 return env.cond
             text = timed[k][1] if k >= 0 else env.prompt
-            conds[key] = env.encode((CONTINUES if key[1] else "") + text)
+            phrase = (CONTINUES if key[1] else "") + text
+            read = env.sample_values.get("encode_read")
+            if read:
+                # Timed prompts advance monotonically. Release the previous projected layers.
+                readings.clear()
+                conds[key], readings[key] = read(env.encode, phrase)
+            else:
+                conds[key] = env.encode(phrase)
             extend = env.sample_values.get("with_ideas")         # what a module added to the job's prompt belongs to every chunk
             if extend is not None:
                 embeds, tags = extend(text, conds[key].embeds, conds[key].token_tags)
                 conds[key] = conds[key]._replace(embeds=embeds, token_tags=tags)
             if k >= 0:
                 ctx.note("Streaming", f"from {timed[k][0]:g} s the prompt is: {timed[k][1][:80]}")
+        if key in readings:
+            env.sample_values["chunk_read"] = readings[key]
         return conds[key]
     commits = []
     phase = {"steps": 0.0, "decode": 0.0, "sound": 0.0, "send": 0.0}       # seconds per part of the loop, for the end note
@@ -394,6 +405,8 @@ def run(env: Env) -> dict:
                     if i == 0 and post.get("encode"):
                         video.encode_as(post["encode"], lambda text: ctx.note("Save", text))                # the encoder, codec and quality the save settings ask for, part by part
                 video.add(frames, S.wav_bytes(heard[-1], rate) if hasattr(ctx, "partial") else b"")    # encoded beside the next chunk's steps, with its own sound
+                if commit_read := env.sample_values.get("commit_read"):
+                    commit_read()
                 if torch.cuda.is_available():
                     torch.cuda.empty_cache()                       # the next chunk may be another size: no fragments held between chunks
             except Cancelled:
@@ -409,6 +422,8 @@ def run(env: Env) -> dict:
                 pushed += 1
         if not done or (stopped and not video.frames):               # nothing finished, or the opening cut took all of it so far
             raise Cancelled()
+        if save_read := env.sample_values.get("save_read"):
+            save_read()
         sound = torch.cat(heard, dim=-1)                              # every chunk's sound was decoded once, as it was made: no second pass over all of it
         wav = S.wav_bytes(sound, rate)
         ctx.save(wav, "audio/wav")                                   # kept even if the video cannot be written

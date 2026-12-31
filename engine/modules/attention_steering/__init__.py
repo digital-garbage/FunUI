@@ -72,6 +72,15 @@ SETTINGS = {
     "motion_taste": {"type": "bool", "default": False, "label": "Motion taste", "trait": "h3_blocks",
                      "hint": "With exploration on, tries variations from the first liked clip with measurable motion. Uses predictions when they work across prompts.",
                      "when": {"enabled": True, "force": False, "interpret": True}},
+    "favorites": {"type": "bool", "default": False, "label": "Keep several favorites", "trait": "h3_blocks",
+                     "hint": "Choose among recurring liked directions. Rejections reduce the chance of revisiting a direction.",
+                     "when": {"enabled": True, "force": False, "interpret": True}},
+    "wide_interpret": {"type": "bool", "default": False, "label": "Explore more encoder layers", "trait": "h3_blocks",
+                     "hint": "Try three additional changes in the reading and learn their directions from ratings.",
+                     "when": {"enabled": True, "force": False, "interpret": True}},
+    "evolve_chunks": {"type": "bool", "default": False, "label": "Vary interpretation during Streaming", "trait": "h3_blocks",
+                     "hint": "Gently vary the selected direction over successive chunks. Zero exploration holds it fixed.",
+                     "when": {"enabled": True, "force": False, "interpret": True}},
 }
 
 # Both directions can vary independently. Include single-control trials too.

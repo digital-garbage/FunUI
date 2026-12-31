@@ -151,11 +151,13 @@ def sample(run):
             seen.add(bi)
             checkpoints = (0, state.steps // 2, state.steps - 1)
             snapshot = not reported and state.steps >= 3 and state.step in checkpoints
-            if snapshot and bi in trajectory.BLOCKS and (state.step, bi) not in motion:
+            streaming = interpretation and "stream_chunk" in values
+            measure = snapshot or (streaming and state.steps >= 3 and state.step in checkpoints)
+            if measure and not getattr(state, "reading", False) and bi in trajectory.BLOCKS and (state.step, bi) not in motion:
                 layout = info.get("layout")
                 key = (state.step, v.device)
                 if key not in grids:
-                    grids[key] = trajectory.sites(layout, v.device)
+                    grids[key] = trajectory.sites(layout, v.device, values["stream_chunk"][1] if streaming else 0)
                 motion[state.step, bi] = trajectory.measure(v, grids[key])
             if 10 <= bi <= 45:
                 steps.add(state.step)
@@ -217,9 +219,53 @@ def sample(run):
                 run.note(f"Steering skipped, it stopped with an error: the rest of this clip runs without it and it is not learned from ({failed})")
         return call(q, k, v, info)
 
+    staged, completed = [], []
+
+    def capture_motion():
+        tracks = sum(x is not None for x in motion.values())
+        if tracks:
+            # Preserve depth and time labels. Zero confidence denotes an unavailable sample.
+            blank = torch.zeros_like(next(x for x in motion.values() if x is not None))
+            order = [(step, block) for step in (0, state.steps // 2, state.steps - 1) for block in trajectory.BLOCKS]
+            track = torch.stack([motion[key].cpu() if motion.get(key) is not None else blank.cpu() for key in order])
+            track = track.reshape(3, len(trajectory.BLOCKS), *blank.shape).cpu()
+            if torch.isfinite(track).all():
+                if "stream_chunk" in values and interpretation:
+                    staged[:] = [track]
+                else:
+                    run.capture("motion_v1", track)
+            else:
+                tracks = 0
+        return tracks
+
+    if interpretation:
+        commit_read, save_read = values["commit_read"], values["save_read"]
+
+        def commit():
+            commit_read()
+            completed.extend(staged)
+            staged.clear()
+            grids.clear()
+            motion.clear()
+
+        def save():
+            save_read()
+            if completed:
+                # Four chronological windows for the whole clip, preserving the legacy shape.
+                sequence = torch.cat(completed, dim=2)
+                pooled = sequence.reshape(3, len(trajectory.BLOCKS), 4, len(completed), -1).float().mean(3)
+                run.capture("motion_v1", pooled.half())
+
+        values.update(commit_read=commit, save_read=save)
+
     def report(i, x, denoised):
         nonlocal reported
-        if reported or failed is not None or i != state.steps - 1:
+        if failed is not None or i != state.steps - 1:
+            return
+        if reported:
+            if interpretation and "stream_chunk" in values and not state.reading and not state.probing:
+                if interpretation():
+                    capture_motion()
             return
         reported = True
         raised = sum(int(torch.stack([c for c in raised_rows if c.device == device]).sum())
@@ -259,17 +305,7 @@ def sample(run):
                 run.capture("paths_v1", paths)
             else:
                 observed = 0
-        tracks = sum(x is not None for x in motion.values())
-        if (changed or interpreted) and tracks:
-            # Preserve depth and time labels. Zero confidence denotes an unavailable sample.
-            blank = torch.zeros_like(next(x for x in motion.values() if x is not None))
-            order = [(step, block) for step in (0, state.steps // 2, state.steps - 1) for block in trajectory.BLOCKS]
-            track = torch.stack([motion[key].cpu() if motion.get(key) is not None else blank.cpu() for key in order])
-            track = track.reshape(3, len(trajectory.BLOCKS), *blank.shape).cpu()
-            if torch.isfinite(track).all():
-                run.capture("motion_v1", track)
-            else:
-                tracks = 0
+        tracks = capture_motion() if changed or interpreted else 0
         schedule = phases if state.steps >= 3 else PHASES[0]
         maximum = max(gains)*max(schedule)
         captured, eligible = values.get("semantic_coverage", (0, 0))
