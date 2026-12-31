@@ -239,7 +239,7 @@ def run(env: Env) -> dict:
             if read:
                 # Timed prompts advance monotonically. Release the previous projected layers.
                 readings.clear()
-                conds[key], readings[key] = read(env.encode, phrase)
+                conds[key], readings[key] = read(env.encode, phrase, len(phrase) - len(text))
             else:
                 conds[key] = env.encode(phrase)
             extend = env.sample_values.get("with_ideas")         # what a module added to the job's prompt belongs to every chunk

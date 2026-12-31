@@ -158,6 +158,8 @@ def choose(run, local, rows, *, stats=None, plan=None):
         if stats is not None:
             stats["motion_taste"] = result
     if plan is not None and run.settings.get("wide_interpret"):
+        # A different number of draws by Motion taste must not re-roll the extra axes.
+        rng = np.random.default_rng([int(getattr(run, "seed", 0) or 0) % (1 << 64), 6])
         extra, indices = [], []
         for i, (row, _) in enumerate(history):
             x = row["rows"].get(WIDE)
@@ -178,4 +180,7 @@ def choose(run, local, rows, *, stats=None, plan=None):
         plan["wide_direction"] = unit(offset if np.linalg.norm(offset) > 1e-8 else axis).tolist()
         if stats is not None:
             stats["wide_ratings"] = len(extra)
+    if plan is not None and run.settings.get("concepts"):
+        from . import concepts
+        plan["concepts"] = concepts.choose(run, history, signs, memories(relevance), exploration)
     return trial, len(history)

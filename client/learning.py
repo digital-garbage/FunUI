@@ -42,6 +42,7 @@ class PrepareRun:
     reading: str = "once"                                       # how Text reading has the prompt read in this run
 
     text_reading: dict = field(default_factory=dict)
+    timed_text: str = ""
 
     def note(self, text: str) -> None:
         self.notes.append(text)
@@ -139,6 +140,7 @@ def prepare(manifest: dict, titles: Optional[Dict[str, str]] = None) -> tuple:
     ideas_only = bool(ideas.get("enabled") and ideas.get("use") in ("only", "exaggerate")) and any(s.get("module") == "ideas" for s in out.get("plan") or [])
     text_reading = (out.get("settings") or {}).get("text_reading") or {}
     reading = str(text_reading.get("reading") or "once") if text_reading.get("enabled") else "once"
+    streaming = (out.get("settings") or {}).get("streaming") or {}
     for step in list(out.get("plan") or []):
         module_id = step.get("module")
         part = client_part(module_id)
@@ -147,6 +149,7 @@ def prepare(manifest: dict, titles: Optional[Dict[str, str]] = None) -> tuple:
         title = titles.get(module_id, module_id)
         run = PrepareRun(module_id, dict((out.get("settings") or {}).get(module_id) or {}), handle,
                          known_cond(pending["prompt"], family), prompt=pending["prompt"], family=family, size=dict(out.get("size") or {}), rewritten=rewritten, seed=out.get('seed'), ideas_only=ideas_only,
+                         timed_text=str(streaming.get("timed") or "") if streaming.get("enabled") else "",
                          reading=reading, text_reading=dict(text_reading) if text_reading.get("enabled") else {})
         try:
             got, capture = part.prepare(run)

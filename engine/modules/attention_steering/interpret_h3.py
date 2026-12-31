@@ -6,6 +6,7 @@ import math
 import torch
 from torch.nn.functional import normalize
 
+from . import concepts
 from .interpretation import ROW, WIDE, READINGS
 
 
@@ -35,7 +36,7 @@ def change(words, basis, direction, strength):
     """Rotate each row toward its sampled direction, preserving its original length."""
     old = words.float()
     size = old.norm(dim=-1, keepdim=True)
-    axis = (basis * direction[:, None, None]).sum(0)
+    axis = (basis * direction.reshape(len(basis), -1, 1)).sum(0)
     along = normalize(old, dim=-1)
     tangent = axis - (axis * along).sum(-1, keepdim=True) * along
     new = size * normalize(along + strength * normalize(tangent, dim=-1), dim=-1)
@@ -65,6 +66,21 @@ def evolve(axis, index, exploration):
     return normalize(axis + .55 * exploration * turn, dim=0)
 
 
+def specialize(draw, count, groups, plan):
+    """Apply a bounded offset to the shared three axes. Keep extra depths and strength intact."""
+    directions = draw.flatten()[:, None].expand(-1, count).clone()
+    shifts = {}
+    for key, indices in groups.items():
+        offset, trained = plan[str(key)]
+        delta = draw.new_tensor(offset)
+        if delta.shape != (3,) or not delta.norm() <= .851:
+            raise ValueError("Invalid word interpretation")
+        axis = normalize(draw[0] + delta, dim=0)
+        directions[:3, indices] = axis[:, None]
+        shifts[key] = (axis - draw[0], indices, trained)
+    return directions, shifts
+
+
 def attach(run, plan):
     values = run.values
     depths = values.pop("encoder_depths", None)
@@ -89,26 +105,38 @@ def attach(run, plan):
         raise ValueError("Invalid wide interpretation direction")
     axes = torch.tensor(plan[2:] + (wide or []), device="cpu", dtype=torch.float32).view(-1, 3)
     vary = run.settings.get("evolve_chunks")
-    main_read = [values["prompt"], depths, None]
+    word_plan = run.learned.get("concepts", {}) if run.settings.get("concepts") else {}
+    main_read = [values["prompt"], depths, None, {}]
+    if word_plan:
+        main_read[3] = concepts.locate(word_plan, values["spoken"], values["prompt_offsets"](),
+                                       values["text_tags"], start, stop)
+    applied, accumulated = {}, {}
+    different = None
     basis = initial = changed = current = None
     observations, draws = {}, {}
     pending, totals = {}, {}
     chunks = seen = 0
 
-    def encode_read(encode, text):
+    def encode_read(encode, text, skip):
         with collect(run.model, text, bool(wide)) as extra:
             cond = encode(text)
-        return cond, [cond.embeds, extra, None]
+        groups = {}
+        if word_plan and extra:
+            from engine.models.h3.placing import place
+            end = cond.embeds.shape[1]
+            groups = concepts.locate(word_plan, text, place(run.model.tokenizer, text, end, verify=True),
+                                     cond.token_tags, max(1, end-extra[0].shape[0]), end, skip)
+        return cond, [cond.embeds, extra, None, groups]
 
     values["encode_read"] = encode_read
 
     def interpret(words, main):
-        nonlocal basis, initial, changed, current, start, stop
+        nonlocal basis, initial, changed, current, start, stop, different, applied
         initial = None
         reading = main_read if values.get("own_prompt", True) else values.get("chunk_read")
         if not main or values.get("prompt_dropped") or reading is None:
             return words
-        prompt, taps, basis = reading
+        prompt, taps, basis, groups = reading
         stop = prompt.shape[1]
         if words.shape[1] < stop or (basis is None and not taps):
             return words
@@ -129,17 +157,22 @@ def attach(run, plan):
                     basis = basis[:3].clone()
             reading[2] = basis
         index = values.get("reading_index", 0) if vary else 0
-        key = index, len(basis), basis.device
+        key = values.get("reading_index", 0), len(basis), basis.device
         if key not in draws:
             draws.clear()
             draw = torch.stack([evolve(axis, index, exploration) for axis in axes[:len(basis)//3]])
-            draws[key] = draw, draw.flatten().to(basis)
-        draw, direction = draws[key]
+            direction, shifts = specialize(draw, count, groups, word_plan) if groups else (draw.flatten(), {})
+            draws[key] = draw, direction.to(basis), shifts
+        draw, direction, shifts = draws[key]
         old = words[0, start:stop]
         initial = change(old, basis, direction, strength)
         if not state.probing and not state.reading and changed is None:
             current = draw
             changed = (initial != old).any()
+            if shifts:
+                shared = change(old, basis, draw.flatten().to(basis), strength)
+                different = (initial != shared).any(-1) & (initial != old).any(-1)
+                applied = shifts
         result = words.clone()
         result[0, start:stop] = initial
         return result
@@ -152,30 +185,42 @@ def attach(run, plan):
         shift = normalize(out[start:stop].float() - initial.to(out.device).float(), dim=-1)
         observations[key] = (basis.to(out.device) * shift).sum(-1).mean(-1)
 
+    def capture_words():
+        if accumulated:
+            run.capture(concepts.KEYS, torch.tensor(list(accumulated), dtype=torch.long, device="cpu"))
+            run.capture(concepts.DELTAS, torch.stack([total/n for total, n, _ in accumulated.values()]))
+
     def commit():
-        nonlocal chunks, seen, changed, current
+        nonlocal chunks, seen, changed, current, different, applied
         if pending:
             chunks += 1
             seen += len(observations)
             for name, data in pending.items():
                 totals[name] = totals.get(name, 0.) + data
+            for key, (shift, _, trained) in applied.items():
+                total, n, _ = accumulated.get(key, (0., 0, False))
+                accumulated[key] = (total + shift, n + 1, trained)
+        applied, different = {}, None
         pending.clear()
         observations.clear()
         changed = current = None
 
     def save():
+        capture_words()
+        summary = f", {len(accumulated)} distinct words varied" if accumulated else ""
         for name, data in totals.items():
             mean = data / chunks
             run.capture(name, torch.cat((axes.new_tensor([mode, strength, exploration]),
                                          normalize(mean[:3], dim=0), mean[3:])))
         if chunks:
             run.note(f"Steering applied, interpretation measured across {chunks} chunks, "
-                     f"{seen} observations, one clip" + (", varying direction" if vary and exploration and chunks > 1 else ""))
+                     f"{seen} observations, one clip" + (", varying direction" if vary and exploration and chunks > 1 else "") + summary)
 
     values["commit_read"] = commit
     values["save_read"] = save
 
     def finish():
+        nonlocal applied
         if not observations or not bool(changed):
             run.note("Learned interpretation skipped: no matching prompt changes")
             return False
@@ -187,9 +232,18 @@ def attach(run, plan):
                 pending[name] = torch.cat((axis, shift))
             else:
                 run.capture(name, torch.cat((axes.new_tensor([mode, strength, exploration]), axis, shift)))
+        if different is not None:
+            mask = different.cpu().tolist()
+            applied = {k: v for k, v in applied.items() if any(mask[j] for j in v[1])}
+            if "stream_chunk" not in values:
+                accumulated.update({k: (v[0], 1, v[2]) for k, v in applied.items()})
+                capture_words()
         count = run.learned.get("interpretation_ratings")
         history = f" from {count} rating{'s' if count != 1 else ''}" if isinstance(count, int) and count >= 0 else ""
         line = f"Learned interpretation{history}, strength {strength:.3f}, exploration {exploration:.3f}, {len(observations)} observations"
+        if run.settings.get("concepts"):
+            guided = sum(bool(v[2]) for v in applied.values())
+            line += f", words varied {len(applied)} ({guided} guided by ratings)"
         stats = run.learned.get("interpretation_stats")
         if isinstance(stats, dict):
             confidence, radius = stats.get("confidence"), stats.get("radius")

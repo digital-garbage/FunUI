@@ -243,3 +243,83 @@ def test_wide_ratings_and_fixed_exploration():
     torch.testing.assert_close(independent(raw)[:, 0], torch.eye(6))
     raw[3:] = raw[:3]
     assert not independent(raw)[3:].any()
+
+
+def test_word_changes_reach_first_block_and_transfer(bench, monkeypatch):
+    from dataclasses import replace
+    from engine.modules.attention_steering import concepts
+    monkeypatch.setattr(tiny_h3, "TEXT", replace(tiny_h3.TEXT, num_hidden_layers=12))
+    bench.clip(bench.request({}))
+    model = bench.model()
+    calls = []
+    settings = dict(ON, wide_interpret=True, favorites=True, motion_taste=True)
+    with model.denoiser.blocks[0].register_forward_pre_hook(lambda m, args: calls.append(args[0].clone())):
+        plain = send(bench, settings)[0]
+        made, data, pending, _ = send(bench, dict(settings, concepts=True))
+    assert len(calls) == 8 and not same(plain, made)
+    assert len(data[concepts.KEYS]) >= 3
+    assert len(np.unique(data[concepts.DELTAS], axis=0)) >= 3
+    for before, after in zip(calls[:4], calls[4:]):
+        assert torch.equal(before[0], after[0])
+        assert (before != after).any(-1).sum() >= 3
+    learning.finish("first", pending, {"captures": made.captures})
+    taste.rate("first", "liked")
+    request = bench.request({"attention_steering": dict(settings, concepts=True, manual_exploration=True,
+                                                        interpret_exploration=0.)}, prompt="a fox near a lake")
+    manifest, _, _ = learning.prepare({**request, "taste": {"key": "fox"}})
+    assert list(manifest["learned"]["attention_steering"]["concepts"]) == [str(next(concepts.words("fox"))[0])]
+    assert any("words varied 1 (1 guided by ratings)" in n for n in bench.clip(manifest).notes)
+
+
+def test_word_stream(bench):
+    from engine.modules.attention_steering import concepts
+    settings = dict(ON, concepts=True, evolve_chunks=True, favorites=True, motion_taste=True)
+    request = bench.request({"attention_steering": settings, "streaming": {"enabled": True,
+                            "timed": "1: a bird flies", "continue_wording": True}})
+    manifest, _, _ = learning.prepare({**request, "taste": {"key": "fox"}})
+    made = bench.clip(manifest)
+    ids = learning.decode_array(made.captures["attention_steering"][concepts.KEYS])
+    assert len(ids) == len(set(ids))
+    assert {k for k, _ in concepts.words("fox bird")} <= set(ids)
+    assert any("18 observations, one clip, varying direction" in n for n in made.notes)
+
+
+def test_word_feedback_separates_opposite_directions():
+    from engine.modules.attention_steering import concepts
+    run = SimpleNamespace(prompt="camera turns", seed=0)
+    keys = np.array([k for k, _ in concepts.words(run.prompt)])
+    data = {concepts.KEYS: keys, concepts.DELTAS: np.array([[.5, 0., 0.], [-.5, 0., 0.]])}
+    for sign in (1, -1):
+        result = concepts.choose(run, [({"rows": data}, None)], [sign], policy.memories([1.]), 0.)
+        assert sign * result[str(keys[0])][0][0] > 0 > sign * result[str(keys[1])][0][0]
+    assert not concepts.choose(run, [], [], policy.memories([]), 0.)
+
+
+def test_combined_controls_reach_h3_independently(bench, monkeypatch):
+    from dataclasses import replace
+    from .test_motion_taste import records
+    monkeypatch.setattr(tiny_h3, "TEXT", replace(tiny_h3.TEXT, num_hidden_layers=12))
+    rows = records(8)
+    for row in rows:
+        row["reward"] = 1
+    monkeypatch.setattr(taste.Handle, "rows", lambda self, kind: rows)
+    settings = dict(ON, favorites=True, motion_taste=True, wide_interpret=True, concepts=True, evolve_chunks=True)
+    bench.clip(bench.request({}))
+    calls = []
+
+    def execute(options):
+        calls.clear()
+        request = bench.request({"attention_steering": options, "streaming": {"enabled": True}})
+        manifest, _, _ = learning.prepare(request)
+        with bench.model().denoiser.blocks[0].register_forward_pre_hook(lambda m, args: calls.append(args[0].clone())):
+            made = bench.clip(manifest)
+        return made, list(calls)
+
+    full, original = execute(settings)
+    assert any("2 favorite directions" in n and "motion taste example" in n for n in full.notes)
+    assert len(original) == 8
+    for control in ("favorites", "motion_taste", "wide_interpret", "concepts", "evolve_chunks"):
+        other, changed = execute(dict(settings, **{control: False}))
+        start = 4 if control == "evolve_chunks" else 0
+        assert all(not torch.equal(original[i], changed[i]) for i in range(start, 8)), control
+        assert not torch.equal(full.latents[start//2], other.latents[start//2]), control
