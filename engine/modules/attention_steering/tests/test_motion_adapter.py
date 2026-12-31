@@ -127,13 +127,13 @@ def test_explicit_prompt_and_correction_reduce_both_adapters(bench):
         manifest, pending, _ = learning.prepare({**request, "taste": {"key": "fox"}})
         return bench.clip(manifest), pending
     first, pending = generate(brief)
-    assert any("reader strength 100%" in s and "motion strength 100%" in s for s in first.notes)
+    assert any("100% for this prompt" in s and "motion strength 100%" in s for s in first.notes)
     learning.finish("short", pending, {"captures": first.captures})
     taste.rate("short", "disliked", faults={"adherence": "missing"}, marks={"words": "fox"})
     second, _ = generate(brief)
-    assert any("reader strength 65%" in s and "motion strength 65%" in s for s in second.notes)
+    assert any("65% for this prompt" in s and "motion strength 65%" in s for s in second.notes)
     detailed, _ = generate(long)
-    assert any("reader strength" in s and "reader strength 100%" not in s for s in detailed.notes)
+    assert any("reader strength" in s and "100% for this prompt" not in s for s in detailed.notes)
 
 
 def test_block_changes_beyond_input_only(bench, monkeypatch):
@@ -227,3 +227,90 @@ def test_motion_block_shards_match_single_device():
     assert model.cards.steps == 1
     for first, second in zip(full, split):
         torch.testing.assert_close(first, second, atol=1e-4, rtol=1e-4)
+
+
+@pytest.mark.parametrize("kind", ["codes", "scaled"])
+def test_a_quantized_input_layer_gives_the_blocks_the_same_change_as_a_plain_one(kind):
+    class Stored(torch.nn.Module):
+        def __init__(self, plain):
+            super().__init__()
+            self.bias = plain.bias
+            self.scale = plain.weight.detach().abs().amax() / 100
+            codes = (plain.weight.detach() / self.scale).round()
+            self.register_buffer("weight", codes.to(torch.int8 if kind == "codes" else torch.float8_e4m3fn))
+
+        def forward(self, x):
+            return torch.nn.functional.linear(x, self.weight.float() * self.scale, self.bias)
+
+    torch.manual_seed(5)
+    plain = torch.nn.Linear(32, 64)
+    stored = Stored(plain)
+    exact = torch.nn.Linear(32, 64)
+    exact.weight.data = stored.weight.float() * stored.scale
+    layout = SimpleNamespace(segments=[(0, 3, "text"), (3, 23, "video")])
+    results = []
+    for proj in (exact, stored):
+        motion = object.__new__(ma.Motion)
+        motion.run = SimpleNamespace(model=SimpleNamespace(denoiser=SimpleNamespace(video_patch_proj=proj)),
+                                     hooks=SimpleNamespace(state=SimpleNamespace(step=0)))
+        motion.gains, motion.hits, motion.skip = [.2] * ma.BLOCKS, {}, 4
+        motion.patches = torch.randn(20, 32, generator=torch.Generator().manual_seed(1)) * .1
+        hidden = torch.zeros(23, 64)
+        with torch.no_grad():
+            for i in range(4):
+                motion.block(i, hidden, layout)
+        results.append(hidden)
+    assert results[0][7:].abs().min() > 0 and not results[0][:7].any()
+    torch.testing.assert_close(results[0], results[1], atol=1e-5, rtol=1e-3)
+
+
+def rated(rewards, trials, faults=None, grade=None):
+    target = np.frombuffer(bytes.fromhex(adapter.scope({}, "once")), dtype=np.uint8)
+    rows = [{"prompt_id": str(i), "reward": r, "rows": {adapter.SCOPE: target, adapter.ROW: t}} for i, (r, t) in enumerate(zip(rewards, trials))]
+    for row in rows:
+        row.update({k: v for k, v in (("faults", faults), ("grade", grade)) if v})
+    return rows
+
+
+def test_reader_strength_follows_the_ratings():
+    identity = adapter.scope({}, "once")
+    trial = [np.full((8, 8), .2)] * 12
+
+    def level(*args, **kw):
+        return adapter.level(rated(*args, **kw), identity)
+
+    assert adapter.level([], identity) == .3
+    assert .3 < level([1] * 4, trial) < level([1] * 4, trial, grade="great") < level([1] * 4, trial, grade="exceptional") < 1
+    assert level([1] * 4, trial, grade="exceptional") > .7
+    missed = level([-1], trial, {"motion": "missing"})
+    assert missed == level([-1], trial, {"adherence": "missing"}) == .15 < level([-1], trial) < .3
+    assert level([-1] * 12, trial, {"motion": "wrong"}) == adapter.LEAST > 0
+    assert level([-1] * 5, trial, {"quality": "blurry"}) == .3
+    assert adapter.level(rated([-1], trial), adapter.scope({}, "twice")) == .3
+
+
+def test_reader_does_not_take_luck_for_taste():
+    identity = adapter.scope({}, "once")
+    rng = np.random.default_rng(4)
+    luck, real = [], []
+    goal = rng.normal(size=(8, 8))
+    for _ in range(20):
+        trials = [rng.choice([-1., 1.], size=(8, 8)) * .2 for _ in range(30)]
+        luck.append(adapter.trust(rated(rng.choice([-1, 1], 30), trials), identity))
+        real.append(adapter.trust(rated([1 if (t * goal).sum() > 0 else -1 for t in trials], trials), identity))
+    assert np.mean(luck) < .12 and np.mean(real) > 2 * np.mean(luck)
+    assert adapter.trust([], identity) == 0
+    assert adapter.trust(rated([1], trials), identity) < 1e-6
+
+
+def test_reader_change_shrinks_with_its_strength():
+    run = SimpleNamespace(values={"sampling_manifest": {"model": {"files": {}}}}, model=SimpleNamespace())
+    plan = dict(scope=adapter.scope({}, "once"), count=2, weights=np.full((8, 8), .24).tolist(), trial=(.3 * np.eye(8)).tolist())
+    words = torch.randn(20, 128, generator=torch.Generator().manual_seed(46))
+    size = {x: (adapter.Reader(run, dict(plan, level=x)).apply(words, False) - words).norm() for x in (.1, .5, 1.)}
+    assert abs(size[.1] / size[1.] - .1) < .01 and abs(size[.5] / size[1.] - .5) < .01
+    untrusted = adapter.Reader(run, dict(plan, trust=0., trial=np.zeros((8, 8)).tolist())).apply(words, False)
+    torch.testing.assert_close(untrusted, words)
+    for bad in (-.1, 1.1, float("nan")):
+        with pytest.raises(ValueError):
+            adapter.Reader(run, dict(plan, level=bad))

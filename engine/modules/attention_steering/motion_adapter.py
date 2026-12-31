@@ -280,13 +280,20 @@ class Motion:
             return
         width = hidden.shape[-1]
         lo, hi = width * (i % 4) // 4, width * (i % 4 + 1) // 4
-        weight = self.run.model.denoiser.video_patch_proj.weight[lo:hi].to(hidden.device, torch.float32)
+        proj = self.run.model.denoiser.video_patch_proj
+        # A quantized file may store this layer in codes or with a separate scale. Only the layer itself can read those.
+        plain = proj.weight.dtype in (torch.float32, torch.bfloat16, torch.float16) and proj.weight.shape[0] == width
+        weight = proj.weight[lo:hi].to(hidden.device, torch.float32) if plain else None
         changed = []
         for a in range(start, end, 8192):
             b = min(end, a+8192)
             part = hidden[a-offset:b-offset, lo:hi]
-            patches = self.patches[a-span[0]:b-span[0]].to(hidden.device)
-            delta = torch.nn.functional.linear(patches, weight)
+            patches = self.patches[a-span[0]:b-span[0]]
+            if plain:
+                delta = torch.nn.functional.linear(patches.to(hidden.device), weight)
+            else:
+                patches = patches.to(proj.weight.device)
+                delta = (proj(patches).float() - proj(torch.zeros_like(patches[:1])).float())[:, lo:hi].to(hidden.device)
             edited = torch.add(part.float(), delta, alpha=self.gains[i]).to(part)
             edited = torch.where(torch.isfinite(edited), edited, part)
             changed.append((part != edited).any())

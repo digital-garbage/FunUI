@@ -360,8 +360,11 @@ def test_reader_online_training(bench, tmp_path):
     trained = bench.clip(manifest)
     assert any("reader adapter" in n and "1 rated trial" in n for n in trained.notes)
     assert adapter.ROW not in trained.captures["attention_steering"]
-    del manifest["learned"]["attention_steering"]["reader_adapter"]
-    assert not same(trained, bench.clip(manifest))
+    learned = manifest["learned"]["attention_steering"].pop("reader_adapter")
+    without = bench.clip(manifest)
+    assert same(trained, without) and learned["trust"] < 1e-6             # one rating can be luck: it sets the strength, not yet the direction
+    manifest["learned"]["attention_steering"]["reader_adapter"] = dict(learned, trust=1.)
+    assert not same(bench.clip(manifest), without)
     path = tmp_path / "reader.zip"
     taste.export_key("fox", path)
     taste.import_key("copy", path)

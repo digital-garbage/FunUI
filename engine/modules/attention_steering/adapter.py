@@ -11,6 +11,8 @@ KIND = "h3_reader"
 ROW = "reader_trial_v1"
 SCOPE = "reader_scope_v1"
 RANK = 8
+LIKES = {"great": .65, "exceptional": 1.}
+START, LEAST = .3, .05           # share of the maximum strength before any rating, and the least it falls to: a rated clip must still differ for the next one to teach
 
 
 def freedom(text, missed=0):
@@ -27,27 +29,64 @@ def scope(files, reading):
     return hashlib.blake2b("|".join([reading, *parts]).encode(), digest_size=16).hexdigest()
 
 
+def matching(rows, identity):
+    target = np.frombuffer(bytes.fromhex(identity), dtype=np.uint8)
+    for row in rows:
+        trial = row["rows"].get(ROW)
+        if (row["reward"] and np.array_equal(row["rows"].get(SCOPE), target) and isinstance(trial, np.ndarray)
+                and trial.shape == (RANK, RANK) and trial.dtype.kind == "f"
+                and np.isfinite(trial).all() and np.abs(trial).max() <= 1.):
+            yield row, trial
+
+
+def lessons(rows, identity):
+    """(signed reward, trial) of each clip whose rating says something about the reading itself."""
+    for row, trial in matching(rows, identity):
+        if set(row.get("faults") or {}) not in ({"variability"}, {"adherence"}):
+            yield (LIKES.get(row.get("grade"), .25) if row["reward"] > 0 else -1.), trial
+
+
 def fit(rows, identity):
     """Replay makes changing or forgetting any rating reversible, including delayed ratings."""
-    target = np.frombuffer(bytes.fromhex(identity), dtype=np.uint8)
     weights = np.zeros((RANK, RANK))
     count = 0
-    for row in rows:
-        data = row["rows"]
-        trial = data.get(ROW)
-        if not (np.array_equal(data.get(SCOPE), target) and isinstance(trial, np.ndarray)
-                and trial.shape == weights.shape and trial.dtype.kind == "f"
-                and np.isfinite(trial).all() and np.abs(trial).max() <= 1.):
-            continue
-        if not row["reward"] or set(row.get("faults") or {}) in ({"variability"}, {"adherence"}):
-            continue
-        reward = {"great": .65, "exceptional": 1.}.get(row.get("grade"), .25) if row["reward"] > 0 else -1.
+    for reward, trial in lessons(rows, identity):
         # A small, bounded evolution strategy update. Do not reinforce the entire
         # inherited matrix each time an unrelated exploration gets a good score.
         weights = .985 * weights + .32 * reward * trial
         weights /= max(1., np.linalg.norm(weights) / 2.)
         count += 1
     return weights, count
+
+
+def trust(rows, identity):
+    """How much of what the ratings add up to is more than chance, 0 to 1.
+
+    Trials with random signs add up to something even when no rating had anything to do with
+    them. Only the part above that expected size counts as taste.
+    """
+    total, chance = np.zeros((RANK, RANK)), 0.
+    for reward, trial in lessons(rows, identity):
+        total = .985 * total + reward * trial
+        chance = .985 ** 2 * chance + reward ** 2 * float((trial ** 2).sum())
+    size = float((total ** 2).sum())
+    return max(0., 1. - chance / size) if size > 0 else 0.
+
+
+def level(rows, identity):
+    """The strength ratings have earned, as a share of the maximum. Low until clips are liked, cut at once when a request was missed."""
+    amount = START
+    for row, _ in matching(rows, identity):
+        faults = row.get("faults") or {}
+        if row["reward"] > 0:
+            amount += (1. - amount) * LIKES.get(row.get("grade"), .25) * .3
+        elif faults.get("adherence") or faults.get("motion") in ("missing", "wrong"):
+            amount *= .5
+        elif faults.get("motion"):
+            amount *= .75
+        elif not faults and not row.get("axis"):
+            amount *= .7                             # other complaints are about the picture or the variety, not about the reading
+    return float(np.clip(amount, LEAST, 1.))
 
 
 def recall_scale(rows, history, identity):
@@ -90,7 +129,8 @@ def prepare(run, exploration, history):
     recall = recall_scale(rows, history, identity)
     rng = np.random.default_rng([int(run.seed or 0) % (1 << 64), 8129])
     trial = rng.choice([-1., 1.], size=weights.shape) * (exploration / np.sqrt(RANK))
-    return dict(scope=identity, count=count, weights=weights.tolist(), trial=trial.tolist(), recall=recall)
+    return dict(scope=identity, count=count, weights=weights.tolist(), trial=trial.tolist(), recall=recall,
+                level=level(rows, identity), trust=trust(rows, identity))
 
 
 class Reader:
@@ -107,9 +147,9 @@ class Reader:
         if (any(t.shape != (RANK, RANK) or not torch.isfinite(t).all() for t in (weights, self.trial))
                 or weights.norm() > 2.001 or self.trial.abs().max() > .354):
             raise ValueError("Invalid reader adapter weights")
-        self.recall = float(plan.get("recall", 1.))
-        if not 0 <= self.recall <= 1:
-            raise ValueError("Invalid reader recall")
+        self.recall, self.level, self.trust = (float(plan.get(k, 1.)) for k in ("recall", "level", "trust"))
+        if not all(0 <= x <= 1 for x in (self.recall, self.level, self.trust)):
+            raise ValueError("Invalid reader strength")
         self.weights = weights
         self.learning = bool(self.trial.any())
         self.active = self.learning or bool(weights.any())
@@ -141,12 +181,12 @@ class Reader:
             return tangent / tangent.norm(dim=-1, keepdim=True).clamp_min(1.)
 
         # Separate budgets so a strong memory cannot consume the exploration allowance.
-        delta = self.recall * bounded(learned)
+        delta = self.recall * self.trust * bounded(learned)
         if self.learning:
             share = .5 if self.count else 1.
             delta = (1 - share) * delta + share * bounded(fresh)
         self.scale = self.run.values.get("adapter_scale", 1.)
-        delta = .05 * self.scale * delta
+        delta = .05 * self.scale * self.level * delta
         edited = (normalize(unit + delta, dim=-1) * x.norm(dim=-1, keepdim=True)).to(words)
         edited = torch.where(torch.isfinite(edited).all(-1, keepdim=True), edited, words)
         protected = self.run.values.get("adapter_protected")
@@ -161,7 +201,9 @@ class Reader:
         self.pending = None
         self.applied |= rows > 0
         label = "trial" if self.count == 1 else "trials"
-        return f", reader adapter {rows} rows changed, {self.count} rated {label}, reader strength {self.scale:.0%}, recall {self.recall:.0%}" + ("" if self.learning else " (fixed)")
+        return (f", reader adapter {rows} rows changed, {self.count} rated {label}, reader strength {self.scale * self.level:.0%} "
+                f"({self.level:.0%} from ratings, {self.scale:.0%} for this prompt), agreement between ratings {self.trust:.0%}, "
+                f"recall {self.recall:.0%}" + ("" if self.learning else " (fixed)"))
 
     def save(self):
         if self.applied and self.learning:
