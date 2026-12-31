@@ -138,6 +138,19 @@ def _mean_pool_torch(x, blk):
     return x.reshape(B, H, -1, blk, D).sum(dim=3) / counts      # the last, short block averages its real rows only
 
 
+def _with_best_references(qb, kb, refs, pinned, nk):
+    """`pinned` block ranges plus the best 15% of the blocks of each reference span, ranked by the average query."""
+    torch = _torch()
+    score = (_mean_pool_torch(qb, _CK_BLOCK).mean(dim=2, keepdim=True)
+             @ (_mean_pool_torch(kb, _CK_BLOCK) - kb.mean(dim=1, dtype=torch.float32)[:, :, None, :]).transpose(-1, -2))
+    score = score.mean(dim=(0, 1, 2))
+    pinned = list(pinned)
+    for a, b in minus(block_ranges(refs, _CK_BLOCK, nk), pinned):
+        best = torch.topk(score[a:b], max(1, round(_LIGHT_KEEP * (b - a)))).indices + a
+        pinned += [(i, i + 1) for i in best.tolist()]
+    return block_ranges([(a * _CK_BLOCK, b * _CK_BLOCK) for a, b in pinned], _CK_BLOCK, nk)
+
+
 def _ck_attention(state, cfg, qb, kb, vb, keep, refs, scale, topk_ratio):
     """comfy_kitchen's sol_attn: one 64-token key-block range (`sink_blocks`) is always exact. Attention
     does not care about key order, so when the protected blocks are not one run, K and V are put in an
@@ -155,13 +168,7 @@ def _ck_attention(state, cfg, qb, kb, vb, keep, refs, scale, topk_ratio):
     else:
         pinned = block_ranges(keep, _CK_BLOCK, nk)
         if light:       # one set for every query here: ranked by the average query, not each one (Triton does that)
-            score = (_mean_pool_torch(qb, _CK_BLOCK).mean(dim=2, keepdim=True)
-                     @ (_mean_pool_torch(kb, _CK_BLOCK) - kb.mean(dim=1, dtype=torch.float32)[:, :, None, :]).transpose(-1, -2))
-            score = score.mean(dim=(0, 1, 2))
-            for a, b in minus(block_ranges(refs, _CK_BLOCK, nk), pinned):
-                best = torch.topk(score[a:b], max(1, round(_LIGHT_KEEP * (b - a)))).indices + a
-                pinned += [(i, i + 1) for i in best.tolist()]
-            pinned = block_ranges([(a * _CK_BLOCK, b * _CK_BLOCK) for a, b in pinned], _CK_BLOCK, nk)
+            pinned = _with_best_references(qb, kb, refs, pinned, nk)
         if len(pinned) <= 1:
             idx, sink = None, list(pinned[0]) if pinned else [0, 0]
         else:
@@ -186,3 +193,53 @@ def _ck_attention(state, cfg, qb, kb, vb, keep, refs, scale, topk_ratio):
     return (out.to(qb.dtype) if cast else out), nk, sink[1] - sink[0]
 
 
+def _sol2_order(keep, more, tq, tk, device):
+    """The tokens in an order that has the blocks of `keep` first, those of `more` after them and the rest behind -> (key order, query
+    order, where each query went; all None when that is the order already), tokens of `keep`, tokens of both."""
+    torch = _torch()
+    nk = (tk + _CK_BLOCK - 1) // _CK_BLOCK
+    exact = block_ranges(keep, _CK_BLOCK, nk)
+    first = [i for a, b in exact for i in range(a, b)]
+    second = [i for a, b in minus(block_ranges(more, _CK_BLOCK, nk), exact) for i in range(a, b)]
+    size = lambda blocks: sum(min(tk, (i + 1) * _CK_BLOCK) - i * _CK_BLOCK for i in blocks)
+    pinned = first + second
+    if pinned == list(range(len(pinned))):
+        return (None, None, None), size(first), size(pinned)
+    taken = set(pinned)
+    with pause_malloc_graph():
+        keys = torch.cat([torch.arange(i * _CK_BLOCK, min(tk, (i + 1) * _CK_BLOCK)) for i in pinned + [i for i in range(nk) if i not in taken]])
+        queries = keys[keys < tq]              # keys a hook added behind the model's own have no query
+        return (keys.to(device), queries.to(device), torch.argsort(queries).to(device)), size(first), size(pinned)
+
+
+def _sol2_attention(state, cfg, qb, kb, vb, keep, refs, exact_refs=False):
+    """Sol-Attn2: what must stay exact (`keep`: the prompt and the sound) goes to the front of the sequence, because its kernel keeps
+    one range at the start. Those tokens also ask with normal attention, as in NVIDIA's own use of it on H3: the 4-bit kernel answers
+    for the picture only. -> (output, blocks, pinned, kept blocks as a tensor, blocks scored)."""
+    from .sol_attn2 import kernels
+    torch = _torch()
+    tq, tk = qb.shape[1], kb.shape[1]
+    nk = (tk + _CK_BLOCK - 1) // _CK_BLOCK
+    if cfg["references"] == "light" and refs:
+        more = [(a * _CK_BLOCK, b * _CK_BLOCK) for a, b in _with_best_references(qb, kb, refs, block_ranges(keep, _CK_BLOCK, nk), nk)]
+        made = _sol2_order(keep, more, tq, tk, qb.device)
+    else:
+        more = tuple(refs) if exact_refs else ()
+        orders = state["order"] if isinstance(state["order"], dict) else {}
+        what = (tq, tk, tuple(keep), more)
+        held = orders.get(qb.device)
+        made = held[1] if held and held[0] == what else _sol2_order(keep, more, tq, tk, qb.device)
+        state["order"] = {**orders, qb.device: (what, made)}
+    (keys, queries, back), exact, pinned = made
+    if keys is not None:
+        qb, kb, vb = qb.index_select(1, queries), kb.index_select(1, keys), vb.index_select(1, keys)
+    kind = qb.dtype
+    q, k, v = (t.to(torch.bfloat16) for t in (qb, kb, vb))
+    out, words = kernels.attention(q, k, v, cfg["tau"], prefix=pinned)
+    exact = min(exact, tq)
+    if exact:
+        out[:, :exact] = torch.nn.functional.scaled_dot_product_attention(
+            q[:, :exact].transpose(1, 2), k.transpose(1, 2), v.transpose(1, 2)).transpose(1, 2)
+    if back is not None:
+        out = out.index_select(1, back)
+    return out.to(kind), nk, (pinned + _CK_BLOCK - 1) // _CK_BLOCK, kernels.count_kept(words), words.shape[0] * words.shape[1] * nk

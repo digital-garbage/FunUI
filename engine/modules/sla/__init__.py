@@ -6,6 +6,7 @@ and attend only the top share of key blocks per query block. Nothing is trained 
 
 Two engines: FunUI's Triton kernel, and the compiled sol_attn kernel of the comfy-kitchen package where that package is
 installed (the only engine for the sol-attn method). Veda (a learned predictor and its own Triton kernel) is a third method. VSA (cube tiling and the model's own coarse branch) is the fourth; it needs H3 weights trained for it.
+Sol-Attn2 (folder sol_attn2) is the fifth: NVIDIA's kernels that skip like sol-attn and do the arithmetic in 4 bits.
 """
 
 CONTRACT = 2
@@ -31,9 +32,10 @@ SETTINGS = {
     "method": {"type": "enum", "default": "sla", "label": "Method", "when": _ON,
                "options": [{"value": "sla", "label": "sla: a fixed share"},
                            {"value": "sol-attn", "label": "sol-attn: adapts per block"},
+                           {"value": "sol-attn2", "label": "sol-attn2: 4-bit, RTX PRO 6000 or 5090"},
                            {"value": "veda", "label": "veda: learned, needs a predictor file"},
                            {"value": "vsa", "label": "vsa: needs a model trained for it"}],
-               "hint": "How the parts to skip are chosen."},
+               "hint": "How the parts to skip are chosen. sol-attn2 skips like sol-attn and computes the rest in 4 bits: made to be faster, but compare the picture. On other cards sol-attn runs instead."},
     # what belongs to the picked method
     "sparsity": {"type": "float", "default": 0.90, "min": 0.0, "max": 0.99, "step": 0.01, "label": "Sparsity",
                  "when": {"enabled": True, "method": ["sla", "vsa"]},
@@ -53,11 +55,11 @@ SETTINGS = {
     "tail": {"type": "bool", "default": False, "label": "Keep a summary of skipped parts", "when": {"enabled": True, "method": "sla", "engine": "comfy_kitchen"},
              "hint": "Compiled kernel engine: also keeps a rough summary of the skipped parts. Leave it off to match the SLA turbo LoRA."},
     "tau": {"type": "float", "default": 1.3, "min": 0.0, "max": 4.0, "step": 0.05, "label": "Tau",
-            "when": {"enabled": True, "method": "sol-attn"},
+            "when": {"enabled": True, "method": ["sol-attn", "sol-attn2"]},
             "hint": "Higher skips more attention. About 1.0 is gentle, 2.0 is aggressive."},
     "veda_predictor": {"type": "model", "kind": "veda_predictor", "default": "", "optional": True, "label": "Veda predictor", "when": {"enabled": True, "method": "veda"},
                        "hint": "The predictor file for Veda. Blank takes the text-to-video one when it is there, else the first. It runs at the budget it was trained for, so the sparsity settings do not apply."},
-    "references": {"type": "enum", "default": "off", "label": "Reference pictures", "when": {"enabled": True, "method": ["sla", "sol-attn"]},
+    "references": {"type": "enum", "default": "off", "label": "Reference pictures", "when": {"enabled": True, "method": ["sla", "sol-attn", "sol-attn2"]},
                    "options": [{"value": "off", "label": "off"}, {"value": "light", "label": "light"}, {"value": "heavy", "label": "heavy"}],
                    "hint": "off: skipped like the video. light: keeps the most relevant parts. heavy: kept exact, but slow with big references."},
     # every method

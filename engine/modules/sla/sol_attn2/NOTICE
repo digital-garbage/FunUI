@@ -1,0 +1,12 @@
+Sol-Attn2 for SLA (engine/modules/sla/sol_attn2)
+
+core.cu, prep.cu, fragments.cuh, mma.cuh and packing.cuh are NVIDIA's kernels for the RTX PRO 6000 (Blackwell)
+and RTX 5090, from the folder techniques/sparse_backends/sol_attn2/sm120 of https://github.com/NVlabs/Sana
+(branch sol-engine, commit 03bd0029455e1295cd9055352c7ea67bc2adfb9d), Apache License 2.0; the licence text is in
+LICENSE-Apache-2.0.txt. Paper: "Sol-Attn2: Unifying Attention Sparsification and Quantization for Efficient Video
+Generation" (arXiv:2612.45446).
+
+Changed here: the anonymous namespace of prep.cu has a name, so that its kernels can be found in the compiled file.
+core.cubin and prep.cubin are these sources compiled by build.py with NVIDIA's CUDA compiler 12.8.
+kernels.py is a rewrite of the package's api.py that starts the compiled files through the graphics driver; its
+reference check follows fixed.py.

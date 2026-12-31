@@ -17,6 +17,8 @@ from engine.modules.few_step.pi_h3.tests import test_pi_h3 as pi_files
 from engine.modules.few_step.ptd.tests import test_ptd as ptd_files
 from engine.modules.shot_memory import client as shot_memory
 from engine.modules.shot_memory import server as shot_memory_server
+from engine.modules.sla.sol_attn2 import kernels
+from engine.modules.sla.tests import sol2_on_the_cpu
 from engine.modules.state_persistence import server as state_persistence
 
 from . import tiny_h3
@@ -51,6 +53,7 @@ FEATURES = {
     "sharpness": {"sharpness": {**ON, "amount": 1.0}},
     "shot_memory": {"shot_memory": {**ON, "mode": "manual"}},
     "sla": {"sla": SLA},
+    "sla sol-attn2": {"sla": {**ON, "method": "sol-attn2", "tau": 0.5, "protect_audio": False, "min_seq_len": 0, "dense_steps": "1"}},
     "sla stabilized": {"sla": {**SLA, "stabilize_motion": True, "dense_steps": ""}},
     "state_persistence": {"state_persistence": ON},
     "streaming plain": {"streaming": ON},
@@ -64,7 +67,7 @@ FEATURES = {
 }
 
 # Ways of working that need a model file of their own have no pairs either: Two stages with Steppe or a latent upscaler, SparkStreamer
-# streaming, the Veda predictor of SLA. SLA's compiled kernel needs a CUDA card.
+# streaming, the Veda predictor of SLA. SLA's compiled kernel needs a CUDA card; the one of Sol-Attn2 has a stand-in.
 # The other modules of the model's stations, and why they have no pairs.
 LEFT_OUT = {
     "compile_model": "needs a CUDA card",
@@ -77,6 +80,7 @@ LEFT_OUT = {
 NOT_TOGETHER = {
     ("reference", "codec_pruning"): "Codec pruning works on a reference picture, so its own run has one",
     ("sla", "streaming mix"): "Mix Forcing runs an attention of its own and says so",
+    ("sla sol-attn2", "streaming mix"): "Mix Forcing runs an attention of its own and says so",
     ("sla stabilized", "streaming mix"): "Mix Forcing runs an attention of its own and says so",
 }
 REFUSED = {("streaming plain", "two_stage growing")}                     # the app says these two do not go together
@@ -127,6 +131,8 @@ def _triton_on_the_cpu(patch):
     kernel.block_sparse_attention = _sparse_attention
     patch.setitem(sys.modules, kernel.__name__, kernel)
     patch.setattr(core, "triton_available", lambda: True)
+    patch.setattr(kernels, "unavailable", lambda device=None: "")
+    patch.setattr(kernels, "attention", sol2_on_the_cpu.attention)
 
 
 def _reversals_in_noise(patch):

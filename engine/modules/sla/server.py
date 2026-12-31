@@ -7,11 +7,12 @@ from pathlib import Path
 from backend.attention import needs_dense
 
 from . import core, veda, vsa
+from .sol_attn2 import kernels
 
 log = logging.getLogger(__name__)
 
 
-_SHOWN = {"comfy_kitchen": "compiled kernel", "triton": "Triton kernel"}      # the saved value of the Engine setting, as the Log says it
+_SHOWN = {"comfy_kitchen": "compiled kernel", "triton": "Triton kernel", "sol-attn2": "NVIDIA's 4-bit kernel"}      # the saved value of the Engine setting, as the Log says it
 
 def unavailable():
     if not (core.triton_available() or core.ck_available()):
@@ -19,7 +20,7 @@ def unavailable():
     return None
 
 
-def resolve(settings, notes):
+def resolve(settings, notes, device=None):
     """The run's settings, with the same fallbacks v5 made (an engine that is not here gives way to the other)."""
     cfg = {"method": settings.get("method", "sla"), "engine": settings.get("engine", "comfy_kitchen"),
            "sparsity_ratio": float(settings.get("sparsity", 0.90)), "sparsity_start": float(settings.get("sparsity_start", 0.0)),
@@ -28,6 +29,13 @@ def resolve(settings, notes):
            "dense_last_steps": int(settings.get("dense_last_steps", 0)), "references": settings.get("references", "off"),
            "tail": bool(settings.get("tail", False)), "stabilize_motion": bool(settings.get("stabilize_motion", False))}
     triton_ok, ck_ok = core.triton_available(), core.ck_available()
+    if cfg["method"] == "sol-attn2":
+        why = kernels.unavailable(device)
+        if not why:
+            cfg.update(engine="sol-attn2", sparsity_start=0.0)
+        else:
+            cfg["method"] = "sol-attn"
+            notes.append(f"sol-attn2 cannot run here, sol-attn runs instead: {why}")
     if cfg["method"] == "veda":
         if not triton_ok and veda.STAND_IN is None:
             raise ValueError("Veda needs an NVIDIA card with Triton, as its attention kernel is Triton's; this backend has none. Switch SLA off or pick another method.")
@@ -36,12 +44,12 @@ def resolve(settings, notes):
         if vsa.ck_module() is None:
             raise ValueError("VSA needs the compiled kernel package (version 0.2.32 or newer), which this backend does not have. Pick another method or switch SLA off.")
         cfg.update(engine="comfy_kitchen", sparsity_start=0.0, references="off")
-    elif not (triton_ok or ck_ok):
+    elif cfg["method"] != "sol-attn2" and not (triton_ok or ck_ok):
         raise ValueError("SLA needs an NVIDIA card with Triton, or the compiled kernel package; this backend has neither. "
                          "Switch SLA off to run here.")
     if cfg["method"] != "sla":
         cfg["sparsity_start"] = 0.0
-    if cfg["method"] in ("veda", "vsa"):
+    if cfg["method"] in ("veda", "vsa", "sol-attn2"):
         pass
     elif cfg["engine"] == "comfy_kitchen" and not ck_ok:
         cfg["engine"] = "triton"
@@ -78,7 +86,7 @@ def new_state():
 
 def sample(run) -> None:
     notes = []
-    cfg = resolve(run.settings, notes)
+    cfg = resolve(run.settings, notes, getattr(run.ctx, "device", None))
     for n in notes:
         run.note(n)
     hooks, st = run.hooks, new_state()
@@ -145,10 +153,11 @@ def sample(run) -> None:
         return
     add_attention("attention", make_attention(st, cfg, rs, getattr(run.ctx, "memory", None)))
     hooks.add("step_after", lambda i, x, d: _summary(run, st, cfg, rs) if i + 1 >= rs.steps else None)
-    how = f"tau={cfg['tau']:.2f}" if cfg["method"] == "sol-attn" else f"sparsity={cfg['sparsity_ratio']:.2f}"
+    how = f"tau={cfg['tau']:.2f}" if cfg["method"] in ("sol-attn", "sol-attn2") else f"sparsity={cfg['sparsity_ratio']:.2f}"
     if cfg["method"] == "sla" and core.step_sparsity(cfg, 1, 2) != cfg["sparsity_ratio"]:
         how = f"sparsity={cfg['sparsity_start']:.2f} rising to {cfg['sparsity_ratio']:.2f}"
-    run.note(f"on: {cfg['method']} on {_SHOWN.get(cfg['engine'], cfg['engine'])} (asked for {_SHOWN.get(run.settings.get('engine', 'comfy_kitchen'), run.settings.get('engine'))}; {_engines()}), {how}, full attention on steps "
+    asked = "" if cfg["engine"] == "sol-attn2" else f"asked for {_SHOWN.get(run.settings.get('engine', 'comfy_kitchen'), run.settings.get('engine'))}; "
+    run.note(f"on: {cfg['method']} on {_SHOWN.get(cfg['engine'], cfg['engine'])} ({asked}{_engines()}), {how}, full attention on steps "
              f"{core._runs(i + 1 for i in cfg['dense_steps']) or 'none'} and the last {cfg['dense_last_steps']}")
 
 
@@ -193,8 +202,11 @@ def _summary(run, st, cfg, rs):
     else:
         real = 1.0 - st["kept"] / st["blocks"] if st["blocks"] else 0.0
         why = ", ".join(f"{n} {w}" for w, n in sorted((st.get("why") or {}).items()))
-        run.note(f"{st['calls']} sparse calls, {st['kept']}/{st['blocks']} key blocks kept in the last step "
-                 f"({real:.0%} skipped), {st['dense']} dense calls" + (f" ({why})" if why else ""))
+        if st.get("scored"):
+            share = f"{1 - int(st['kept_real']) / st['scored']:.0%} of the key blocks skipped on average"
+        else:
+            share = f"{st['kept']}/{st['blocks']} key blocks kept in the last step ({real:.0%} skipped)"
+        run.note(f"{st['calls']} sparse calls, {share}, {st['dense']} dense calls" + (f" ({why})" if why else ""))
         log.info("SLA: %d sparse calls, %d dense calls%s", st["calls"], st["dense"], f" ({why})" if why else "")
     attention_share_note(run, st)
     times = st.get("times") or []
@@ -269,7 +281,14 @@ def make_attention(st, cfg, rs, memory=None):
                 st["spans"] = (video, tuple(keep), tuple(refs))
             video, keep, refs = st["spans"]
             keep = tuple(keep if cfg["protect_audio"] else ()) + tuple(refs if heavy else ())
-            if cfg["engine"] == "comfy_kitchen":
+            if cfg["engine"] == "sol-attn2":
+                exact = tuple(st["spans"][1] if cfg["protect_audio"] else ())
+                out, blocks, pinned, kept_now, scored = core._sol2_attention(st, cfg, qb, kb, vb, exact, refs, heavy)
+                held = st.get("kept_real")                      # counted on the card, read once at the end
+                st["kept_real"] = kept_now if held is None else held.to(kept_now.device) + kept_now
+                st["scored"] = st.get("scored", 0) + scored
+                kept = blocks
+            elif cfg["engine"] == "comfy_kitchen":
                 out, blocks, pinned = core._ck_attention(st, cfg, qb, kb, vb, keep, refs, D ** -0.5, topk)
                 kept = max(1, round(topk * blocks)) + pinned
             else:
