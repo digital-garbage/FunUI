@@ -323,3 +323,90 @@ def test_combined_controls_reach_h3_independently(bench, monkeypatch):
         start = 4 if control == "evolve_chunks" else 0
         assert all(not torch.equal(original[i], changed[i]) for i in range(start, 8)), control
         assert not torch.equal(full.latents[start//2], other.latents[start//2]), control
+
+
+def test_reader_online_training(bench, tmp_path):
+    from engine.modules.attention_steering import adapter
+    settings = dict(ON, reader_adapter=True)
+    plain = send(bench, ON)[0]
+    bench.model()
+    calls = []
+    with bench.model().denoiser.blocks[0].register_forward_pre_hook(lambda m, args: calls.append(args[0].clone())):
+        send(bench, ON)
+        made, data, pending, _ = send(bench, settings)
+    assert len(calls) == 8 and not same(plain, made)
+    for before, after in zip(calls[:4], calls[4:]):
+        assert torch.equal(before[0], after[0])
+        assert not torch.equal(before, after)
+    assert same(made, send(bench, settings)[0])
+    assert same(plain, send(bench, ON)[0])
+    assert data[adapter.ROW].shape == (8, 8)
+    learning.finish("reader", pending, {"captures": made.captures})
+
+    def plan(key="fox"):
+        req = bench.request({"attention_steering": dict(settings, manual_exploration=True, interpret_exploration=0.)})
+        manifest, _, _ = learning.prepare({**req, "taste": {"key": key}})
+        return manifest, manifest["learned"]["attention_steering"]["reader_adapter"]
+
+    assert not plan()[1]["count"]
+    sizes = []
+    for grade in (None, "great", "exceptional"):
+        taste.rate("reader", "liked", grade=grade)
+        manifest, result = plan()
+        assert result["count"] == 1 and not np.any(result["trial"])
+        sizes.append(np.linalg.norm(result["weights"]))
+        assert "grade" not in taste.Handle("fox").rows("attention_steering")[0]
+    assert 0 < sizes[0] < sizes[1] < sizes[2]
+    trained = bench.clip(manifest)
+    assert any("reader adapter" in n and "1 rated trial" in n for n in trained.notes)
+    assert adapter.ROW not in trained.captures["attention_steering"]
+    del manifest["learned"]["attention_steering"]["reader_adapter"]
+    assert not same(trained, bench.clip(manifest))
+    path = tmp_path / "reader.zip"
+    taste.export_key("fox", path)
+    taste.import_key("copy", path)
+    assert plan("copy")[1] == result
+    taste.clear_kind("copy", adapter.KIND)
+    assert plan("copy")[1]["count"] == 0 and taste.counts("copy", "attention_steering") == (1, 0)
+    taste.rate("reader", "disliked")
+    assert np.sum(data[adapter.ROW] * np.asarray(plan()[1]["weights"])) < 0
+    taste.rate("reader", None)
+    assert not np.any(plan()[1]["weights"])
+
+
+def test_reader_stream(bench):
+    from engine.modules.attention_steering import adapter
+    settings = dict(ON, reader_adapter=True, wide_interpret=True, favorites=True, concepts=True,
+                    motion_taste=True, evolve_chunks=True)
+    def run(on):
+        request = bench.request({"attention_steering": dict(settings, reader_adapter=on),
+                                 "streaming": {"enabled": True, "timed": "1: a bird flies"}})
+        manifest, pending, _ = learning.prepare({**request, "taste": {"key": "fox"}})
+        return bench.clip(manifest), pending
+    plain, _ = run(False)
+    made, pending = run(True)
+    assert len(made.latents) == 4
+    assert all(not torch.equal(plain.latents[i], made.latents[i]) for i in (0, 2))
+    learning.finish("reader", pending, {"captures": made.captures})
+    taste.rate("reader", "liked")
+    assert taste.counts("fox", adapter.KIND) == (1, 0)
+
+
+def test_reader_all_positive_preferences_and_scope():
+    from engine.modules.attention_steering import adapter
+    identity = adapter.scope({}, "once")
+    rng = np.random.default_rng(45)
+    rows = []
+    # A synthetic preference for one particular input-output mapping. Even the
+    # less preferred outcomes are liked, but the best receive a stronger grade.
+    for _ in range(96):
+        trial = rng.choice([-1., 1.], size=(8, 8)) * .2
+        rows.append({"rows": {adapter.SCOPE: np.frombuffer(bytes.fromhex(identity), dtype=np.uint8),
+                              adapter.ROW: trial}, "reward": 1,
+                     "grade": "exceptional" if trial[0, 0] > 0 else "great"})
+    learned, count = adapter.fit(rows, identity)
+    assert count == 96 and 0 < learned[0, 0] and np.linalg.norm(learned) <= 2.001
+    assert adapter.fit(rows, adapter.scope({}, "twice"))[1] == 0
+    assert adapter.fit(rows, adapter.scope({"denoiser": {"sha256": "b"*64}}, "once"))[1] == 0
+    uniform = adapter.fit([dict(row, grade="great") for row in rows], identity)[0]
+    assert learned[0, 0] > uniform[0, 0]

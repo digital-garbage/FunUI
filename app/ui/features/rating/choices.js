@@ -4,7 +4,9 @@ export const FORGET = "-Just forget it-";
 export const RATING_PREFIX = "User rated this enhanced prompt as:";
 export const NOT_RATED = "This prompt was not rated.";
 export const CHOICES = [
-  { value: "10", label: "Liked", hint: "All aspects were right." },
+  { value: "10", label: "Liked", hint: "Good result. A small positive update for the H3 prompt reader." },
+  { value: "Great", label: "Great", hint: "A stronger like for the H3 prompt reader." },
+  { value: "Exceptional", label: "Exceptional", hint: "The strongest like for the H3 prompt reader." },
   { value: "1", label: "Disliked", hint: "All aspects were wrong." },
 ];
 const LEGACY = [
@@ -51,6 +53,7 @@ export function nameOf(value) {
 export function tasteOf(value) {
   const v = String(value || "").replace(/\|loved$/, "").trim();
   if (!v || v === FORGET) return "clear";
+  if (v === "Great" || v === "Exceptional") return { rating: "liked", axis: null, grade: v.toLowerCase() };
   if (v === "Disliked: bad image") return { rating: "disliked", axis: "image" };
   if (v === "Disliked: bad composition") return { rating: "disliked", axis: "composition" };
   const faults = faultsOf(v);

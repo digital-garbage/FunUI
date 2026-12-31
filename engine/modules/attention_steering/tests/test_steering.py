@@ -25,7 +25,7 @@ def test_toggle_ratings_and_reset(tmp_path, monkeypatch):
     assert ui["learns"] and ui["category"] == "sampling" and list(ui["settings"]) == [
         "enabled", "force", "force_prompt", "force_previous", "force_sound", "force_structure",
         "interpret", "manual_strength", "interpret_strength", "manual_exploration", "interpret_exploration", "motion_taste",
-        "favorites", "wide_interpret", "concepts", "evolve_chunks"]
+        "favorites", "wide_interpret", "concepts", "reader_adapter", "evolve_chunks"]
     assert "ltx" in ui["settings"]["interpret"]["unavailable_for"] and "h3" not in ui["settings"]["interpret"]["unavailable_for"]
     assert ui["settings"]["force_sound"]["unavailable_for"].count("h3") == 1 and "ltx" not in ui["settings"]["force_sound"]["unavailable_for"]
     key = taste.DEFAULT

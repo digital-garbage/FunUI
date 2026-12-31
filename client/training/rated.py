@@ -27,6 +27,8 @@ def label_of(rating) -> str | None:
         return "bad_image"
     if v == "Disliked: bad composition":
         return "bad_composition"
+    if v in ("Great", "Exceptional"):
+        return "liked"
     if v.isdigit():
         return "liked" if int(v) >= 6 else "disliked"
     return "disliked" if v.startswith("Disliked") else None

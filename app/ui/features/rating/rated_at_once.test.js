@@ -20,5 +20,13 @@ test("a rating is written at once, not at the next autosave, and reaches what le
     assert.equal(order.length, 2);
     assert.match(order[0], /^saved ./);
     assert.equal(order[1], "learned run-a liked");
+    const sent = [];
+    app.api.rateTaste = async (...args) => { sent.push(args); return {}; };
+    for (const grade of ["Great", "Exceptional"]) {
+      await click("Rate scene");
+      await click(grade);
+      assert.equal(project.scenes[0].rating, grade);
+      assert.deepEqual(sent.at(-1), ["run-a", "liked", null, undefined, undefined, grade.toLowerCase()]);
+    }
   } finally { teardownDom(); }
 });

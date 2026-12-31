@@ -174,6 +174,9 @@ def prepare(run):
         plan["interpretation_stats"] = stats
         plan["interpretation_ratings"] = count
         strength, exploration = plan["interpretation"][:2]
+        if settings.get("reader_adapter") and strength:
+            from . import adapter
+            plan["reader_adapter"] = adapter.prepare(run, exploration)
         run.note(f"Learned interpretation from {count} ratings, strength {strength:.2f}, exploration {exploration:.2f}")
     diagnostics = {}
     directions = preferences.semantics(local, text, diagnostics)
@@ -190,8 +193,19 @@ def prepare(run):
     return plan, {}
 
 
+def received(job_id, arrays, key=None):
+    from . import adapter
+    if key and adapter.ROW in arrays and adapter.SCOPE in arrays:
+        from client import taste
+        taste.capture(key, adapter.KIND, {k: arrays[k] for k in (adapter.ROW, adapter.SCOPE)},
+                      prompt_id=job_id, keep=KEEP)
+
+
 def finished(handle, rows):
     """A clip whose prompt was left out: nothing about the typed words belongs to it, and its conditioning is the ideas'."""
+    from . import adapter
+    rows.pop(adapter.ROW, None)
+    rows.pop(adapter.SCOPE, None)
     if "prompt_dropped_v1" not in rows:
         return rows
     import numpy as np

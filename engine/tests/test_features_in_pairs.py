@@ -35,7 +35,7 @@ FEATURES = {
     "reference": {"media": {"reference_1": "$reference"}},
     "attention_steering forced": {"attention_steering": {**ON, "force": True, "force_prompt": 1.0, "force_previous": 1.0}},
     "attention_steering interpretation": {"attention_steering": {**ON, "interpret": True, "motion_taste": True,
-                                                            "favorites": True, "wide_interpret": True, "concepts": True, "evolve_chunks": True}},
+                                                            "favorites": True, "wide_interpret": True, "concepts": True, "reader_adapter": True, "evolve_chunks": True}},
     "attention_steering learned": {"attention_steering": ON},
     "block_repeat": {"block_repeat": {**ON, "blocks": "1"}},
     "codec_pruning": {"codec_pruning": ON, "media": {"reference_1": "$reference"}},

@@ -92,7 +92,7 @@ def _pack(data):
                 arrays[f"r{i}.{name}"] = np.asarray(value)
         # Stack equal columns in long steering histories to avoid opening
         # thousands of separate zip members on each rating and generation.
-        if len(data["rows"]) >= 128 and all("focus" in r["rows"] for r in data["rows"]):
+        if len(data["rows"]) >= 128 and all("focus" in r["rows"] or "reader_trial_v1" in r["rows"] for r in data["rows"]):
             columns = {}
             for key, value in arrays.items():
                 columns.setdefault((key.split(".", 1)[1], value.shape, value.dtype), []).append(key)
@@ -374,7 +374,7 @@ def _marks(faults, marks):
     return result
 
 
-def rate(prompt_id, rating, axis=None, faults=None, marks=None):
+def rate(prompt_id, rating, axis=None, faults=None, marks=None, grade=None):
     """-> {"recorded": [kinds], "updated": [kinds], "why": str|None}.
 
     `rating` None clears: the row is removed, nothing is learned from that clip, and the
@@ -393,6 +393,8 @@ def rate(prompt_id, rating, axis=None, faults=None, marks=None):
         raise ValueError(f"{axis!r} is not a rating axis")
     if axis is not None and rating != "disliked":
         raise ValueError("only a dislike can name what went wrong")
+    if grade is not None and (rating != "liked" or grade not in ("great", "exceptional")):
+        raise ValueError("Only likes can have a stronger positive grade.")
     targets = _marks(faults, marks)
     out = {"recorded": [], "updated": [], "why": None}
 
@@ -437,6 +439,9 @@ def rate(prompt_id, rating, axis=None, faults=None, marks=None):
                 else:
                     for r in hit:
                         r["reward"] = REWARD[rating]
+                        r.pop("grade", None)
+                        if grade and path.stem == "h3_reader":
+                            r["grade"] = grade
                         r.pop("axis", None)
                         r.pop("faults", None)
                         if path.stem in MARKED:
@@ -490,6 +495,8 @@ def rate(prompt_id, rating, axis=None, faults=None, marks=None):
                     continue
                 row = {"prompt_id": prompt_id, "reward": REWARD[rating], "rows": pending["rows"], "keep": keep,
                        "only": pending.get("only"), "mixed": bool(pending.get("mixed"))}
+                if grade and kind == "h3_reader":
+                    row["grade"] = grade
                 if faults:
                     row["faults"] = faults
                 if axis:
@@ -732,6 +739,8 @@ def _sound_rows(data):
             return False
         if row.get("axis") not in (None, *AXES):
             return False
+        if "grade" in row and (row["grade"] not in ("great", "exceptional") or row["reward"] <= 0):
+            return False
         if "faults" in row and (not valid_faults(row["faults"]) or row.get("axis") or row["reward"] >= 0):
             return False
         if "marks" in row:
@@ -756,6 +765,14 @@ def _sound_rows(data):
             continue                                  # a clip bank: rows of different sizes are the point
         for name, v in captured.items():
             if name == "ideas_v1":                    # nothing reads it any more, and it had no fixed size
+                continue
+            if name in ("concept_keys_v1", "concept_deltas_v1"):
+                # Different prompts can contribute different numbers of words.
+                ids, shifts = captured.get("concept_keys_v1"), captured.get("concept_deltas_v1")
+                if (not isinstance(ids, np.ndarray) or ids.ndim != 1 or ids.dtype.kind not in "iu"
+                        or not isinstance(shifts, np.ndarray) or shifts.shape != (len(ids), 3)
+                        or shifts.dtype.kind != "f" or len(ids) > 256):
+                    return False
                 continue
             if shapes.setdefault(name, tuple(v.shape)) != tuple(v.shape):
                 return False
@@ -859,6 +876,7 @@ class Handle:
 
 # What each kind of learning is for, for the Files panel. Kinds are written by modules; an unknown kind shows its name.
 KIND_INFO = {
+    "h3_reader": ("H3 prompt reader", "Rated adjustments to the prompt reader, separate from Attention steering"),
     "attention_steering": ("Attention steering", "Prompt and previous-frame focus tried on rated clips"),
     "ideas": ("Ideas", "Phrases from your prompts, and which ideas were in liked and disliked clips"),
     "shot_camera": ("Movement infusion", "Camera moves, views and words your prompts and ratings taught"),

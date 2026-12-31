@@ -43,7 +43,7 @@ def register(table, base: str) -> None:
     async def _rate(req):
         try:
             body = await req.json()
-            out = await asyncio.to_thread(store.rate, body.get("prompt_id"), body.get("rating"), body.get("axis"), body.get("faults"), body.get("marks"))
+            out = await asyncio.to_thread(store.rate, body.get("prompt_id"), body.get("rating"), body.get("axis"), body.get("faults"), body.get("marks"), body.get("grade"))
         except (ValueError, AttributeError) as exc:
             return bad(str(exc))
         return web.json_response(out)

@@ -72,7 +72,7 @@ export default {
       if (!t.render.promptId || taste === null) return;      // no run to pair it with, or a word that teaches nothing: it stays a label
       const body = taste === "clear" ? { rating: null, axis: null } : taste;
       try {
-        const r = await app.api.rateTaste(t.render.promptId, body.rating, body.axis, body.faults, ...(marks ? [marks] : []));
+        const r = await app.api.rateTaste(t.render.promptId, body.rating, body.axis, body.faults, ...(body.grade ? [undefined, body.grade] : marks ? [marks] : []));
         const text = taste === "clear" ? "" : notTaught(r, app.pipeline);        // forgetting taught nothing by intent
         if (text) c.toast.warn({ text });
         else if (body.faults?.adherence) {

@@ -79,16 +79,24 @@ def test_the_app_learns_from_a_rating_while_no_backend_is_connected(tmp_path):
     store.capture("fox", "reins", {25: _v(1)}, prompt_id="p1")
     store.capture("fox", "reins", {25: _v(2)}, prompt_id="p2")
 
+    store.capture("fox", "h3_reader", {"test": _v(1)}, prompt_id="p1")
+
     async def go():
         table, app = web.RouteTableDef(), web.Application()
         taste_routes.register(table, "")
         app.add_routes(table)
         async with TestClient(TestServer(app)) as c:
+            body = {"prompt_id": "p1", "rating": "liked", "grade": "exceptional"}
+            assert (await c.post("/api/m/taste/rate", json=body)).status == 200
+            assert store.load("fox", "h3_reader")["rows"][0]["grade"] == "exceptional"
+            assert "grade" not in store.load("fox", "reins")["rows"][0]
+            assert (await c.post("/api/m/taste/rate", json=dict(body, rating="disliked"))).status == 400
             for rating in ("liked", "liked", "disliked"):
                 assert (await c.post("/api/m/taste/rate", json={"prompt_id": "p1", "rating": rating})).status == 200
                 store._loaded.clear()
                 assert sum(store.counts("fox", "reins")) == 1              # there at once, and once
     asyncio.run(go())
+    assert "grade" not in store.load("fox", "h3_reader")["rows"][0]
     assert store.counts("fox", "reins") == (0, 1)
 
 
@@ -478,3 +486,16 @@ def test_a_delete_takes_every_file_of_the_feature_and_no_other(tmp_path):
     assert {k["kind"]: k["bytes"] for k in store.key_kinds("fox") if k["kind"] != "ideas"} == {"ideas_two": 1, "shot_memory": 1}
     store.clear_kind("fox", "ideas")
     assert sorted(p.name for p in folder.iterdir()) == ["ideas_two.npz", "shot_memory.npz"]
+
+
+def test_export_reader_with_variable_word_counts(tmp_path):
+    for i in (2, 5):
+        store.capture("fox", "attention_steering", {"concept_keys_v1": np.arange(i),
+                      "concept_deltas_v1": np.zeros((i, 3))}, prompt_id=f"p{i}")
+        store.capture("fox", "h3_reader", {"reader_trial_v1": np.zeros((8, 8))}, prompt_id=f"p{i}")
+        store.rate(f"p{i}", "liked", grade="great")
+    path = tmp_path / "export.zip"
+    store.export_key("fox", path)
+    store.import_key("copy", path)
+    assert store.counts("copy", "attention_steering") == (2, 0)
+    assert [r["grade"] for r in store.load("copy", "h3_reader")["rows"]] == ["great", "great"]

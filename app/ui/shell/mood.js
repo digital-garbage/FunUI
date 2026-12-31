@@ -1,5 +1,5 @@
 // What a saved rating says, whichever build wrote it.
-const LIKED = new Set(["Perfect", "Nailed it", "Missing action", "Missing details", "Wrong details"]);
+const LIKED = new Set(["Great", "Exceptional", "Perfect", "Nailed it", "Missing action", "Missing details", "Wrong details"]);
 const DISLIKED = new Set(["Missing quality", "Missing action + quality", "Missing details + quality", "Wrong action", "Wrong action + quality", "Awful"]);
 
 /** "liked" / "disliked" / "" from a saved rating word (numbers: 6+ is liked; "-Just forget it-" is none). */

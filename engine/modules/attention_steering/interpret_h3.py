@@ -104,6 +104,10 @@ def attach(run, plan):
                              or not .999 <= sum(v*v for v in wide) <= 1.001):
         raise ValueError("Invalid wide interpretation direction")
     axes = torch.tensor(plan[2:] + (wide or []), device="cpu", dtype=torch.float32).view(-1, 3)
+    reader = None
+    if run.settings.get("reader_adapter") and run.learned.get("reader_adapter"):
+        from .adapter import Reader
+        reader = Reader(run, run.learned["reader_adapter"])
     vary = run.settings.get("evolve_chunks")
     word_plan = run.learned.get("concepts", {}) if run.settings.get("concepts") else {}
     main_read = [values["prompt"], depths, None, {}]
@@ -173,6 +177,8 @@ def attach(run, plan):
                 shared = change(old, basis, draw.flatten().to(basis), strength)
                 different = (initial != shared).any(-1) & (initial != old).any(-1)
                 applied = shifts
+        if reader:
+            initial = reader.apply(initial, not state.probing and not state.reading and not observations)
         result = words.clone()
         result[0, start:stop] = initial
         return result
@@ -206,6 +212,8 @@ def attach(run, plan):
         changed = current = None
 
     def save():
+        if reader:
+            reader.save()
         capture_words()
         summary = f", {len(accumulated)} distinct words varied" if accumulated else ""
         for name, data in totals.items():
@@ -241,6 +249,10 @@ def attach(run, plan):
         count = run.learned.get("interpretation_ratings")
         history = f" from {count} rating{'s' if count != 1 else ''}" if isinstance(count, int) and count >= 0 else ""
         line = f"Learned interpretation{history}, strength {strength:.3f}, exploration {exploration:.3f}, {len(observations)} observations"
+        if reader:
+            line += reader.report()
+            if "stream_chunk" not in values:
+                reader.save()
         if run.settings.get("concepts"):
             guided = sum(bool(v[2]) for v in applied.values())
             line += f", words varied {len(applied)} ({guided} guided by ratings)"

@@ -16,6 +16,8 @@ PICTURE = {"bad image", "Blurry details", "Visual artifacts", "Flickering", "Bad
 def vote(label: str) -> int:
     """A scene's saved rating as +1 / -1 / 0. A dislike that blames only the picture is not about the prompt: 0."""
     v = str(label or "").removesuffix("|loved").strip()
+    if v in ("Great", "Exceptional"):
+        return 1
     if v.isascii() and v.isdigit():
         return 1 if int(v) >= 6 else -1
     kind, _, faults = v.partition(": ")

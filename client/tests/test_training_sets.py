@@ -52,7 +52,7 @@ def test_resolve_stays_inside_its_folder(tmp_path):
     assert store.resolve({**ok, "type": "temp"}, {"output": tmp_path}, lambda i: None) is None
 
 
-@pytest.mark.parametrize("rating,label", [("10", "liked"), ("1", "disliked"), ("Disliked: bad image", "bad_image"),
+@pytest.mark.parametrize("rating,label", [("10", "liked"), ("Great", "liked"), ("Exceptional", "liked"), ("1", "disliked"), ("Disliked: bad image", "bad_image"),
                                           ("Disliked: bad composition", "bad_composition"), ("-Just forget it-", None), ("", None)])
 def test_ratings_become_labels(rating, label):
     assert rated.label_of(rating) == label
