@@ -210,7 +210,8 @@ def test_with_nothing_skipped_every_token_gets_its_own_normal_answer(monkeypatch
 
 
 @pytest.mark.parametrize("references, protect", [("off", True), ("heavy", True), ("light", True), ("off", False)])
-def test_the_kernel_keeps_what_the_settings_ask_for(monkeypatch, references, protect):
+def test_the_kernel_keeps_what_the_settings_ask_for(monkeypatch, caplog, references, protect):
+    caplog.set_level("INFO")
     seen = []
 
     def kernel(q, k, v, beta, prefix=0):
@@ -235,6 +236,7 @@ def test_the_kernel_keeps_what_the_settings_ask_for(monkeypatch, references, pro
         fn(0, None, None)
     assert any("on: sol-attn2" in n and "tau=1.70" in n for n in notes)
     assert any("1 sparse calls" in n and "skipped on average" in n for n in notes)
+    assert "SLA: sol-attn2, 1 sparse calls" in caplog.text              # the plain Log names what really ran
 
 
 def test_keys_a_hook_added_behind_the_others_have_no_query(monkeypatch):

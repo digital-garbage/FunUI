@@ -207,7 +207,7 @@ def _summary(run, st, cfg, rs):
         else:
             share = f"{st['kept']}/{st['blocks']} key blocks kept in the last step ({real:.0%} skipped)"
         run.note(f"{st['calls']} sparse calls, {share}, {st['dense']} dense calls" + (f" ({why})" if why else ""))
-        log.info("SLA: %d sparse calls, %d dense calls%s", st["calls"], st["dense"], f" ({why})" if why else "")
+        log.info("SLA: %s, %d sparse calls, %d dense calls%s", cfg["method"], st["calls"], st["dense"], f" ({why})" if why else "")
     attention_share_note(run, st)
     times = st.get("times") or []
     if times:                                  # step 1 often pays for kernel compiling and warm-up: it is named on its own
