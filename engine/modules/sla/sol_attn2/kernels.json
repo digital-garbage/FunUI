@@ -1,14 +1,22 @@
 {
  "compiler": "Build cuda_12.8.r12.8/compiler.35583870_0",
  "sources": {
-  "core.cu": "4ac27c1e553237229b0e1d596967fe2e638b9e3bf0e09bf8ab18c81b4e8d513f",
+  "core.cu": "bb2f0c11fa741e9a91c3428baf26f82c9ad9a5230c52708d485c0bacf59e8983",
   "prep.cu": "8f7158b51b28db1465f51a2d2fb078ffba9a51445b611cca884611f5827386b1",
   "fragments.cuh": "c2e0a248515acfa91f94e448ee6da2b6646033073480ad4d37ee53f8a0dbed5b",
   "mma.cuh": "19d1dfba6eaa0bb83fec8bcd07170c76fc06f861056e5999824fa117cbe06643",
   "packing.cuh": "b9f2cf0645bdf350888419727d0089bf58bb3c389b8c18df63b5de9653a4320c"
  },
  "compiled": {
-  "core.cubin": "8a1c59e831bb44ea45ba140c0227cb39b6f8f723368fab7fab5b2f9da2fa7dda",
+  "core.cubin": "4bf6598726cc23f038750116e3b0cdf34b22cb4623fed777064dd20a6b6a4d54",
   "prep.cubin": "c1fa318904b67a41ce62b742f3d2e3d572a0d076bd74b12fbc2299dd1a5e2c8c"
+ },
+ "test": {
+  "the test input": 100732271502,
+  "pack_k": 9010524551500,
+  "pack_v": 286510349209,
+  "pack_q": 9091156181626,
+  "pack_v_centers": 137344069,
+  "choice of blocks": 1015561
  }
 }

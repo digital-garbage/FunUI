@@ -123,6 +123,28 @@ def test_the_check_tells_a_right_answer_from_a_wrong_one():
     assert "kept 100%" in kernels.check(cpu, everything)
 
 
+def test_a_failed_check_names_the_first_step_that_went_wrong(monkeypatch):
+    cpu = torch.device("cpu")
+    right = json.loads((kernels.HERE / "kernels.json").read_text())["test"]
+    sample = torch.stack(kernels._sample(cpu))
+    assert kernels._digest(sample) == right["the test input"]
+    assert kernels._digest(sample.roll(1, 2)) != right["the test input"]
+    assert kernels._digest((sample[0], sample[1])) != kernels._digest((sample[1], sample[0]))
+
+    def run(wrong):
+        made = {name: name for name in right}
+        monkeypatch.setattr(kernels, "_digest", lambda name: right[name] + (name in wrong))
+
+        def kernel(q, k, v, beta, prefix=0, stages=None):
+            out, words = sol2_on_the_cpu.attention(q, k, v, beta, prefix)
+            if stages is not None:
+                stages.update(made)
+            return out * 3, words
+        return kernels.check(cpu, kernel)
+    assert run(("pack_v", "pack_q")).endswith("the first step that differs is pack_v")
+    assert run(()).endswith("every step before the last is right")
+
+
 def card(monkeypatch, capability=(12, 0), driver=None):
     monkeypatch.setattr(kernels, "_verdicts", {})
     monkeypatch.setattr(kernels, "_drivers", {})

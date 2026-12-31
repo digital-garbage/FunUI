@@ -21,7 +21,9 @@ def main(nvcc, *includes):
         subprocess.run([nvcc, "-std=c++17", "-arch=sm_120a", "-O3", "-cubin", *(f"-I{i}" for i in (HERE, *includes)), f"{name}.cu", "-o", f"{name}.cubin"],
                        check=True, cwd=HERE)
     version = subprocess.run([nvcc, "--version"], check=True, capture_output=True, text=True).stdout.strip().splitlines()[-1]
-    (HERE / "kernels.json").write_text(json.dumps({"compiler": version, "sources": digests(SOURCES), "compiled": digests(("core.cubin", "prep.cubin"))}, indent=1) + "\n")
+    record = HERE / "kernels.json"
+    kept = json.loads(record.read_text()).get("test", {}) if record.exists() else {}         # what the steps of the self-test must make; to be made again when prep.cu or the sample changes
+    record.write_text(json.dumps({"compiler": version, "sources": digests(SOURCES), "compiled": digests(("core.cubin", "prep.cubin")), "test": kept}, indent=1) + "\n")
 
 
 if __name__ == "__main__":

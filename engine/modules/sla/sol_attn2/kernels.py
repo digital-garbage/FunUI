@@ -6,6 +6,7 @@ place are always computed in full.
 """
 
 import ctypes
+import json
 import logging
 import math
 import sys
@@ -85,9 +86,9 @@ def _driver(device) -> Driver:
     return _drivers[index]
 
 
-def attention(q, k, v, beta: float, prefix: int = 0, driver=None, stream=None):
+def attention(q, k, v, beta: float, prefix: int = 0, driver=None, stream=None, stages=None):
     """q [1, Tq, H, 128], k and v [1, Tk, H, 128], contiguous bf16 on one card -> (output like q, the kept blocks as bits
-    [H, ceil(Tq / 128), ceil(Tk / 2048)])."""
+    [H, ceil(Tq / 128), ceil(Tk / 2048)]). `stages`, a dict, receives what each step made."""
     (_, tq, h, d), tk = q.shape, k.shape[1]
     if d != HEAD_DIM or k.shape != (1, tk, h, d) or v.shape != k.shape or q.shape[0] != 1 or min(tq, tk, h) < 1:
         raise ValueError(f"Sol-Attn2 cannot take queries {tuple(q.shape)}, keys {tuple(k.shape)} and values {tuple(v.shape)}")
@@ -118,6 +119,9 @@ def attention(q, k, v, beta: float, prefix: int = 0, driver=None, stream=None):
     args = CoreArgs(*pointers, None, None, tq, tk, h, nq, nb, groups, -(-min(prefix, tk) // K_ROWS), float(beta), math.log2(last / K_ROWS) / SL2)
     with driver:
         driver.launch("core", (nq, h), stream, args, shared=WORKSPACE)
+    if stages is not None:
+        stages.update({"the test input": torch.stack((q, k, v)), "pack_k": (k4, k_centers, k_mean), "pack_v": (v4, v_mean), "pack_q": (q4, anchors, q_mean),
+                       "pack_v_centers": v_centers, "choice of blocks": words})
     return out, words
 
 
@@ -175,15 +179,36 @@ def _sample(device, tokens=2085, heads=4):
     return place(shared + draw(K_ROWS, 0.8)), place(shared + draw(K_ROWS, 0.8)), place(draw(1, 0.25) + draw(K_ROWS, 1.0))
 
 
+def _digest(made) -> int:
+    """One number for the exact bytes of a step's tensors."""
+    total = 0
+    for t in made if isinstance(made, tuple) else (made,):
+        x = t.contiguous().view(torch.uint8).flatten().long()
+        total = (total * 31 + int((x * (torch.arange(len(x), device=x.device) % 251 + 1)).sum())) % 2 ** 61
+    return total
+
+
+def _first_wrong_step(device, run) -> str:
+    """Which step of the test first makes other bytes than NVIDIA's code does when it is worked out by hand (kernels.json has those)."""
+    stages = {}
+    q, k, v = _sample(device)
+    run(q, k, v, 1.0, prefix=128, stages=stages)
+    for name, right in json.loads((HERE / "kernels.json").read_text())["test"].items():
+        if name in stages and _digest(stages[name]) != right:
+            return f"; the first step that differs is {name}"
+    return "; every step before the last is right"
+
+
 def check(device, run=attention) -> str:
-    """"" when the kernels on this card answer as the fp32 reference does (4-bit arithmetic is about 10% off), else what is wrong."""
+    """"" when the kernels on this card answer as the fp32 reference does, else what is wrong. Right kernels are 0.25 away from it on
+    this sample (worked out by running the compiled code step by step), which is what 4-bit weights cost; tokens one place off give 0.5 or more."""
     q, k, v = _sample(device)
     out, words = run(q, k, v, 1.0, prefix=128)
     want = reference(q, k, v, words)
     off = float((out.float() - want).norm() / want.norm())
     share = float(count_kept(words)) / (words.shape[0] * words.shape[1] * -(-k.shape[1] // K_ROWS))
-    if not off < 0.3:                          # 4-bit rounding gives about 0.1, tokens one place off 0.6; also when it is not a number
-        return f"its answers are {off:.0%} away from the reference"
+    if not off < 0.3:                          # also when it is not a number
+        return f"its answers are {off:.0%} away from the reference{_first_wrong_step(device, run)}"
     if not 0.0 < share < 0.9:
         return f"it kept {share:.0%} of the blocks in a test where some must be skipped"
     return ""

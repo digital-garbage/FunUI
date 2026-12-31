@@ -115,12 +115,17 @@ __device__ __forceinline__ void approximate(Scratch &s, const Args &args, const 
         }
     }
     float bias[2],unit[2];
-#pragma unroll
-    for (int r=0;r<2;r++) {
-        float m=max_quad(peak[r])*SL2+6.f;
-        if (first) sum.base[r]=m;
-        bias[r]=probability_bias<true>(m-sum.base[r],6.f-sum.base[r],unit[r]);
+    // FunUI: the base is the best block average itself, not 6 (64 tokens) above it. Single tokens near that average were 6 below the
+    // base, where the shared scale has run out of steps, and counted up to three times too much against the averaged blocks.
+    const float m[2]={max_quad(peak[0])*SL2+6.f,max_quad(peak[1])*SL2+6.f};
+    if (first) {
+        sum.base[0]=m[0]-6.f;
+        sum.base[1]=m[1]-6.f;
+    } else {
+        rebase(sum,m[0],m[1]);
     }
+#pragma unroll
+    for (int r=0;r<2;r++) bias[r]=probability_bias<true>(m[r]-sum.base[r],6.f-sum.base[r],unit[r]);
     uint32_t sf=scales4(unit[0],unit[1],unit[0],unit[1]);
     sf=__byte_perm(sf,0,(lane&1) ? 0x1111 : 0x0000);
 #pragma unroll
