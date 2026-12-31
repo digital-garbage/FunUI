@@ -462,8 +462,13 @@ class H3:
                 adapt = getattr(run_hooks, "motion_adapter", None)
                 if adapt is not None:
                     xv = adapt(xv, held[0].shape[2] if held is not None else 0)
-                out, _ = S.pack_latents(self.denoiser(xv, xa, float(sigma.reshape(-1)[0]), words, read,
-                                                      sigma_shift_video=ms.shift, sigma_shift_audio=ms.audio_shift, **masks, **extra))
+                    read["motion_block"] = adapt.block
+                try:
+                    out, _ = S.pack_latents(self.denoiser(xv, xa, float(sigma.reshape(-1)[0]), words, read,
+                                                          sigma_shift_video=ms.shift, sigma_shift_audio=ms.audio_shift, **masks, **extra))
+                finally:
+                    if adapt is not None:
+                        read.pop("motion_block", None)
                 guess = ms.calculate_denoised(sigma.reshape(-1)[:1], out, xp)
                 if held is not None:
                     guess, _ = S.pack_latents(motion_context.hold(S.unpack_latents(guess, shp), held))

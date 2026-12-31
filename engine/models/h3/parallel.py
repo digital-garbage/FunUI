@@ -175,7 +175,8 @@ def run_blocks(replicas: Sequence, h, t_emb, mod_segments, rope, attend=None, ba
         raise ValueError(f"{n} cards for {heads} attention heads")
     bounds = split_evenly(h.shape[0], n)
     heads_cut = split_evenly(heads, n)
-    base_info = base_info or {}
+    base_info = dict(base_info or {})
+    motion_block = base_info.pop("motion_block", None)
     link = _Link(devices)
     cards = [_Card(r, devices[r], replicas[r], supplies[r] if supplies else None, h, t_emb, mod_segments, rope, bounds) for r in range(n)]
     for i in range(len(replicas[0])):
@@ -186,6 +187,8 @@ def run_blocks(replicas: Sequence, h, t_emb, mod_segments, rope, attend=None, ba
             with card.at():
                 if card.supply is not None:
                     card.supply.enter(i)                                  # an offloaded block arrives on this card here
+                if motion_block is not None:
+                    motion_block(i, card.x, base_info["layout"], bounds[card.rank][0])
                 blk = card.blocks[i]
                 att = blk.attn
                 hds, hd = att.heads, att.head_dim

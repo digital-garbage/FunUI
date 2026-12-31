@@ -789,10 +789,10 @@ class MiniMaxH3Model(nn.Module):
             torch.cuda.synchronize(device)
         return time.perf_counter()
 
-    def _run_blocks(self, h, t_emb, mod_segments, layout, block=None, attend=None):
+    def _run_blocks(self, h, t_emb, mod_segments, layout, block=None, attend=None, motion_block=None):
         rope = rope_rotation(self.rope_freqs(layout.position_ids, h.device), h.dtype)
         if self.cards is not None and not block:           # a block hook works on the whole stream inside a block, so it keeps to one card
-            done = self.cards.run(self, h, t_emb, mod_segments, rope, attend, {"layout": layout, "rope": rope}, self.cancel_check)
+            done = self.cards.run(self, h, t_emb, mod_segments, rope, attend, {"layout": layout, "rope": rope, "motion_block": motion_block}, self.cancel_check)
             if done is not None:
                 return done
         probe, stamps = self._probe_now, []
@@ -801,6 +801,8 @@ class MiniMaxH3Model(nn.Module):
                 stamps.append(self._probe_clock(h.device))
             if self.cancel_check is not None:
                 self.cancel_check()                           # a hard Stop ends the step here, between two blocks, not at the end of the step
+            if motion_block is not None:
+                motion_block(i, h, layout)
             info = {"heads": blk.attn.heads, "head_dim": blk.attn.head_dim, "block_index": i, "layout": layout, "rope": rope}
             if block:                                         # a block hook that rebuilds the block itself (Shadow negative) needs what the block was given
                 self.block_state = {"t_emb": t_emb, "mod_segments": mod_segments, "rope": rope, "attend": attend, "info": info, "layout": layout}
@@ -950,7 +952,7 @@ class MiniMaxH3Model(nn.Module):
         t_emb = self._time_embedding(unique_t, device, text_states.dtype)
         if self._probe_now is not None:
             self._probe_now["embed"] = self._probe_clock(device) - began
-        h = self._run_blocks(h, t_emb, mod_segments, layout, block, attend)
+        h = self._run_blocks(h, t_emb, mod_segments, layout, block, attend, payload.get("motion_block"))
 
         # target streams are single contiguous segments (audio then video, last two)
         va, vb, _ = next(s for s in layout.segments if s[2] == "video")

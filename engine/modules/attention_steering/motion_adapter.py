@@ -9,6 +9,32 @@ SCOPE = "motion_scope_v1"
 TRACK = "motion_v1"
 # Translation (y, x), expansion, rotation, local contrast, two rhythm phases, foreground motion.
 WIDTH = 8
+BLOCKS = 16
+DEPTH = "motion_depth_v1"
+
+
+def depths(trials, seed, amount):
+    """Learn from per-block exploration actually applied, never older input-only trials."""
+    center = np.full(BLOCKS, .20)
+    for row in trials:
+        sample = row["rows"].get(DEPTH)
+        if not (isinstance(sample, np.ndarray) and sample.shape == (3, BLOCKS)
+                and sample.dtype.kind == "f" and np.isfinite(sample).all() and np.abs(sample).max() <= 1):
+            continue
+        _, probe, mask = sample
+        faults = row.get("faults") or {}
+        motion = faults.get("motion")
+        if motion in ("little", "missing", "excessive"):
+            update = .025 if motion != "excessive" else -.035
+        elif not motion and faults.get("variability"):
+            continue
+        else:
+            reward = {"great": .65, "exceptional": 1.}.get(row.get("grade"), .25) if row["reward"] > 0 else -1.
+            update = reward * .4 * probe
+        center = np.clip(center + (mask == 1) * (update + .02 * (.20-center)), .065, .32)
+    rng = np.random.default_rng([int(seed or 0) % (1 << 64), 516])
+    draw = np.clip(center + amount * rng.uniform(-.12, .12, BLOCKS), .04, .36)
+    return [draw.tolist(), (draw-center).tolist()]
 
 
 def describe(rows):
@@ -105,7 +131,7 @@ def prepare(run, history):
     center = np.clip(center, -.85, .85)
     draw = np.clip(center + min(1., amount * np.clip(spread, .4, 1.8)) * rng.uniform(-1, 1, WIDTH), -1., 1.)
     return dict(scope=identity, count=len(trials), examples=len(examples), measured=len(measured),
-                trial=[draw.tolist(), (draw-center).tolist()])
+                depth=depths(trials, run.seed, amount), trial=[draw.tolist(), (draw-center).tolist()])
 
 
 def foreground(previous, now, grid, source=None):
@@ -193,6 +219,13 @@ class Motion:
                 or not torch.isfinite(self.trial).all() or self.trial.abs().max() > 1.001):
             raise ValueError("Invalid motion adapter plan")
         self.scope = torch.tensor(list(bytes.fromhex(identity)), dtype=torch.uint8, device="cpu")
+        self.depth = torch.tensor(plan.get("depth", [[0.] * BLOCKS] * 2), device="cpu", dtype=torch.float32)
+        if (self.depth.shape != (2, BLOCKS) or not torch.isfinite(self.depth).all()
+                or self.depth[0].min() < 0 or self.depth.abs().max() > .361):
+            raise ValueError("Invalid motion block strengths")
+        self.gains = self.depth[0].tolist()
+        self.hits = {}
+        self.patches = None
         self.controls = self.trial[0].tolist()
         self.plan = plan
         self.changed = {}
@@ -204,12 +237,14 @@ class Motion:
 
     def prediction(self, video):
         state = self.run.hooks.state
+        self.patches = None
         if not state.reading and not state.probing and self.controls[7]:
             # Keep only the video, never a view that holds the full sampler buffer.
             self.forecast = video.detach().clone()
 
     def __call__(self, video, prefix):
         state = self.run.hooks.state
+        self.patches = None
         if state.reading or state.probing or not any(self.controls):
             return video
         chunk = self.run.values.get("stream_chunk", (0,))[0]
@@ -218,9 +253,47 @@ class Motion:
         controls = [c * self.scale for c in self.controls]
         result = adjust(video, prefix, controls, chunk * 1.37, evidence, self.forecast)
         self.forecast = None
+        if result is not video and any(self.gains):
+            from engine.models.h3.dit import pad_to_patch_size, patchify_video
+            patch = self.run.model.denoiser.patch_size
+            delta = pad_to_patch_size(result.float() - video.float(), patch)
+            self.patches = patchify_video(delta, patch)
+            self.skip = (prefix + 1) * (self.patches.shape[0] // video.shape[2])
         if result is not video and state.step not in self.changed:
             self.changed[state.step] = (result != video).any()
         return result
+
+    def block(self, i, hidden, layout, offset=0):
+        """Use one rotating quarter of the video projection per block.
+
+        Each channel gets four bounded additions across 16 blocks. Keep only the
+        small patch differences between calls, never a full hidden-state copy.
+        """
+        import torch
+        if i >= BLOCKS or self.patches is None or not self.gains[i]:
+            return
+        span = next(((a, b) for a, b, kind in layout.segments if kind == "video"), None)
+        if not span or span[1] - span[0] != len(self.patches):
+            return
+        start, end = max(span[0]+self.skip, offset), min(span[1], offset+len(hidden))
+        if start >= end:
+            return
+        width = hidden.shape[-1]
+        lo, hi = width * (i % 4) // 4, width * (i % 4 + 1) // 4
+        weight = self.run.model.denoiser.video_patch_proj.weight[lo:hi].to(hidden.device, torch.float32)
+        changed = []
+        for a in range(start, end, 8192):
+            b = min(end, a+8192)
+            part = hidden[a-offset:b-offset, lo:hi]
+            patches = self.patches[a-span[0]:b-span[0]].to(hidden.device)
+            delta = torch.nn.functional.linear(patches, weight)
+            edited = torch.add(part.float(), delta, alpha=self.gains[i]).to(part)
+            edited = torch.where(torch.isfinite(edited), edited, part)
+            changed.append((part != edited).any())
+            part.copy_(edited)
+        key = (self.run.hooks.state.step, i, hidden.device)
+        hit = torch.stack(changed).any()
+        self.hits[key] = hit | self.hits[key] if key in self.hits else hit
 
     def report(self):
         import torch
@@ -229,9 +302,17 @@ class Motion:
         self.changed.clear()
         subject = int(torch.stack(self.evidence).sum()) if self.evidence else 0
         self.evidence.clear()
-        self.last = (steps, subject)
+        coverage = np.zeros((self.run.hooks.state.steps, BLOCKS), dtype=bool)
+        for device in {k[2] for k in self.hits}:
+            keys = [key for key in self.hits if key[2] == device]
+            for (step, i, _), hit in zip(keys, torch.stack([self.hits[k] for k in keys]).tolist()):
+                if 0 <= step < len(coverage):
+                    coverage[step, i] |= hit
+        self.hits.clear()
+        self.last = (steps, subject, coverage.any(0))
         self.applied = steps > 0
         return (f"motion adapter {steps}/{self.run.hooks.state.steps} steps changed, "
+                f"motion blocks 0-15: {coverage.any(0).sum()}/{BLOCKS} changed ({coverage.sum()}/{coverage.size} block steps), "
                 f"motion strength {self.scale:.0%}, foreground motion detected in {subject} steps, rated trials {int(self.plan['count'])}, {int(self.plan['examples'])} liked motion examples, "
                 f"{int(self.plan['measured'])} measured trials")
 
@@ -245,7 +326,12 @@ class Motion:
         if self.applied and not self.committed:
             self.committed.append(self.last)
         if self.committed:
-            steps, subject = map(sum, zip(*self.committed))
+            import torch
+            steps, subject, masks = zip(*self.committed)
+            steps, subject = sum(steps), sum(subject)
+            mask = torch.from_numpy(np.any(masks, axis=0)).float()
+            if mask.any():
+                self.run.capture(DEPTH, torch.cat((self.depth, mask[None])))
             if len(self.committed) > 1:
                 self.run.note(f"Steering applied, motion adapter changed {steps} steps across "
                               f"{len(self.committed)} chunks, foreground motion detected in {subject} steps")

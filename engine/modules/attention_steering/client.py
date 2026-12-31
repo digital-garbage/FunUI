@@ -176,7 +176,7 @@ def prepare(run):
         strength, exploration = plan["interpretation"][:2]
         if settings.get("reader_adapter") and strength:
             from . import adapter
-            plan["reader_adapter"] = adapter.prepare(run, exploration)
+            plan["reader_adapter"] = adapter.prepare(run, exploration, all_rows)
         run.note(f"Learned interpretation from {count} ratings, strength {strength:.2f}, exploration {exploration:.2f}")
     if settings.get("reader_adapter") or settings.get("motion_adapter"):
         plan["adapter_missed"] = sum((r.get("faults") or {}).get("adherence") in ("missing", "both")
@@ -203,7 +203,7 @@ def received(job_id, arrays, key=None):
     from . import adapter, motion_adapter
     if key and motion_adapter.ROW in arrays and motion_adapter.SCOPE in arrays:
         from client import taste
-        names = (motion_adapter.ROW, motion_adapter.SCOPE, motion_adapter.TRACK)
+        names = (motion_adapter.ROW, motion_adapter.SCOPE, motion_adapter.TRACK, motion_adapter.DEPTH)
         taste.capture(key, motion_adapter.KIND, {k: arrays[k] for k in names if k in arrays},
                       prompt_id=job_id, keep=KEEP)
     if key and adapter.ROW in arrays and adapter.SCOPE in arrays:

@@ -50,12 +50,47 @@ def fit(rows, identity):
     return weights, count
 
 
-def prepare(run, exploration):
+def recall_scale(rows, history, identity):
+    """Compare the latest rated clip with the preceding five in the same reader scope."""
+    from .motion_taste import describe
+    target = np.frombuffer(bytes.fromhex(identity), dtype=np.uint8)
+    recent = [row for row in rows if np.array_equal(row["rows"].get(SCOPE), target)][-6:]
+    if not recent:
+        return 1.
+    by_job = {r["prompt_id"]: r["rows"].get("motion_v1") for r in history if r.get("prompt_id")}
+    tracks = []
+    for row in recent:
+        track = by_job.get(row.get("prompt_id"))
+        if (isinstance(track, np.ndarray) and track.shape == (3, 6, 4, 110) and track.dtype.kind == "f"
+                and np.isfinite(track).all() and np.abs(track).max() <= 2.01
+                and track[..., 74:].min() >= 0 and track[..., 74:].max() <= 1):
+            tracks.append(track)
+        elif row is recent[-1]:
+            tracks.clear()
+    scale = 1.
+    if len(tracks) >= 3:
+        windows, reliable = describe(np.stack(tracks))
+        if reliable[-1]:
+            # Require similar timing and magnitude in both camera and local motion.
+            difference = (windows[:-1] - windows[-1]).reshape(-1, 4, 2, 4)
+            distance = np.linalg.norm(difference, axis=-1).mean(1).max(1)
+            repeats = int(((distance < .09) & reliable[:-1]).sum())
+            if repeats >= 2:
+                scale = max(.25, 1. - .18 * repeats)
+    for age, row in enumerate(reversed(recent)):
+        if (row.get("faults") or {}).get("variability") == "repetitive":
+            scale = min(scale, .30 + .14 * age)
+    return scale
+
+
+def prepare(run, exploration, history):
     identity = scope(run.model_files, run.reading)
-    weights, count = fit(run.taste.rows(KIND), identity)
+    rows = run.taste.rows(KIND)
+    weights, count = fit(rows, identity)
+    recall = recall_scale(rows, history, identity)
     rng = np.random.default_rng([int(run.seed or 0) % (1 << 64), 8129])
     trial = rng.choice([-1., 1.], size=weights.shape) * (exploration / np.sqrt(RANK))
-    return dict(scope=identity, count=count, weights=weights.tolist(), trial=trial.tolist())
+    return dict(scope=identity, count=count, weights=weights.tolist(), trial=trial.tolist(), recall=recall)
 
 
 class Reader:
@@ -72,9 +107,12 @@ class Reader:
         if (any(t.shape != (RANK, RANK) or not torch.isfinite(t).all() for t in (weights, self.trial))
                 or weights.norm() > 2.001 or self.trial.abs().max() > .354):
             raise ValueError("Invalid reader adapter weights")
-        self.matrix = weights + self.trial
-        self.active = bool(self.matrix.any())
+        self.recall = float(plan.get("recall", 1.))
+        if not 0 <= self.recall <= 1:
+            raise ValueError("Invalid reader recall")
+        self.weights = weights
         self.learning = bool(self.trial.any())
+        self.active = self.learning or bool(weights.any())
         self.projections = None
         self.pending = None
         self.applied = False
@@ -89,15 +127,26 @@ class Reader:
             width = words.shape[-1]
             rng = np.random.default_rng(71439)
             left, right = torch.from_numpy(rng.standard_normal((2, RANK, width), dtype=np.float32))
-            self.projections = left.T.to(words.device), (self.matrix @ normalize(right, dim=1)).to(words.device)
-        left, right = self.projections
+            right = normalize(right, dim=1)
+            self.projections = (left.T.to(words.device), (self.weights @ right).to(words.device),
+                                (self.trial @ right).to(words.device))
+        left, learned, fresh = self.projections
         x = words.float()
         unit = normalize(x, dim=-1)
-        response = (unit @ left).tanh() @ right
-        # Keep the row length and bound the tangent even on unusual text activations.
-        delta = response - (response * unit).sum(-1, keepdim=True) * unit
+        features = (unit @ left).tanh()
+
+        def bounded(right):
+            response = features @ right
+            tangent = response - (response * unit).sum(-1, keepdim=True) * unit
+            return tangent / tangent.norm(dim=-1, keepdim=True).clamp_min(1.)
+
+        # Separate budgets so a strong memory cannot consume the exploration allowance.
+        delta = self.recall * bounded(learned)
+        if self.learning:
+            share = .5 if self.count else 1.
+            delta = (1 - share) * delta + share * bounded(fresh)
         self.scale = self.run.values.get("adapter_scale", 1.)
-        delta = .10 * self.scale * delta / delta.norm(dim=-1, keepdim=True).clamp_min(1.)
+        delta = .05 * self.scale * delta
         edited = (normalize(unit + delta, dim=-1) * x.norm(dim=-1, keepdim=True)).to(words)
         edited = torch.where(torch.isfinite(edited).all(-1, keepdim=True), edited, words)
         protected = self.run.values.get("adapter_protected")
@@ -112,7 +161,7 @@ class Reader:
         self.pending = None
         self.applied |= rows > 0
         label = "trial" if self.count == 1 else "trials"
-        return f", reader adapter {rows} rows changed, {self.count} rated {label}, reader strength {self.scale:.0%}" + ("" if self.learning else " (fixed)")
+        return f", reader adapter {rows} rows changed, {self.count} rated {label}, reader strength {self.scale:.0%}, recall {self.recall:.0%}" + ("" if self.learning else " (fixed)")
 
     def save(self):
         if self.applied and self.learning:

@@ -134,3 +134,96 @@ def test_explicit_prompt_and_correction_reduce_both_adapters(bench):
     assert any("reader strength 65%" in s and "motion strength 65%" in s for s in second.notes)
     detailed, _ = generate(long)
     assert any("reader strength" in s and "reader strength 100%" not in s for s in detailed.notes)
+
+
+def test_block_changes_beyond_input_only(bench, monkeypatch):
+    from engine.tests import tiny_h3
+    monkeypatch.setitem(tiny_h3.DENOISER, "num_layers", 50)
+    visits = []
+    apply = ma.Motion.block
+
+    def check(self, i, hidden, layout, offset=0):
+        before = hidden.clone()
+        apply(self, i, hidden, layout, offset)
+        changed = (before != hidden).any(-1)
+        if i < 16:
+            a, b = next((a, b) for a, b, kind in layout.segments if kind == "video")
+            assert not changed[:a+self.skip].any() and not changed[b:].any()
+            assert changed.any()
+            visits.append((self.run.hooks.state.step, i))
+        else:
+            assert not changed.any()
+
+    monkeypatch.setattr(ma.Motion, "block", check)
+    full, data, pending, _ = send(bench, ON)
+    assert set(visits) == {(step, i) for step in range(4) for i in range(16)}
+    assert any("motion blocks 0-15: 16/16 changed (64/64 block steps)" in n for n in full.notes)
+    assert data[ma.DEPTH].shape == (3, 16) and data[ma.DEPTH][2].all()
+    monkeypatch.setattr(ma.Motion, "block", lambda *args: None)
+    old, previous, _, _ = send(bench, ON)
+    np.testing.assert_array_equal(data[ma.ROW], previous[ma.ROW])
+    assert ma.DEPTH not in previous and not same(full, old)
+    learning.finish("depth", pending, {"captures": full.captures})
+    taste.rate("depth", "liked", grade="exceptional")
+    row = taste.Handle("fox").rows(ma.KIND)[0]
+    trial = row["rows"][ma.DEPTH]
+    learned = np.array(ma.depths([row], 3, 0.))[0]
+    assert np.all((learned - .20) * trial[1] > 0)
+    masked = trial.copy()
+    masked[2, :8] = 0
+    partial = dict(row, rows={ma.DEPTH: masked})
+    np.testing.assert_allclose(ma.depths([partial], 3, 0.)[0][:8], .20)
+    assert ma.depths([{"rows": {}}], 3, .6) == ma.depths([], 3, .6)
+
+
+def test_reader_repetition_leaves_exploration_independent():
+    identity = adapter.scope({}, "once")
+    target = np.frombuffer(bytes.fromhex(identity), dtype=np.uint8)
+    rows = [{"prompt_id": str(i), "rows": {adapter.SCOPE: target, adapter.ROW: np.full((8, 8), .2)},
+             "reward": 1} for i in range(4)]
+    history = [{"prompt_id": str(i), "rows": {"motion_v1": track([.4, 0.])}} for i in range(4)]
+    run = SimpleNamespace(model_files={}, reading="once", taste=SimpleNamespace(rows=lambda kind: rows), seed=3)
+    repeated = adapter.prepare(run, .6, history)
+    assert 0 < repeated["recall"] < 1
+    history[-1]["rows"]["motion_v1"] = track([-.4, 0.])
+    new = adapter.prepare(run, .6, history)
+    assert new["recall"] == 1. and new["trial"] == repeated["trial"]
+    assert new["weights"] == repeated["weights"]
+    rows[-1]["faults"] = {"variability": "repetitive"}
+    assert adapter.prepare(run, .6, history)["recall"] == .3
+
+
+def test_reader_bound_and_weak_recall():
+    run = SimpleNamespace(values={"sampling_manifest": {"model": {"files": {}}}}, model=SimpleNamespace())
+    plan = dict(scope=adapter.scope({}, "once"), count=2, weights=np.full((8, 8), .24).tolist(),
+                trial=(.3 * np.eye(8)).tolist())
+    words = torch.randn(20, 128, generator=torch.Generator().manual_seed(46))
+    fixed = adapter.Reader(run, dict(plan, recall=0.)).apply(words, False)
+    regular = adapter.Reader(run, plan).apply(words, False)
+    assert not torch.equal(words, fixed) and not torch.equal(fixed, regular)
+    assert ((regular - words).norm(dim=1) / words.norm(dim=1)).max() <= .05001
+
+
+def test_motion_block_shards_match_single_device():
+    from engine.models.h3 import cards
+    from engine.models.h3.tests.test_parallel import tiny_model
+    model = tiny_model()
+    state = SimpleNamespace(step=0, steps=1, reading=False, probing=False)
+    run = SimpleNamespace(values={"sampling_manifest": {"model": {"files": {}}}},
+                          model=SimpleNamespace(denoiser=model), hooks=SimpleNamespace(state=state))
+    plan = dict(scope=adapter.scope({}, "motion"), trial=[[.3]*8, [.2]*8], depth=ma.depths([], 2, .6))
+    motion = ma.Motion(run, plan)
+    generator = torch.Generator().manual_seed(5)
+    video = motion(torch.randn(1, 8, 3, 4, 4, generator=generator), 0)
+    audio = torch.randn(1, 6, 2, 5, generator=generator)
+    text = torch.randn(1, 4, 24, generator=generator)
+
+    def sample():
+        return model(video, audio, .7, text, {"motion_block": motion.block})
+
+    full = sample()
+    model.cards = cards.Cards(["cpu"] * 3)
+    split = sample()
+    assert model.cards.steps == 1
+    for first, second in zip(full, split):
+        torch.testing.assert_close(first, second, atol=1e-4, rtol=1e-4)
