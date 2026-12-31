@@ -440,7 +440,7 @@ def rate(prompt_id, rating, axis=None, faults=None, marks=None, grade=None):
                     for r in hit:
                         r["reward"] = REWARD[rating]
                         r.pop("grade", None)
-                        if grade and path.stem == "h3_reader":
+                        if grade and path.stem in ("h3_reader", "h3_motion"):
                             r["grade"] = grade
                         r.pop("axis", None)
                         r.pop("faults", None)
@@ -495,7 +495,7 @@ def rate(prompt_id, rating, axis=None, faults=None, marks=None, grade=None):
                     continue
                 row = {"prompt_id": prompt_id, "reward": REWARD[rating], "rows": pending["rows"], "keep": keep,
                        "only": pending.get("only"), "mixed": bool(pending.get("mixed"))}
-                if grade and kind == "h3_reader":
+                if grade and kind in ("h3_reader", "h3_motion"):
                     row["grade"] = grade
                 if faults:
                     row["faults"] = faults
@@ -876,6 +876,7 @@ class Handle:
 
 # What each kind of learning is for, for the Files panel. Kinds are written by modules; an unknown kind shows its name.
 KIND_INFO = {
+    "h3_motion": ("H3 motion adapter", "Camera, local movement and rhythm trials learned from ratings"),
     "h3_reader": ("H3 prompt reader", "Rated adjustments to the prompt reader, separate from Attention steering"),
     "attention_steering": ("Attention steering", "Prompt and previous-frame focus tried on rated clips"),
     "ideas": ("Ideas", "Phrases from your prompts, and which ideas were in liked and disliked clips"),

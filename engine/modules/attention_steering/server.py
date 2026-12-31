@@ -106,7 +106,12 @@ def sample(run):
     if (getattr(run, "settings", None) or {}).get("interpret"):
         from .interpret_h3 import attach
         interpretation = attach(run, learned.get("interpretation"))
-    if not (prompt or temporal or interpretation):
+    adapter = None
+    if (getattr(run, "settings", None) or {}).get("motion_adapter") and learned.get("motion_adapter"):
+        from .motion_adapter import Motion
+        adapter = Motion(run, learned["motion_adapter"])
+        run.hooks.motion_adapter = adapter
+    if not (prompt or temporal or interpretation or adapter):
         run.note(f"Steering skipped, {targets}, both targets zero")
         return
     gains = learned.get("gains", [1.] * 36)
@@ -123,6 +128,14 @@ def sample(run):
     words = correction.spans(values, targets_k, plan.get("positions"))
     # Every token of a marked word that this prompt holds, relative to the text.
     marked = sorted({j for key, indices in words if key in targets_k for j in indices})
+    if adapter or learned.get("reader_adapter"):
+        from .adapter import freedom
+        if marked and "adapter_start" in values:
+            start = values["adapter_start"]
+            values["adapter_protected"] = [j-start for j in marked if start <= j < values["prompt"].shape[1]]
+        missed = min(3, max(0, int(learned.get("adapter_missed", 0))))
+        values["adapter_scale"] = freedom(values.get("spoken", ""), missed)
+        values["adapter_freedom"] = lambda text: freedom(text, missed)
     lean = (lambda p: max(p, 0.)) if marked else (lambda p: p)
     if marked:
         # Leaning away from the prompt would undo the marked words. Record the
@@ -151,7 +164,7 @@ def sample(run):
             seen.add(bi)
             checkpoints = (0, state.steps // 2, state.steps - 1)
             snapshot = not reported and state.steps >= 3 and state.step in checkpoints
-            streaming = interpretation and "stream_chunk" in values
+            streaming = (interpretation or adapter) and "stream_chunk" in values
             measure = snapshot or (streaming and state.steps >= 3 and state.step in checkpoints)
             if measure and not getattr(state, "reading", False) and bi in trajectory.BLOCKS and (state.step, bi) not in motion:
                 layout = info.get("layout")
@@ -230,7 +243,7 @@ def sample(run):
             track = torch.stack([motion[key].cpu() if motion.get(key) is not None else blank.cpu() for key in order])
             track = track.reshape(3, len(trajectory.BLOCKS), *blank.shape).cpu()
             if torch.isfinite(track).all():
-                if "stream_chunk" in values and interpretation:
+                if "stream_chunk" in values and (interpretation or adapter):
                     staged[:] = [track]
                 else:
                     run.capture("motion_v1", track)
@@ -238,18 +251,24 @@ def sample(run):
                 tracks = 0
         return tracks
 
-    if interpretation:
-        commit_read, save_read = values["commit_read"], values["save_read"]
+    if interpretation or adapter:
+        commit_read, save_read = values.get("commit_read"), values.get("save_read")
 
         def commit():
-            commit_read()
+            if commit_read:
+                commit_read()
+            if adapter:
+                adapter.commit()
             completed.extend(staged)
             staged.clear()
             grids.clear()
             motion.clear()
 
         def save():
-            save_read()
+            if save_read:
+                save_read()
+            if adapter:
+                adapter.save()
             if completed:
                 # Four chronological windows for the whole clip, preserving the legacy shape.
                 sequence = torch.cat(completed, dim=2)
@@ -263,8 +282,11 @@ def sample(run):
         if failed is not None or i != state.steps - 1:
             return
         if reported:
-            if interpretation and "stream_chunk" in values and not state.reading and not state.probing:
-                if interpretation():
+            if (interpretation or adapter) and "stream_chunk" in values and not state.reading and not state.probing:
+                measured = interpretation and interpretation()
+                if adapter:
+                    adapter.report()
+                if measured or adapter:
                     capture_motion()
             return
         reported = True
@@ -272,7 +294,10 @@ def sample(run):
                      for device in {c.device for c in raised_rows})
         suppressed = int(observed_correction.pop("suppressed", 0))
         interpreted = interpretation() if interpretation else False
-        if not stats["rows"] and not (raised or suppressed or interpreted):
+        motion_status = adapter.report() if adapter else ""
+        if adapter and "stream_chunk" not in values:
+            adapter.save()
+        if not stats["rows"] and not (raised or suppressed or interpreted or adapter):
             why = ("no indexed sampling attention calls" if not seen else
                    f"no blocks in 10-45 (saw {min(seen)}-{max(seen)})")
             if stats["skips"]:
@@ -294,10 +319,10 @@ def sample(run):
                 if c:
                     observed_gains[block] = gains[block]
                     applied_phases.add(phase)
-        active = changed or raised or suppressed or bool(interpreted)
+        active = changed or raised or suppressed or bool(interpreted) or bool(adapter and adapter.applied)
         status = "applied" if active else "skipped"
         if not changed and active:
-            status += ", no query rows changed" if interpreted else ", only to the marked words or region"
+            status += ", no query rows changed" if interpreted or adapter else ", only to the marked words or region"
         observed = sum(x is not None for x in samples.values())
         if changed and observed == 3:
             paths = torch.cat([samples[i].cpu() for i in sorted(samples)], dim=1)
@@ -305,7 +330,7 @@ def sample(run):
                 run.capture("paths_v1", paths)
             else:
                 observed = 0
-        tracks = capture_motion() if changed or interpreted else 0
+        tracks = capture_motion() if changed or interpreted or adapter else 0
         schedule = phases if state.steps >= 3 else PHASES[0]
         maximum = max(gains)*max(schedule)
         captured, eligible = values.get("semantic_coverage", (0, 0))
@@ -320,7 +345,8 @@ def sample(run):
                  f"opposing votes {semantic.get('supported', 0)}, contrast passed {semantic.get('passed', 0)}, "
                  f"marked words boosted in {len(raised_rows)} attention calls ({raised} head-token pairs), suppression {suppressed} video rows"
                  + (f", {dials[2]} {'/'.join(f'{x:+.2f}' for x in dials[0])}" if dials else "")
-                 + (f", {interpreted}" if interpreted else ""))
+                 + (f", {interpreted}" if interpreted else "")
+                 + (f", {motion_status}" if adapter else ""))
         if active:
             # With the prompt left out the model read the ideas, not the typed prompt: the rating is kept under the ideas.
             dropped = bool(values.get("prompt_dropped"))

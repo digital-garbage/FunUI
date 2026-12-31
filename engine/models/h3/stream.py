@@ -229,6 +229,8 @@ def run(env: Env) -> dict:
         k = chunk_prompt(timed, i, cf, env.fps)
         if k >= 0:
             used.add(k)
+        if freedom := env.sample_values.get("adapter_freedom"):
+            env.sample_values["adapter_scale"] = freedom(timed[k][1] if k >= 0 else env.prompt)
         key = (k, lead and i > 0)
         if key not in conds:
             if env.encode is None or (k < 0 and not key[1]):

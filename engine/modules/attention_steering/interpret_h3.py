@@ -108,6 +108,7 @@ def attach(run, plan):
     if run.settings.get("reader_adapter") and run.learned.get("reader_adapter"):
         from .adapter import Reader
         reader = Reader(run, run.learned["reader_adapter"])
+        values["adapter_start"] = start
     vary = run.settings.get("evolve_chunks")
     word_plan = run.learned.get("concepts", {}) if run.settings.get("concepts") else {}
     main_read = [values["prompt"], depths, None, {}]

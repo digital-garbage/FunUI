@@ -4,9 +4,9 @@ export const FORGET = "-Just forget it-";
 export const RATING_PREFIX = "User rated this enhanced prompt as:";
 export const NOT_RATED = "This prompt was not rated.";
 export const CHOICES = [
-  { value: "10", label: "Liked", hint: "Good result. A small positive update for the H3 prompt reader." },
-  { value: "Great", label: "Great", hint: "A stronger like for the H3 prompt reader." },
-  { value: "Exceptional", label: "Exceptional", hint: "The strongest like for the H3 prompt reader." },
+  { value: "10", label: "Liked", hint: "Good result. A small positive update for H3’s prompt and motion adapters." },
+  { value: "Great", label: "Great", hint: "A stronger like for H3’s prompt and motion adapters." },
+  { value: "Exceptional", label: "Exceptional", hint: "The strongest like for H3’s prompt and motion adapters." },
   { value: "1", label: "Disliked", hint: "All aspects were wrong." },
 ];
 const LEGACY = [

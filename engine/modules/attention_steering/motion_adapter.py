@@ -1,0 +1,255 @@
+"""Online motion policy for H3. Keep old movement examples separate from actual adapter trials."""
+import numpy as np
+
+from . import adapter, motion_taste
+
+KIND = "h3_motion"
+ROW = "motion_trial_v1"
+SCOPE = "motion_scope_v1"
+TRACK = "motion_v1"
+# Translation (y, x), expansion, rotation, local contrast, two rhythm phases, foreground motion.
+WIDTH = 8
+
+
+def describe(rows):
+    """Convert reliable tracks into compact targets without forwarding any previous clip."""
+    found = []
+    for row in reversed(rows):
+        track = row["rows"].get(TRACK)
+        if (isinstance(track, np.ndarray) and track.shape == (3, 6, 4, 110) and track.dtype.kind == "f"
+                and np.isfinite(track).all() and np.abs(track).max() <= 2.01
+                and track[..., 74:].min() >= 0 and track[..., 74:].max() <= 1):
+            found.append((row, track))
+            if len(found) == 256:
+                break
+    if not found:
+        return []
+    movement, ok = motion_taste.describe(np.stack([track for _, track in found]))
+    results = []
+    for (row, _), windows, good in zip(found, movement, ok):
+        if not good or not np.isfinite(windows).all():
+            continue
+        camera = windows[:, :4]
+        local = windows[:, 6]
+        speed = np.linalg.norm(camera, axis=1) + local
+        rhythm = [speed[0] - speed[2], speed[1] - speed[3]]
+        results.append((row, np.tanh(3 * np.r_[camera.mean(0), local.mean(), rhythm, (local * windows[:, 7]).mean()])))
+    return results
+
+
+def prepare(run, history):
+    identity = adapter.scope(run.model_files, "motion")
+    target = np.frombuffer(bytes.fromhex(identity), dtype=np.uint8)
+    trials = []
+    for row in run.taste.rows(KIND):
+        data = row["rows"]
+        x = data.get(ROW)
+        faults = row.get("faults") or {}
+        if (np.array_equal(data.get(SCOPE), target) and isinstance(x, np.ndarray)
+                and x.shape == (2, WIDTH) and x.dtype.kind == "f" and np.isfinite(x).all()
+                and np.abs(x).max() <= 1.001 and row["reward"]
+                and (not faults or "motion" in faults or "variability" in faults)
+                and not row.get("axis")):
+            trials.append(row)
+    # Legacy tracks teach preferred movement, never which weights caused it.
+    examples = describe([r for r in history if r["reward"] > 0 and ROW not in r["rows"]])
+    measured = describe(trials)
+    by_id = {id(row): m for row, m in measured}
+    rng = np.random.default_rng([int(run.seed or 0) % (1 << 64), 5197])
+    amount = float(run.settings.get("interpret_exploration", .6)) if (
+        run.settings.get("interpret") and run.settings.get("manual_exploration")) else .6
+    weights = np.zeros(WIDTH)
+    spread = 1.
+    for row in trials:
+        faults = row.get("faults") or {}
+        motion, variety = faults.get("motion"), faults.get("variability")
+        spread = 1 + .85 * (spread - 1)
+        if variety:
+            spread += .45 if variety == "repetitive" else -.35
+        if variety and not motion:
+            continue
+        draw, perturbation = row["rows"][ROW]
+        if motion in ("little", "missing", "excessive"):
+            sign = -1 if motion == "excessive" else 1
+            # Explicit amount feedback also works before a response model exists.
+            weights[[4, 7]] += .24 * sign
+            weights[:4] *= 1.12 if sign > 0 else .65
+            if sign < 0:
+                weights[5:] *= .7
+        else:
+            reward = {"great": .65, "exceptional": 1.}.get(row.get("grade"), .25) if row["reward"] > 0 else -1.
+            weights = .98 * weights + .35 * reward * perturbation
+            if motion == "wrong":
+                spread += .45
+                weights -= .14 * draw
+        if row["reward"] > 0 and id(row) in by_id:
+            examples.append((row, by_id[id(row)]))
+        weights = np.clip(weights, -.85, .85)
+    center = weights.copy()
+    center[7] += .35  # Try extending coherent motion from the first clip.
+    if examples:
+        # Choose a single liked pattern so opposite pans don't always cancel.
+        scores = np.array([{"great": 2., "exceptional": 4.}.get(r.get("grade"), 1.) for r, _ in examples])
+        pick = rng.choice(len(examples), p=scores / scores.sum()) if amount else scores.argmax()
+        goal = examples[pick][1]
+        if len(measured) >= 4:
+            # Learn how signed trials moved the probes, allowing cross-effects between controls.
+            x = np.stack([r["rows"][ROW][0] for r, _ in measured]).astype(float)
+            y = np.stack([v for _, v in measured])
+            design = x - x.mean(0)
+            response = np.linalg.solve(design.T @ design + np.eye(WIDTH), design.T @ (y-y.mean(0)))
+            error = goal - (y.mean(0) + (center-x.mean(0)) @ response)
+            center += .45 * np.tanh(response @ error)
+        else:
+            center += .22 * goal
+    center = np.clip(center, -.85, .85)
+    draw = np.clip(center + min(1., amount * np.clip(spread, .4, 1.8)) * rng.uniform(-1, 1, WIDTH), -1., 1.)
+    return dict(scope=identity, count=len(trials), examples=len(examples), measured=len(measured),
+                trial=[draw.tolist(), (draw-center).tolist()])
+
+
+def foreground(previous, now, grid, source=None):
+    """Estimate local displacement beyond the dominant pan, without wrapping edges.
+
+    A localized coherent flow is evidence of an independently moving subject.
+    This cannot identify people or distinguish them from other moving objects.
+    """
+    import torch
+    import torch.nn.functional as F
+
+    n, _, h, w = now.shape
+    before = F.normalize(previous, dim=1)
+    current = F.normalize(now, dim=1)
+    padded = F.pad(before, (1, 1, 1, 1))
+    scores = []
+    for y in range(3):
+        for x in range(3):
+            scores.append((current * padded[:, :, y:y+h, x:x+w]).sum(1))
+    scores = torch.stack(scores, dim=1)
+    # Exclude the border from both the pan vote and the foreground correction.
+    pan = scores[:, :, 1:-1, 1:-1].mean((2, 3)).argmax(1).view(n, 1, 1, 1)
+    best, where = scores.max(1, keepdim=True)
+    gap = best - scores.gather(1, pan.expand_as(best))
+    valid = ((best - .35) * 3).clamp(0, 1) * ((gap - .1) * 3).clamp(0, 1)
+    valid = F.pad(valid[:, :, 1:-1, 1:-1], (1, 1, 1, 1))
+    offsets = torch.cat((where % 3 - pan % 3, where // 3 - pan // 3), dim=1).float()
+    flow = F.avg_pool2d(offsets * valid, 3, 1, 1)
+    # Isolated coincidences in noise should not count as subject movement.
+    support = F.avg_pool2d(valid, 3, 1, 1)
+    mask = ((support - .32) * 3).clamp(0, 1) * (flow.norm(dim=1, keepdim=True) * 2).clamp(0, 1)
+    delta = flow.movedim(1, -1) * grid.new_tensor([2/(w-1), 2/(h-1)])
+    source = now if source is None else source
+    shifted = F.grid_sample(source, grid + delta, padding_mode="border", align_corners=True)
+    return mask * (shifted - source)
+
+
+def adjust(video, prefix, controls, phase, evidence=None, forecast=None):
+    """Change only new video latents. Never feed the end of a shot back to its start."""
+    import torch
+    import torch.nn.functional as F
+
+    source = video[0, :, prefix:].transpose(0, 1).float()
+    frames, _, h, w = source.shape
+    if frames < 2 or min(h, w) < 2:
+        return video
+    previous, now = source[:-1], source[1:]
+    dy, dx, zoom, roll, local, beat, swing, subject = controls
+    y, x = torch.meshgrid(torch.linspace(-1, 1, h, device=video.device, dtype=torch.float32),
+                          torch.linspace(-1, 1, w, device=video.device, dtype=torch.float32), indexing="ij")
+    grid = torch.stack((x - 2*(dx + zoom*x - roll*y)/(w-1), y - 2*(dy + zoom*y + roll*x)/(h-1)), dim=-1)
+    warped = F.grid_sample(previous, grid.expand(frames-1, -1, -1, -1), padding_mode="border", align_corners=True)
+    residual = now - previous
+    # Estimate locally changing areas relative to this frame, without a subject mask.
+    energy = residual.square().mean(1, keepdim=True)
+    gate = (energy / energy.mean((2, 3), keepdim=True).clamp_min(1e-6) - .8).clamp(0, 1)
+    t = (torch.arange(frames-1, device=video.device, dtype=torch.float32) + .5) * (2*np.pi / max(4, frames-1)) + phase
+    pulse = (beat*t.sin() + swing*t.cos())[:, None, None, None]
+    change = .09 * (warped - previous) + (.13 * local * gate + .06 * pulse) * residual
+    if subject and min(h, w) >= 4:
+        guide = source
+        if forecast is not None and forecast.shape == video.shape and forecast.device == video.device:
+            guide = forecast[0, :, prefix:].transpose(0, 1).float()
+        movement = foreground(guide[:-1], guide[1:], torch.stack((x, y), dim=-1), now)
+        if evidence is not None:
+            evidence.append((movement.abs() > 1e-5).any())
+        change = change + .18 * subject * movement
+    # Limit each frame's RMS change and preserve its original scale.
+    rms = now.square().mean((1, 2, 3), keepdim=True).sqrt()
+    size = change.square().mean((1, 2, 3), keepdim=True).sqrt().clamp_min(1e-6)
+    out = now + change * (.16 * rms / size).clamp_max(1.)
+    out = out * (rms / out.square().mean((1, 2, 3), keepdim=True).sqrt().clamp_min(1e-6))
+    result = video.clone()
+    result[0, :, prefix+1:] = torch.where(torch.isfinite(out), out, now).transpose(0, 1).to(video)
+    return result
+
+
+class Motion:
+    def __init__(self, run, plan):
+        import torch
+        self.run = run
+        identity = adapter.scope(run.values["sampling_manifest"]["model"]["files"], "motion")
+        self.trial = torch.tensor(plan["trial"], device="cpu", dtype=torch.float32)
+        if (plan.get("scope") != identity or self.trial.shape != (2, WIDTH)
+                or not torch.isfinite(self.trial).all() or self.trial.abs().max() > 1.001):
+            raise ValueError("Invalid motion adapter plan")
+        self.scope = torch.tensor(list(bytes.fromhex(identity)), dtype=torch.uint8, device="cpu")
+        self.controls = self.trial[0].tolist()
+        self.plan = plan
+        self.changed = {}
+        self.applied = False
+        self.evidence = []
+        self.forecast = None
+        self.committed = []
+        self.scale = 1.
+
+    def prediction(self, video):
+        state = self.run.hooks.state
+        if not state.reading and not state.probing and self.controls[7]:
+            # Keep only the video, never a view that holds the full sampler buffer.
+            self.forecast = video.detach().clone()
+
+    def __call__(self, video, prefix):
+        state = self.run.hooks.state
+        if state.reading or state.probing or not any(self.controls):
+            return video
+        chunk = self.run.values.get("stream_chunk", (0,))[0]
+        evidence = self.evidence if state.step not in self.changed else None
+        self.scale = self.run.values.get("adapter_scale", 1.)
+        controls = [c * self.scale for c in self.controls]
+        result = adjust(video, prefix, controls, chunk * 1.37, evidence, self.forecast)
+        self.forecast = None
+        if result is not video and state.step not in self.changed:
+            self.changed[state.step] = (result != video).any()
+        return result
+
+    def report(self):
+        import torch
+        steps = int(torch.stack(list(self.changed.values())).sum()) if self.changed else 0
+        self.forecast = None
+        self.changed.clear()
+        subject = int(torch.stack(self.evidence).sum()) if self.evidence else 0
+        self.evidence.clear()
+        self.last = (steps, subject)
+        self.applied = steps > 0
+        return (f"motion adapter {steps}/{self.run.hooks.state.steps} steps changed, "
+                f"motion strength {self.scale:.0%}, foreground motion detected in {subject} steps, rated trials {int(self.plan['count'])}, {int(self.plan['examples'])} liked motion examples, "
+                f"{int(self.plan['measured'])} measured trials")
+
+    def commit(self):
+        if self.applied:
+            self.committed.append(self.last)
+        self.applied = False
+        self.forecast = None
+
+    def save(self):
+        if self.applied and not self.committed:
+            self.committed.append(self.last)
+        if self.committed:
+            steps, subject = map(sum, zip(*self.committed))
+            if len(self.committed) > 1:
+                self.run.note(f"Steering applied, motion adapter changed {steps} steps across "
+                              f"{len(self.committed)} chunks, foreground motion detected in {subject} steps")
+            if not subject:
+                self.trial[:, 7] = 0.
+            self.run.capture(ROW, self.trial)
+            self.run.capture(SCOPE, self.scope)
