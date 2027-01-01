@@ -85,6 +85,8 @@
 }
 .cx-choice-row:hover { border-color: var(--accent); background: var(--accent-soft); }
 .cx-choice-label { font-size: var(--fs-4); }
+.cx-choice-line { display: flex; align-items: center; gap: var(--sp-3); }
+.cx-choice-line > .cx-choice-row { flex: 1; min-inline-size: 0; }
 
 .cx-popover {
   position: fixed; pointer-events: auto;

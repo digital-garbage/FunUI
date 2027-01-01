@@ -13,6 +13,7 @@ import { el } from "../internals/el.js";
 import { glyphNode } from "../internals/icons.js";
 import { setText } from "../internals/text.js";
 import { uid } from "../internals/ids.js";
+import { hintButton } from "../internals/hintmark.js";
 import { mount, unmount } from "../internals/portal.js";
 import { claimFor } from "../internals/zlayer.js";
 import { push } from "../internals/dismiss.js";
@@ -211,28 +212,33 @@ define("modal", "prompt", ({ title, label, value = "", placeholder, confirmLabel
   return handle;
 });
 
-/** Pick one of a list. Resolves the chosen id, or null. */
-define("modal", "choice", ({ title, subtitle, items = [], onPick } = {}) => {
+/** Pick one of a list. Resolves the chosen id, or null. `fold`: each hint waits behind a "?" beside its row. */
+define("modal", "choice", ({ title, subtitle, items = [], onPick, fold = false } = {}) => {
   let settle;
   const result = new Promise((resolve) => { settle = resolve; });
 
   const list = el("div", { cls: "cx-choice-list" });
+  const marks = [];
   for (const item of items) {
-    list.append(el("button", {
+    const row = el("button", {
       cls: ["cx-choice-row", "cx-focusable"],
       attrs: { type: "button", disabled: item.disabled },
       children: [
         el("span", { cls: "cx-choice-label", text: item.label }),
-        item.hint ? el("span", { cls: "cx-hint", text: item.hint }) : null,
+        item.hint && !fold ? el("span", { cls: "cx-hint", text: item.hint }) : null,
       ].filter(Boolean),
       on: { click: () => { settle(item.id); if (onPick) onPick(item.id); handle.close("picked"); } },
-    }));
+    });
+    if (!(fold && item.hint)) { list.append(row); continue; }
+    const mark = hintButton(item.label, () => item.hint);
+    marks.push(mark);
+    list.append(el("div", { cls: "cx-choice-line", children: [row, mark.node] }));
   }
 
   const handle = open({
     title, subtitle, size: "sm",
     body: { node: list },
-    onClose: (reason) => { if (reason !== "picked") settle(null); },
+    onClose: (reason) => { marks.forEach((m) => m.close()); if (reason !== "picked") settle(null); },
   });
   handle.result = result;
   return handle;
