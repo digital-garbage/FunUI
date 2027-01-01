@@ -344,9 +344,16 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
     const family = slots?.find((s) => s.node === "FunUI Model")?.inputs?.family;
     return m.unavailable_for.includes(family);
   }
+  // The settings the picked model has a use for. One that belongs to a switch this model does not have stands on its own.
+  function offeredSettings(settings) {
+    const gone = Object.keys(settings).filter((k) => unavailable(settings[k]));
+    if (!gone.length) return settings;
+    return Object.fromEntries(Object.entries(settings).filter(([k]) => !gone.includes(k)).map(([k, s]) => [k,
+      gone.some((g) => g in (s.when || {})) ? { ...s, when: Object.fromEntries(Object.entries(s.when).filter(([g]) => !gone.includes(g))) } : s]));
+  }
   function offeredModules() {
     return Object.fromEntries(Object.entries(modulesById).filter(([, m]) => !unavailable(m)).map(([id, m]) => [id,
-      Object.values(m.settings || {}).some(unavailable) ? { ...m, settings: Object.fromEntries(Object.entries(m.settings).filter(([, s]) => !unavailable(s))) } : m]));
+      Object.values(m.settings || {}).some(unavailable) ? { ...m, settings: offeredSettings(m.settings) } : m]));
   }
   const cameraId = "conditioning_shot_camera";
   function disabledModules(values) {

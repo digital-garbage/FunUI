@@ -876,8 +876,8 @@ class Handle:
 
 # What each kind of learning is for, for the Files panel. Kinds are written by modules; an unknown kind shows its name.
 KIND_INFO = {
-    "h3_motion": ("H3 motion adapter", "Camera, local movement and rhythm trials learned from ratings"),
-    "h3_reader": ("H3 prompt reader", "Rated adjustments to the prompt reader, separate from Attention steering"),
+    "h3_motion": ("Motion adapter", "Camera, local movement and rhythm trials learned from ratings"),
+    "h3_reader": ("Prompt reader", "Rated adjustments to the prompt reader, separate from Attention steering"),
     "attention_steering": ("Attention steering", "Prompt and previous-frame focus tried on rated clips"),
     "ideas": ("Ideas", "Phrases from your prompts, and which ideas were in liked and disliked clips"),
     "shot_camera": ("Movement infusion", "Camera moves, views and words your prompts and ratings taught"),

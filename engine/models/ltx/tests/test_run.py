@@ -690,6 +690,75 @@ def test_ideas_run_on_ltx_25_too(made25, monkeypatch):
     assert "Ideas added" in said and "error" not in said.lower(), job.notes
 
 
+def test_the_adapters_run_on_ltx_25_too(made25, monkeypatch, tmp_path):
+    from client import learning, taste
+    monkeypatch.setattr(taste, "ROOT", tmp_path)
+    manifest, _pending, _ = learning.prepare(request(made25[2], attention_steering={"enabled": True, "reader_adapter": True, "motion_adapter": True}))
+    job = run(made25, manifest)[2]
+    assert {"reader_trial_v1", "motion_trial_v1"} <= set(job.captures["attention_steering"]), job.notes
+
+
+@pytest.mark.parametrize("beside", [{}, {"two_stage": {"enabled": True, "method": "plain"}}, {"ideas": {"enabled": True, "use": "only"}},
+                                    {"sampling": {"cfg": 3.0}}, {"picture": True, "guides": True}], ids=str)
+def test_the_adapters_learn_on_ltx(made, monkeypatch, beside):
+    """Both change what the model is shown, leave the start picture and the sound's half of the words alone, and come back to be rated."""
+    from client import learning, taste
+    from engine.modules.attention_steering import adapter, motion_adapter
+    monkeypatch.setattr(taste, "ROOT", made[1].root / "taste-adapters")
+    for kind in ("attention_steering", adapter.KIND, motion_adapter.KIND):
+        taste.clear_kind("default", kind)
+    beside, media = dict(beside), {}
+    if beside.pop("picture", False):
+        picture = io.BytesIO()
+        Image.new("RGB", (128, 128), (200, 40, 10)).save(picture, format="PNG")
+        media = {"source_image": [{"sha256": made[1].put(picture.getvalue(), "image/png"), "name": "start.png"}]}
+    if beside.pop("guides", False):
+        media["last_image"] = pinned(made, 20, "end.png")
+    clips, words = [], []
+    real, read = dit.LTXAVModel.forward, dit.LTXAVModel.preprocess_text_embeds
+
+    def spy(self, video, audio, sigma, *a, **kw):
+        clips.append((video.float().clone(), audio.float().clone()))
+        return real(self, video, audio, sigma, *a, **kw)
+
+    monkeypatch.setattr(dit.LTXAVModel, "forward", spy)
+    monkeypatch.setattr(dit.LTXAVModel, "preprocess_text_embeds", lambda self, c: words.append(c.float().clone()) or read(self, c))
+
+    def go(name, **settings):
+        clips.clear(), words.clear()
+        asked = request(made[2], attention_steering={"enabled": True, "interpret_exploration": 0., "manual_exploration": True, "interpret": True, **settings},
+                        size={"width": 128, "height": 128, "length": 33}, **beside)
+        asked["inputs"]["media"] = media
+        manifest, pending, _ = learning.prepare(asked)
+        if "ideas" in beside:
+            manifest["learned"]["ideas"] = {"ideas": {"own": OWN}}
+        job = run(made, manifest)[2]
+        learning.finish(name, pending, {"captures": job.captures})
+        return job, list(clips), list(words)
+
+    _job, bare, said = go("bare")
+    taste.clear_kind("default", "attention_steering")
+    job, moved, told = go("one", reader_adapter=True, motion_adapter=True)
+    note = next(n for n in job.notes if "Steering applied" in n)
+    assert "motion adapter" in note and " 0/" not in note.partition("motion adapter")[2].partition("motion strength")[0]
+    first, other = bare[0], moved[0]
+    assert torch.equal(first[0][:, :, :2 if "source_image" in media else 1], other[0][:, :, :2 if "source_image" in media else 1])
+    assert not torch.equal(first[0], other[0]) and torch.equal(first[1], other[1])
+    if "sampling" in beside:                                            # both answers of a step see the same clip
+        assert all(torch.equal(moved[i][0], moved[i + 1][0]) for i in range(0, len(moved), 2))
+    only = "ideas" in beside                                            # the typed prompt is not read, so its reader has nothing to change
+    assert torch.equal(said[0], told[0]) is only
+    assert torch.equal(said[0][:, :1], told[0][:, :1]) and torch.equal(said[0][..., 32:], told[0][..., 32:])
+    taste.rate("one", "liked", grade="great")
+    rows = {kind: taste.Handle("default").rows(kind) for kind in (adapter.KIND, motion_adapter.KIND)}
+    assert len(rows[motion_adapter.KIND]) == 1 and rows[motion_adapter.KIND][0]["grade"] == "great"
+    assert len(rows[adapter.KIND]) == (0 if only else 1)
+    assert rows[motion_adapter.KIND][0]["rows"][motion_adapter.TRACK].shape == (3, 6, 4, 110)
+    job = go("two", reader_adapter=True, motion_adapter=True)[0]
+    note = next(n for n in job.notes if "Steering applied" in n)
+    assert "rated trials 1" in note and (only or "1 rated trial" in note)
+
+
 @pytest.mark.parametrize("beside", [{}, {"two_stage": {"enabled": True, "method": "plain"}}, {"ideas": {"enabled": True, "use": "add"}},
                                     {"ideas": {"enabled": True, "use": "only"}}, {"sampling": {"cfg": 3.0}}, {"picture": True},
                                     {"picture": True, "guides": True}, {"guides": True, "two_stage": {"enabled": True, "method": "plain"}},

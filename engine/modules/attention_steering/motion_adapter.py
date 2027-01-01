@@ -1,4 +1,4 @@
-"""Online motion policy for H3. Keep old movement examples separate from actual adapter trials."""
+"""Online motion policy for H3 and LTX. Keep old movement examples separate from actual adapter trials."""
 import numpy as np
 
 from . import adapter, motion_taste
@@ -83,7 +83,7 @@ def prepare(run, history):
     by_id = {id(row): m for row, m in measured}
     rng = np.random.default_rng([int(run.seed or 0) % (1 << 64), 5197])
     amount = float(run.settings.get("interpret_exploration", .6)) if (
-        run.settings.get("interpret") and run.settings.get("manual_exploration")) else .6
+        getattr(run, "family", "") != "ltx" and run.settings.get("interpret") and run.settings.get("manual_exploration")) else .6
     weights = np.zeros(WIDTH)
     spread = 1.
     for row in trials:
@@ -227,6 +227,7 @@ class Motion:
         self.hits = {}
         self.patches = None
         self.kept = None
+        self.paired = False
         self.controls = self.trial[0].tolist()
         self.plan = plan
         self.changed = {}
@@ -241,15 +242,19 @@ class Motion:
         if state.suggesting:
             return
         self.patches = None
+        if state.negative:                               # the clip's own answer comes next
+            return
         if not state.reading and not state.probing and self.controls[7]:
             # Keep only the video, never a view that holds the full sampler buffer.
             self.forecast = video.detach().clone()
 
     def __call__(self, video, prefix):
         state = self.run.hooks.state
-        if state.suggesting:                             # a second answer to the same step starts from the same changed clip
+        if state.suggesting or self.paired:              # a second answer to the same step starts from the same changed clip
+            self.paired = False
             result, self.patches = self.kept or (video, None)
             return result
+        self.paired = state.negative                     # guidance asks for the negative prompt's answer first, then for the prompt's
         self.patches = self.kept = None
         if state.reading or state.probing or not any(self.controls):
             return video
@@ -260,34 +265,43 @@ class Motion:
         result = adjust(video, prefix, controls, chunk * 1.37, evidence, self.forecast)
         self.forecast = None
         if result is not video and any(self.gains):
-            from engine.models.h3.dit import pad_to_patch_size, patchify_video
-            patch = self.run.model.denoiser.patch_size
-            delta = pad_to_patch_size(result.float() - video.float(), patch)
-            self.patches = patchify_video(delta, patch)
+            self.patches = self.patched(result.float() - video.float())
             self.skip = (prefix + 1) * (self.patches.shape[0] // video.shape[2])
         if result is not video and state.step not in self.changed:
             self.changed[state.step] = (result != video).any()
         self.kept = (result, self.patches)
         return result
 
-    def block(self, i, hidden, layout, offset=0):
-        """Use one rotating quarter of the video projection per block.
+    def patched(self, delta):
+        """A change of the clip as the model's rows take it in: [rows, patch]."""
+        from engine.models.h3.dit import pad_to_patch_size, patchify_video
+        patch = self.run.model.denoiser.patch_size
+        return patchify_video(pad_to_patch_size(delta, patch), patch)
 
-        Each channel gets four bounded additions across 16 blocks. Keep only the
-        small patch differences between calls, never a full hidden-state copy.
-        """
-        import torch
+    def projection(self):
+        return self.run.model.denoiser.video_patch_proj
+
+    def block(self, i, hidden, layout, offset=0):
         if i >= BLOCKS or self.patches is None or not self.gains[i]:
             return
         span = next(((a, b) for a, b, kind in layout.segments if kind == "video"), None)
         if not span or span[1] - span[0] != len(self.patches):
             return
+        self.write(i, hidden, span, offset)
+
+    def write(self, i, hidden, span, offset=0):
+        """Use one rotating quarter of the video projection per block. `hidden` [rows, width] is changed in place.
+
+        Each channel gets four bounded additions across 16 blocks. Keep only the
+        small patch differences between calls, never a full hidden-state copy.
+        """
+        import torch
         start, end = max(span[0]+self.skip, offset), min(span[1], offset+len(hidden))
         if start >= end:
             return
         width = hidden.shape[-1]
         lo, hi = width * (i % 4) // 4, width * (i % 4 + 1) // 4
-        proj = self.run.model.denoiser.video_patch_proj
+        proj = self.projection()
         # A quantized file may store this layer in codes or with a separate scale. Only the layer itself can read those.
         plain = proj.weight.dtype in (torch.float32, torch.bfloat16, torch.float16) and proj.weight.shape[0] == width
         weight = proj.weight[lo:hi].to(hidden.device, torch.float32) if plain else None
@@ -353,3 +367,21 @@ class Motion:
                 self.trial[:, 7] = 0.
             self.run.capture(ROW, self.trial)
             self.run.capture(SCOPE, self.scope)
+
+
+class LTXMotion(Motion):
+    """The same on LTX, whose picture rows are a stream of their own, one row for each place of the clip."""
+
+    def patched(self, delta):
+        return delta[0].flatten(1).T
+
+    def projection(self):
+        return self.run.model.denoiser.patchify_proj
+
+    def around(self, i, rows, inner):
+        """One block of the model with its share of the change added to the picture's rows on the way in."""
+        if i < BLOCKS and self.patches is not None and self.gains[i]:
+            video = rows[0].clone()                      # another module may still hold the rows as they were
+            self.write(i, video[0], (0, len(self.patches)))
+            rows = (video, *rows[1:])
+        return inner(rows)

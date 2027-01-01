@@ -65,7 +65,7 @@ class RunHooks:
         self.blocks: Dict[int, List[Callable]] = {}        # block(i) wrappers for one block; None key: every block
         self.state = RunState()
         self.motion_adapter: Optional[Callable] = None
-        self.interpret: Optional[Callable] = None             # H3 refined positive text, after any per-step edits
+        self.interpret: Optional[Callable] = None             # fn(words, main) -> words: the positive text after any per-step edits (H3: refined, LTX: as the text encoder gives it)
         self.text_edits: List[Callable] = []                 # fn(embeds [1, S, C]) -> embeds: changes the words the model reads, each model call
         self.text_switch: Optional[Callable] = None          # fn(step, steps, embeds) -> (embeds, token tags) to read at this step instead, or None
         self.text_more: Optional[Callable] = None            # fn(embeds) -> (embeds, token tags): the same prompt with rows added behind it, for this call only, or None

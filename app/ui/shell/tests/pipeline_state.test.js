@@ -1024,6 +1024,18 @@ test("a setting the picked model has no use for is left out of its module and co
   assert.equal(ps.currentValues().steer.sound, 2);
 });
 
+test("a setting whose switch the picked model does not have stands on its own there", async () => {
+  const ps = load([]);
+  lastApi.modules = async () => ({ modules: [{ id: "steer", settings: { enabled: { default: false }, interpret: { default: false, unavailable_for: ["ltx"] },
+    reader: { default: false, when: { enabled: true, interpret: true } } } }], sinks: [{ node: "FunUI Settings", input: "settings" }] });
+  lastApi.pipeline = async () => ({ slots: [{ id: "model", node: "FunUI Model", inputs: { family: "ltx" } },
+    { id: "settings", node: "FunUI Settings", inputs: { settings: "{}" } }], incomplete: [], refused: [], queueable: true });
+  await ps.ensureLoaded();
+  assert.deepEqual(ps.modulesById().steer.settings.reader.when, { enabled: true });
+  await ps.save({ inputs: { model: { family: "h3" } } });
+  assert.deepEqual(ps.modulesById().steer.settings.reader.when, { enabled: true, interpret: true });
+});
+
 test("Movement infusion settings and wheel share the project override and clear old disables together", async () => {
   const posts = [], ps = load(posts), id = "conditioning_shot_camera";
   lastApi.modules = async () => ({ modules: [{ id, settings: { enabled: { default: true } } }] });

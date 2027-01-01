@@ -7,7 +7,7 @@ import { clipById } from "../../shell/clips.js";
 import { takeOfClip } from "../../shell/takes.js";
 import { shownVideo } from "../../shell/selection.js";
 import { addComment, learnClock } from "../composer/chat.js";
-import { ASPECTS, detailedRating, faultsOf, CHOICES, FORGET, hintFor, nameOf, tasteOf } from "./choices.js";
+import { ASPECTS, detailedRating, faultsOf, CHOICES, FORGET, nameOf, tasteOf } from "./choices.js";
 
 /** What to say when a rating taught nothing, or "" when it did. The reason is the server's own. */
 export function notTaught(r, ps) {
@@ -133,9 +133,8 @@ export default {
       const now = issues && Object.keys(issues).length > 1 ? `${Object.keys(issues).length} issues` : nameOf(t.rating);
       const button = c.button.sm({ icon: now ? undefined : "star", label: now ? `★ ${now.split(" - ")[0]}` : "Rate scene…", minChars: 12, tone: now ? "neutral" : "ghost", title: `${now ? `Rated: ${now}. ` : ""}Rate this video, now or later. The rating is saved and learned from right away`,
         onClick: async () => {
-          const family = (app.pipeline.slots() || []).find((x) => x.node === "FunUI Model")?.inputs?.family;
           const items = [
-            ...CHOICES.map((o) => ({ id: o.value, label: o.label, hint: hintFor(o, family) })),
+            ...CHOICES.map((o) => ({ id: o.value, label: o.label, hint: o.hint })),
             { id: "details", label: "Rate by aspect", hint: "Motion, composition, visual quality, prompt adherence and variability" },
             { id: FORGET, label: "Forget my rating", hint: "Clear this clip’s feedback." },
           ];

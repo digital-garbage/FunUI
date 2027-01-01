@@ -127,6 +127,11 @@ def choose(rows, cond=None, *, matched=False):
     return max((t for t in candidates if t != last), key=score)
 
 
+def missed(rows):
+    """How many of the last clips of this prompt left out something it asked for."""
+    return sum((r.get("faults") or {}).get("adherence") in ("missing", "both") for r in rows[-6:])
+
+
 def prepare(run):
     settings = getattr(run, "settings", None) or {}
     if settings.get("force"):
@@ -143,7 +148,16 @@ def prepare(run):
     counts = len(rows), len(local)
     least = max(grip(local), .5 * grip(rows[-20:]))                 # clips of this prompt first, then how the model has been doing lately
     if on_ltx:
-        return ltx_learn.prepare(run, rows, cond, least), {}
+        plan = ltx_learn.prepare(run, rows, cond, least)
+        if settings.get("reader_adapter") and not getattr(run, "ideas_only", False):
+            from . import adapter
+            plan["reader_adapter"] = adapter.prepare(run, .6, rows)
+        if settings.get("motion_adapter"):
+            from . import motion_adapter
+            plan["motion_adapter"] = motion_adapter.prepare(run, rows)
+        if settings.get("reader_adapter") or settings.get("motion_adapter"):
+            plan["adapter_missed"] = missed(local)
+        return plan, {}
 
     dials, taught = text_dials.choose(rows, cond, getattr(run, "reading", "once"))
     run.note(f"{taught} ratings of the text dials, " + ", ".join(f"{name} {x:+.2f}" for name, x in zip(text_dials.NAMES, dials)))
@@ -179,8 +193,7 @@ def prepare(run):
             plan["reader_adapter"] = adapter.prepare(run, exploration, all_rows)
         run.note(f"Learned interpretation from {count} ratings, strength {strength:.2f}, exploration {exploration:.2f}")
     if settings.get("reader_adapter") or settings.get("motion_adapter"):
-        plan["adapter_missed"] = sum((r.get("faults") or {}).get("adherence") in ("missing", "both")
-                                     for r in all_local[-6:])
+        plan["adapter_missed"] = missed(all_local)
     if settings.get("motion_adapter"):
         from . import motion_adapter
         plan["motion_adapter"] = motion_adapter.prepare(run, all_rows)

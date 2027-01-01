@@ -547,6 +547,8 @@ def _run(manifest, ctx) -> dict:
         def edited(states):                                    # what modules do to the words, before the denoiser's text blocks
             for edit in hooks.text_edits:
                 states = edit(states)
+            if hooks.interpret is not None:
+                states = hooks.interpret(states, True)
             return read(states)
 
         context = edited(cond)
@@ -593,12 +595,18 @@ def _run(manifest, ctx) -> dict:
                 if held is not None:                              # the start picture stays what it is, at noise level zero
                     video = video * held[0] + held[1] * (1 - held[0])
                 riding = [(z if not loose else torch.lerp(z, n, float(sigma.reshape(-1)[0]) * loose), frame, loose) for z, n, frame, loose in passes]
-                velocity = model.denoiser(video.to(dtype), audio.to(dtype), sigma, words, frame_rate=FPS, guides=riding,
+                moved, adapt = video, hooks.motion_adapter
+                if adapt is not None:                             # the model is shown a clip that moves a little differently
+                    moved = adapt(video, 0 if held is None else 1)
+                    extra["block"] = [adapt.around]
+                velocity = model.denoiser(moved.to(dtype), audio.to(dtype), sigma, words, frame_rate=FPS, guides=riding,
                                           denoise_mask=None if held is None else held[0].expand(x.shape[0], -1, -1, -1, -1), **extra)
                 out = ms.calculate_denoised(sigma, pack(*(v.float() for v in velocity)), pack(video, audio).float())
                 if held is not None:
                     video, audio = unpack(out)
                     out = pack(video * held[0] + held[1] * (1 - held[0]), audio)
+                if adapt is not None:
+                    adapt.prediction(unpack(out)[0])
                 return out
 
             denoise = guidance.cfg(hooks.wrap("model_call", model_call), context, other, cfg, hooks=hooks.guidance(),

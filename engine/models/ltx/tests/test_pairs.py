@@ -24,6 +24,8 @@ FEATURES = {
     "consistency sampler": {"sampling": {"sampler": "h3_detail"}},
     "attention_steering forced": {"attention_steering": {**ON, "force": True, "force_prompt": 0.5, "force_previous": 1.0, "force_sound": -0.5}},
     "attention_steering learned": {"attention_steering": ON},
+    "prompt reader": {"attention_steering": {**ON, "reader_adapter": True}},
+    "motion adapter": {"attention_steering": {**ON, "motion_adapter": True}},
     "ideas add": {"ideas": {**ON, "use": "add"}},
     "ideas only": {"ideas": {**ON, "use": "only"}},
     "ideas exaggerate": {"ideas": {**ON, "use": "exaggerate"}},
@@ -103,7 +105,14 @@ def test_two_features_work_together(pairs, one, other):
 
 
 
-@pytest.mark.parametrize("more", [(), ("attention_steering forced",), ("guidance",)])
+def test_the_adapters_act_beside_what_steering_already_does(pairs):
+    plain = pairs("attention_steering learned")
+    for name, said in (("prompt reader", "reader adapter"), ("motion adapter", "motion adapter 4/4 steps changed")):
+        clip = pairs(name)
+        assert not same(clip, plain) and any("Steering applied" in n and said in n for n in clip.notes), clip.notes
+
+
+@pytest.mark.parametrize("more", [(), ("attention_steering forced",), ("motion adapter",), ("prompt reader",), ("guidance",)])
 def test_a_suggestion_at_full_strength_in_every_step_is_the_clip_with_ideas_added(pairs, monkeypatch, more):
     monkeypatch.setitem(FEATURES, "whole", {"ideas": {**ON, "use": "beside", "beside": 1.0, "beside_steps": 8}})
     whole = pairs("whole", *more)

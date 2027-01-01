@@ -208,7 +208,7 @@ def test_motion_block_shards_match_single_device():
     from engine.models.h3 import cards
     from engine.models.h3.tests.test_parallel import tiny_model
     model = tiny_model()
-    state = SimpleNamespace(step=0, steps=1, reading=False, probing=False, suggesting=False)
+    state = SimpleNamespace(step=0, steps=1, reading=False, probing=False, suggesting=False, negative=False)
     run = SimpleNamespace(values={"sampling_manifest": {"model": {"files": {}}}},
                           model=SimpleNamespace(denoiser=model), hooks=SimpleNamespace(state=state))
     plan = dict(scope=adapter.scope({}, "motion"), trial=[[.3]*8, [.2]*8], depth=ma.depths([], 2, .6))

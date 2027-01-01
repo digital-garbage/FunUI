@@ -1,4 +1,4 @@
-"""A rank-eight residual at the output of H3's token refiner.
+"""A rank-eight residual on the prompt's rows: at the output of H3's token refiner, and on the picture's half of what LTX's text encoder gives.
 
 Replay signed perturbations on the client. The fixed input/output projections are
 regenerated on the worker. Only a small mixing matrix changes between jobs.
@@ -26,6 +26,8 @@ def freedom(text, missed=0):
 
 def scope(files, reading):
     parts = [(files.get(k) or {}).get("sha256", "") for k in ("text_encoder", "denoiser")]
+    if files.get("text_projection"):                                        # LTX may read through a file of its own
+        parts.append(files["text_projection"].get("sha256", ""))
     return hashlib.blake2b("|".join([reading, *parts]).encode(), digest_size=16).hexdigest()
 
 
@@ -140,7 +142,7 @@ class Reader:
         manifest = run.values["sampling_manifest"]
         identity = scope(manifest["model"]["files"], getattr(run.model, "reading", "once"))
         if plan.get("scope") != identity:
-            raise ValueError("Reader adapter belongs to a different H3 model or reading")
+            raise ValueError("Reader adapter belongs to a different model or reading")
         self.identity = torch.tensor(list(bytes.fromhex(identity)), dtype=torch.uint8, device="cpu")
         self.count = int(plan["count"])
         weights, self.trial = [torch.tensor(plan[k], device="cpu", dtype=torch.float32) for k in ("weights", "trial")]

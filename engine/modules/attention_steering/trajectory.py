@@ -9,8 +9,12 @@ def sites(layout, device, prefix=0):
     if not signature or len(signature) != 5:
         return None
     _, frames, h, w, _ = signature
-    h, w = h // 2, w // 2  # H3 packs each 2x2 latent patch into one video row
     span = next(((a, b) for a, b, kind in layout.segments if kind == "video"), None)
+    return places(span, frames, h // 2, w // 2, device, prefix)  # H3 packs each 2x2 latent patch into one video row
+
+
+def places(span, frames, h, w, device, prefix=0):
+    """Where to look in the video's rows `span`, which are `frames` of h by w."""
     if not span or frames - prefix < 2 or min(h, w) < 3 or span[1] - span[0] != frames*h*w:
         return None
     # Four adjacent-frame pairs, 6x6 interior points and their 3x3 search windows.

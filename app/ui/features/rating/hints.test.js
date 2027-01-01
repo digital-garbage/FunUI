@@ -2,11 +2,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { setupDom, teardownDom } from "../../composer/tests/_dom.js";
 
-test("rating hints wait behind a \"?\", and only a loaded H3 hears about adapters", async () => {
+test("rating hints wait behind a \"?\", for every model", async () => {
   setupDom();
   try {
     const { default: rating } = await import("./index.js");
-    for (const [family, said] of [["h3", /adapters/], ["ltx", /same as Liked/]]) {
+    for (const [family, said] of [["h3", /adapters/], ["ltx", /adapters/]]) {
       const project = { scenes: [{ id: "a", text: "first" }], scene_renders: { a: { media: { filename: "a.mp4" } } } };
       const app = { project: { project, selected: null, pref: () => "", setPref() {} }, selection: { focus: "a", pick() {} }, api: {},
         pipeline: { slots: () => [{ node: "FunUI Model", inputs: { family } }], currentValues: () => ({}), activeModules: () => [{ id: "learner", learns: true, settings: {} }], useful: () => true }, on: () => () => {} };

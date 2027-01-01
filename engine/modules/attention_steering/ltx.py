@@ -10,7 +10,7 @@ import base64
 import numpy as np
 import torch
 
-from . import FORCED, GROUPS, LEVERS, LTX_RANGES, STRUCTURE_BLOCK, fast, forced
+from . import FORCED, GROUPS, LEVERS, LTX_RANGES, STRUCTURE_BLOCK, fast, forced, trajectory
 
 LAYERS = {"video_text": "prompt", "video_self": "previous", "audio_to_video": "sound"}
 AT_ONCE = 1 << 24          # numbers widened to float32 together
@@ -72,13 +72,78 @@ def nudge(values, packed, width):
     return True
 
 
+def adapters(run):
+    """(the prompt reader, the motion adapter) that this run trains, None for one that is off."""
+    learned, settings, values = run.learned or {}, run.settings or {}, run.values
+    reader = motion = None
+    if (settings.get("reader_adapter") or settings.get("motion_adapter")) and "adapter_missed" in learned:
+        from .adapter import freedom
+        values["adapter_scale"] = freedom(values.get("spoken", ""), min(3, max(0, int(learned["adapter_missed"]))))
+    if settings.get("reader_adapter") and learned.get("reader_adapter"):
+        from .adapter import Reader
+        width, prompt = values.get("picture_width"), values.get("prompt")
+        if not torch.is_tensor(prompt) or not width or width >= prompt.shape[-1]:
+            run.note("Steering: the prompt reader was left out, this model does not keep the picture's half of the words apart")
+        else:
+            reader = Reader(run, learned["reader_adapter"])
+            stop = prompt.shape[1]
+
+            def interpret(words, main):
+                """The sound's half and the start token stay as they are, and so do rows that Ideas put behind the prompt."""
+                if not main or values.get("prompt_dropped") or words.shape[1] < stop:
+                    return words
+                out = words.clone()
+                out[0, 1:stop, :width] = reader.apply(words[0, 1:stop, :width], reader.pending is None)
+                return out
+
+            run.hooks.interpret = interpret
+    if settings.get("motion_adapter") and learned.get("motion_adapter"):
+        from .motion_adapter import LTXMotion
+        motion = run.hooks.motion_adapter = LTXMotion(run, learned["motion_adapter"])
+    return reader, motion
+
+
+class Tracks:
+    """How things moved in the clip, read from the picture's own attention as on H3: three steps, six depths, four moments."""
+
+    def __init__(self, state):
+        self.state, self.found, self.grids = state, {}, {}
+
+    def see(self, v, info):
+        state, size = self.state, info.get("size")
+        if state.probing or state.reading or state.suggesting or state.negative or not size:
+            return
+        depths = [n for n, b in enumerate(trajectory.BLOCKS) if b * info["blocks"] // 50 == info["block_index"]]       # H3 has 50 blocks
+        for moment, step in enumerate((0, state.steps // 2, state.steps - 1)):
+            if step != state.step or not depths or (moment, depths[0]) in self.found:
+                continue
+            key = (info["frames"], *size)
+            if key not in self.grids:
+                self.grids[key] = trajectory.places((0, key[0] * size[0] * size[1]), *key, v.device)
+            got = trajectory.measure(v, self.grids[key])
+            self.found.update({(moment, n): got for n in depths})
+
+    def save(self, run):
+        kept = {key: x.cpu() for key, x in self.found.items() if x is not None}
+        if not kept:
+            return 0
+        blank = torch.zeros_like(next(iter(kept.values())))          # no confidence: nothing was seen there
+        track = torch.stack([kept.get((moment, n), blank) for moment in range(3) for n in range(len(trajectory.BLOCKS))])
+        if not torch.isfinite(track).all():
+            return 0
+        run.capture("motion_v1", track.reshape(3, len(trajectory.BLOCKS), *blank.shape))
+        return len(kept)
+
+
 def sample(run):
     values, state = run.values, run.hooks.state
     amounts, force = amounts_of(run)
+    reader, motion = (None, None) if force else adapters(run)
+    tracks = None if force else Tracks(state)
     said = ", ".join(f"{name} " + "/".join(f"{x:+.3f}" for x in row) for name, row in zip(LEVERS, amounts))
     said = f"{'forced strength, ' if force else ''}{said} from the first quarter of the blocks to the last"
     moved = not force and nudge(values, (run.learned or {}).get("direction"), values.get("picture_width"))
-    if not (amounts.any() or moved):
+    if not (amounts.any() or moved or reader or motion):
         run.note(f"Steering skipped, {said}, every amount is zero")
         return
     used, before = dict.fromkeys(LEVERS, 0), fast.RAN.copy()
@@ -89,6 +154,8 @@ def sample(run):
         lever, block, blocks = LAYERS.get(info.get("kind")), info.get("block_index"), info.get("blocks")
         if lever is None or failed is not None or state.probing and not state.suggesting or not blocks:
             return call(q, k, v, info)
+        if lever == "previous" and tracks:
+            tracks.see(v, info)
         group = min(GROUPS - 1, block * GROUPS // blocks)
         amount = float(amounts[LEVERS.index(lever), group])
         if lever != "previous":
@@ -118,13 +185,18 @@ def sample(run):
             return
         reported = True
         ran = np.array([used[name] > 0 for name in LEVERS])
-        if not (ran.any() or moved):
+        trained = (reader.report() if reader else "") + (", " + motion.report() if motion else "")
+        if not (ran.any() or moved or reader and reader.applied or motion and motion.applied):
             run.note(f"Steering skipped, {said}, no layer to steer was met")
             return
         run.note(f"Steering applied, {said}; layers changed: {', '.join(f'{name} {n}' for name, n in used.items())}{fast.said(before)}"
-                 f"{'; prompt moved toward liked prompts' if moved else ''}{'. Nothing is learned from this clip.' if force else ''}")
+                 f"{'; prompt moved toward liked prompts' if moved else ''}{trained}{'. Nothing is learned from this clip.' if force else ''}")
         if force:
             return
+        for part in (reader, motion):
+            if part:
+                part.save()
+        tracks.save(run)
         dropped = bool(values.get("prompt_dropped"))
         embeds = values.get("chunk_prompt" if dropped else "prompt")
         if torch.is_tensor(embeds) and embeds.ndim >= 2:
