@@ -686,7 +686,8 @@ def test_an_ideas_rows_are_what_the_pipeline_makes_of_its_words(made):
 
 def test_ideas_run_on_ltx_25_too(made25, monkeypatch):
     seen, job = with_ideas(made25, monkeypatch)
-    assert "Ideas added" in " ".join(job.notes) and "error" not in " ".join(job.notes).lower(), job.notes
+    said = " ".join(n for n in job.notes if n.startswith("Ideas"))           # a machine without a video encoder on its card has an "error" of its own
+    assert "Ideas added" in said and "error" not in said.lower(), job.notes
 
 
 @pytest.mark.parametrize("beside", [{}, {"two_stage": {"enabled": True, "method": "plain"}}, {"ideas": {"enabled": True, "use": "add"}},

@@ -25,12 +25,26 @@ def looked_at(q, k, text, video, shape, ideas, saved):
     saved["ideas_at_v1"] = out.half()
 
 
+MOST = 3.                        # how far past the answer with ideas a clip may go
+
+
+def past(own, other, strength):
+    """Beyond the answer with ideas, in the direction they pulled. Every channel keeps the average and the spread it has in that answer, so the
+    push changes what is in the picture and not its light or its contrast."""
+    dims = tuple(range(2, other.ndim))
+    own, other = own.float(), other.float()
+    out = own + strength * (other - own)
+    level, spread = other.mean(dims, keepdim=True), other.std(dims, keepdim=True)
+    return (out - out.mean(dims, keepdim=True)) * (spread / out.std(dims, keepdim=True).clamp_min(1e-6)) + level
+
+
 def suggest(run):
     """"Suggest beside your prompt": the first steps are answered twice on the same noisy clip, for the prompt alone and for the prompt with the
     ideas behind it, and the clip goes `strength` of the way from the first answer to the second. Every later step reads the prompt alone.
-    At full strength only the second answer counts, so it is the only one made: an ordinary step that reads the ideas as well."""
+    At full strength only the second answer counts, so it is the only one made: an ordinary step that reads the ideas as well.
+    Past it the picture goes further the way the ideas pulled, and the sound stays at the answer with ideas."""
     values, state = run.values, run.hooks.state
-    strength = min(1., max(0., float(run.settings.get("beside", .75))))
+    strength = min(MOST, max(0., float(run.settings.get("beside", .75))))
     first = max(1, int(run.settings.get("beside_steps", 2)))
     live = {"moved": [], "seconds": 0., "failed": False, "alone": 0}
 
@@ -73,6 +87,9 @@ def suggest(run):
         size = lambda t: state.video_of(t)[0].float().norm()
         live["moved"].append(float(size(pull.to(own.dtype)) / size(own).clamp_min(1e-8)))
         live["seconds"] += time.perf_counter() - began
+        if strength > 1.:
+            video, rebuild = state.video_of(other)
+            return rebuild(past(state.video_of(own)[0], video, strength).to(video.dtype))
         return (own.float() + strength * pull).to(own.dtype)
 
     def report(i, x, denoised):

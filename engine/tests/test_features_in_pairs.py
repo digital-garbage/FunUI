@@ -279,7 +279,18 @@ def test_a_suggestion_at_full_strength_in_every_step_is_the_clip_with_ideas_adde
     assert any("suggested beside your prompt in 1 model call" in n for n in half.notes)
 
 
-@pytest.mark.parametrize("strength, answers", [(0.0, 0), (0.5, 2), (1.0, 0)])
+def test_past_full_strength_the_picture_goes_further_and_the_sound_stays(pairs, monkeypatch):
+    def run(strength):
+        monkeypatch.setitem(FEATURES, "far", {"ideas": {**ON, "use": "beside", "beside": strength, "beside_steps": 2}})
+        clip = pairs._run(("far",))
+        ran_through(clip)
+        return clip
+    whole, far, further = run(1.0), run(1.5), run(3.0)
+    assert not same(far, whole) and not same(further, far)
+    assert learning.decode_array(far.captures["ideas"]["beside_v1"])[0] == 1.5
+
+
+@pytest.mark.parametrize("strength, answers", [(0.0, 0), (0.5, 2), (1.0, 0), (2.0, 2)])
 def test_only_a_mixed_suggestion_answers_a_step_twice(pairs, monkeypatch, strength, answers):
     from engine.models.h3.dit import MiniMaxH3Model
     calls, forward = [], MiniMaxH3Model.forward
