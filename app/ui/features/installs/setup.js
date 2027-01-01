@@ -109,7 +109,8 @@ export function backendSetupNotice(app) {
             if (!state || state.failed || !installed) throw new Error(state?.failed || "Installation did not finish successfully.");
           } else if (item.kind === "encoder") {
             await app.api.encoderFix(item.value);
-            const state = await until(() => retried(() => app.api.encoderFixState()), (s) => s.state === "running");
+            const read = async () => { const s = await app.api.encoderFixState(); if (s.doing && s.state === "running") say(`${item.title}\n${s.doing}`); return s; };
+            const state = await until(() => retried(read), (s) => s.state === "running");
             if (state.state !== "done") throw new Error(state.say || "It could not be installed.");
           } else {
             await app.api.vedaDownload(item.value);

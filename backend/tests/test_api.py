@@ -925,16 +925,24 @@ def test_the_encoder_library_is_taken_from_the_drivers_own_installer_and_removed
             out = Path(cmd[-1])
             out.mkdir()
             (out / "libnvidia-encode.so.580.95.05").write_bytes(b"lib")
+            (out / "libnvcuvid.so.580.95.05").write_bytes(b"dec")
 
     monkeypatch.setattr(encoder_fix, "_run", run)
     monkeypatch.setattr(readiness, "_encode_test", lambda *a: (True, ""))
+    monkeypatch.setattr(encoder_fix, "_load_error", lambda: "" if (libs / "libnvcuvid.so.1").exists() else "libnvcuvid.so.1: cannot open")
     encoder_fix.install_encoder_library()
+    assert (libs / "libnvcuvid.so.1").read_bytes() == b"dec"
     assert (libs / "libnvidia-encode.so.1").read_bytes() == b"lib"
     for f in libs.iterdir():
         f.unlink()
     monkeypatch.setattr(readiness, "_encode_test", lambda *a: (False, "blocked"))
-    with pytest.raises(RuntimeError, match="host still blocks"):
+    with pytest.raises(RuntimeError, match="host blocks it"):
         encoder_fix.install_encoder_library()
     assert list(libs.iterdir()) == []
+    (libs / "libnvcuvid.so.1").write_bytes(b"the host's")          # a library the host gave is neither replaced nor removed
+    monkeypatch.setattr(encoder_fix, "_load_error", lambda: "undefined symbol")
+    with pytest.raises(RuntimeError, match="does not load here.*undefined symbol"):
+        encoder_fix.install_encoder_library()
+    assert [p.name for p in libs.iterdir()] == ["libnvcuvid.so.1"] and (libs / "libnvcuvid.so.1").read_bytes() == b"the host's"
     monkeypatch.setattr(encoder_fix, "can_fix", lambda what: True)
     assert readiness._row("warn", "t", "nvenc")["fix"] == "nvenc" and "fix" not in readiness._row("warn", "t")
