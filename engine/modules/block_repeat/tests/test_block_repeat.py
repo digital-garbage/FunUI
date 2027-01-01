@@ -59,3 +59,22 @@ def test_reading_a_finished_chunk_again_is_not_a_step_to_repeat():
     hooks.state.reading = False
     block(torch.zeros(2, 4))
     assert len(calls) == 1 + 3
+
+
+def test_strength_scales_only_what_the_extra_passes_add():
+    def one(strength, times=1, video_only=False):
+        hooks = RunHooks()
+        run = ModuleRun("block_repeat", {"blocks": "1", "times": times, "strength": strength}, hooks, None, model=tiny_h3(blocks=3))
+        server.sample(run)
+        hooks.state.steps = 1
+        return hooks.wrap_block(1, lambda x: x.add_(1.0))(torch.zeros(2, 4))          # in place, as the real blocks are
+
+    assert torch.equal(one(1.0), torch.full((2, 4), 2.0))
+    assert torch.equal(one(0.5), torch.full((2, 4), 1.5))
+    assert torch.equal(one(0.0), torch.full((2, 4), 1.0))
+    assert torch.equal(one(0.25, times=2), torch.full((2, 4), 1.5))
+    full, _, _ = generate({"blocks": "1-3"})
+    half, _, run = generate({"blocks": "1-3", "strength": 0.5, "video_only": True})
+    plain, _, _ = generate(None)
+    assert not torch.allclose(half, full) and not torch.allclose(half, plain) and "strength 0.5" in run.notes[-1]
+    assert torch.allclose(generate({"blocks": "1-3", "strength": 0.0})[0], plain, atol=1e-5)

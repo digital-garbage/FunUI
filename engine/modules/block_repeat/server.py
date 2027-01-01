@@ -18,6 +18,7 @@ def sample(run) -> None:
     if not chosen:
         raise ValueError(f"Block repeat: no usable blocks in {s.get('blocks')!r}, so nothing would repeat.")
     times, steps, video_only = int(s.get("times", 1)), int(s.get("steps", 0)), bool(s.get("video_only"))
+    strength = float(s.get("strength", 1.0))
     state = run.hooks.state
     live = {"repeated": 0, "why": None}
 
@@ -28,10 +29,12 @@ def sample(run) -> None:
         span = B.video_rows(state.payload) if video_only else None
         if video_only and span is None:
             live["why"] = "could not find the picture rows, so 'video only' repeated everything this run"
-        h = once.clone() if span else once          # the blocks add their residual into their input: keep the single pass whole
+        h = once.clone() if span or strength != 1.0 else once          # the blocks add their residual into their input: keep the single pass whole
         for _ in range(times):
             h = inner(h)
         live["repeated"] += 1
+        if strength != 1.0:
+            h.sub_(once).mul_(strength).add_(once)          # only what the extra passes added is scaled
         if span:
             out = once
             out[span[0]:span[1]] = h[span[0]:span[1]]
@@ -47,6 +50,7 @@ def sample(run) -> None:
         if live["why"]:
             run.note(live["why"])
         run.note(f"blocks {B.ranges(chosen)} run {times + 1}x each" + (", video only" if video_only else "")
+                 + (f", strength {strength:g}" if strength != 1.0 else "")
                  + (f", {'last' if steps > 0 else 'first'} {abs(steps)} step(s)" if steps else "")
                  + f" ({live['repeated']} repeat(s))")
 
