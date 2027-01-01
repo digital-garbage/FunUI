@@ -146,7 +146,7 @@ def sample(run) -> None:
     def hook(inner, i, x):
         if i == 0:
             live["stream"] = None                           # a new model call: the shadow stream starts again at the first block, whatever happens to block 0
-        if state.probing:
+        if state.probing and not state.suggesting:
             return inner(x)
         progress = state.step / max(1, state.steps - 1)
         if not (start <= progress <= end):

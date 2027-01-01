@@ -87,7 +87,7 @@ def sample(run):
     def attention(call, q, k, v, info):
         nonlocal failed
         lever, block, blocks = LAYERS.get(info.get("kind")), info.get("block_index"), info.get("blocks")
-        if lever is None or failed is not None or state.probing or not blocks:
+        if lever is None or failed is not None or state.probing and not state.suggesting or not blocks:
             return call(q, k, v, info)
         group = min(GROUPS - 1, block * GROUPS // blocks)
         amount = float(amounts[LEVERS.index(lever), group])

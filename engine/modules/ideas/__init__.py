@@ -22,10 +22,16 @@ SETTINGS = {
                         "The worker, including a rented GPU server, normally receives up to 2,048 of these phrases in readable form. The log names the ideas added. "
                         "Works with or without Attention steering. Experimental."},
     "use": {"type": "enum", "default": "add", "label": "How ideas are used", "options": [
-        {"value": "add", "label": "Add to your prompt"}, {"value": "only", "label": "Only ideas"},
+        {"value": "add", "label": "Add to your prompt"}, {"value": "beside", "label": "Suggest beside your prompt"}, {"value": "only", "label": "Only ideas"},
         {"value": "exaggerate", "label": "Exaggerate ideas"}, {"value": "switch", "label": "Switch between"}],
-        "hint": "Only ideas leaves your prompt out; it still decides which ideas are picked. Exaggerate also pushes away from your prompt. "
-                "Switch between reads the ideas for some steps and your prompt for the rest.", "when": {"enabled": True}},
+        "hint": "Suggest: your prompt is read alone, and ideas only pull on the first steps. Only ideas leaves your prompt out. "
+                "Exaggerate also pushes away from it. Switch between takes turns.", "when": {"enabled": True}},
+    "beside": {"type": "float", "default": 0.5, "min": 0.05, "max": 1.0, "step": 0.05, "ui": "slider", "label": "Suggestion strength",
+               "hint": "0.5 is halfway between your prompt alone and your prompt with ideas. 1 takes the answer with ideas whole.",
+               "when": {"enabled": True, "use": "beside"}},
+    "beside_steps": {"type": "int", "default": 2, "min": 1, "max": 8, "step": 1, "ui": "slider", "label": "Suggest in the first steps",
+                     "hint": "Each of these steps is answered twice, so it takes about twice as long. The first ones settle what happens.",
+                     "when": {"enabled": True, "use": "beside"}},
     "push": {"type": "float", "default": 1.0, "min": 0.25, "max": 4.0, "step": 0.25, "ui": "slider", "label": "Exaggeration",
              "hint": "Higher is stranger and stronger. Too high breaks the picture.", "when": {"enabled": True, "use": "exaggerate"}},
     "first": {"type": "enum", "default": "ideas", "label": "Goes first", "options": [{"value": "ideas", "label": "Ideas"}, {"value": "prompt", "label": "Your prompt"}],

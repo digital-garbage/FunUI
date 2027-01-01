@@ -43,9 +43,9 @@ def sample(run, prompt, temporal):
     def attention(call, q, k, v, info):
         nonlocal failed
         block = info.get("block_index", -1)
-        if failed is None and not state.probing and state.steps > 0 and isinstance(block, int) and FIRST <= block <= LAST:
+        if failed is None and (state.suggesting or not state.probing) and state.steps > 0 and isinstance(block, int) and FIRST <= block <= LAST:
             try:
-                q = steer(q, k, info.get("layout"), prompt, temporal, None if reported else stats, limit)
+                q = steer(q, k, info.get("layout"), prompt, temporal, None if reported or state.suggesting else stats, limit)
                 steps.add(state.step)
             except Exception as exc:                 # noqa: BLE001 -- the clip is worth more than the steering
                 failed = f"{type(exc).__name__}: {str(exc)[:200]}"

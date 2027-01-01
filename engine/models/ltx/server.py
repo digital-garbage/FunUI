@@ -581,10 +581,14 @@ def _run(manifest, ctx) -> dict:
                 held = (mask.to(device), clean.to(device))
 
             def model_call(x, sigma, words):
-                if words is context and hooks.text_switch is not None:                  # another whole text for this step
+                if not hooks.state.negative and hooks.text_switch is not None:                  # another whole text for this step
                     another = hooks.text_switch(hooks.state.step, hooks.state.steps, cond)
                     if another is not None:
                         words = edited(another[0])
+                if not hooks.state.negative and hooks.text_more is not None:                    # the prompt with rows behind it, for this call
+                    more = hooks.text_more(cond)
+                    if more is not None:
+                        words = edited(more[0])
                 video, audio = unpack(x)
                 if held is not None:                              # the start picture stays what it is, at noise level zero
                     video = video * held[0] + held[1] * (1 - held[0])
@@ -598,7 +602,7 @@ def _run(manifest, ctx) -> dict:
                 return out
 
             denoise = guidance.cfg(hooks.wrap("model_call", model_call), context, other, cfg, hooks=hooks.guidance(),
-                                   together=False)                # one side at a time: two video latents at once cost more room than time
+                                   together=False, state=hooks.state)                # one side at a time: two video latents at once cost more room than time
             stage_hooks["video_of"] = lambda packed: (unpack(packed)[0], lambda v: pack(v, unpack(packed)[1]))
             hooks.state.video_of = stage_hooks["video_of"]
             with torch.no_grad(), draft_stage(small and getattr(model.denoiser, "fp4_draft", False)):

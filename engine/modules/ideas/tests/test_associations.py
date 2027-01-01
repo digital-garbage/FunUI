@@ -527,7 +527,8 @@ def test_rated_clips_are_sent_with_the_words_around_their_ideas():
     assert len(idea_votes.around(rows * 200, OFFERED)) == idea_votes.AROUND and idea_votes.around([], OFFERED) == []
 
 
-def test_a_run_uses_the_words_around_rated_ideas(reader):
+def test_a_run_uses_the_words_around_rated_ideas():
+    reader = tiny_reader()                       # its own: the word numbers of a shared one, and so the draw, depend on the tests before this one
     at = {p: i for i, (_, p) in enumerate(OWN)}
     idea = "deep snow"
     def often(vote):
@@ -537,7 +538,6 @@ def test_a_run_uses_the_words_around_rated_ideas(reader):
             hits += phrases.key(idea) in associations.add(run)
         return hits
     assert often(1) > often(-1)
-    associations.memory(*reader)._forget()
 
 
 def test_a_long_dictionary_is_read_over_several_runs(reader, monkeypatch):
