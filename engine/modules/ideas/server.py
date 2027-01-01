@@ -29,7 +29,7 @@ def suggest(run):
     """"Suggest beside your prompt": the first steps are answered twice on the same noisy clip, for the prompt alone and for the prompt with the
     ideas behind it, and the clip goes `strength` of the way from the first answer to the second. Every later step reads the prompt alone."""
     values, state = run.values, run.hooks.state
-    strength = min(1., max(0., float(run.settings.get("beside", .5))))
+    strength = min(1., max(0., float(run.settings.get("beside", .75))))
     first = max(1, int(run.settings.get("beside_steps", 2)))
     live = {"moved": [], "seconds": 0., "failed": False}
 
