@@ -47,6 +47,7 @@ FEATURES = {
     "ideas only": {"ideas": {**ON, "use": "only"}},
     "ideas exaggerate": {"ideas": {**ON, "use": "exaggerate"}},
     "ideas switch": {"ideas": {**ON, "use": "switch", "first": "prompt", "switch_at": 0.5}},
+    "ideas beside": {"ideas": {**ON, "use": "beside"}},
     "lora": {"lora": {"file_1": "$lora"}},
     "shadow_negative": {"shadow_negative": ON},
     "sharpness": {"sharpness": {**ON, "amount": 1.0}},
@@ -253,6 +254,25 @@ def test_two_features_work_together(pairs, one, other):
     for alone, beside in ((one, other), (other, one)):
         acted = not same(clip, pairs.clip(alone))
         assert acted, f"{beside} did nothing beside {alone}: {clip.notes}"
+
+
+
+@pytest.mark.parametrize("beside", [None, "attention_steering forced", "two_stage", "shadow_negative"])
+def test_a_suggestion_at_full_strength_in_every_step_is_the_clip_with_ideas_added(pairs, monkeypatch, beside):
+    """So the second answer reads the prompt and the ideas, and whatever steers the first one steers it the same way."""
+    if beside and beside not in FEATURES:
+        beside = next(f for f in FEATURES if beside in FEATURES[f])
+    more = (beside,) if beside else ()
+    monkeypatch.setitem(FEATURES, "whole", {"ideas": {**ON, "use": "beside", "beside": 1.0, "beside_steps": 8}})
+    whole = pairs._run(("whole", *more))
+    ran_through(whole)
+    assert same(whole, pairs.clip("ideas add", *more)) and not same(whole, pairs.clip(*more))
+    monkeypatch.setitem(FEATURES, "half", {"ideas": {**ON, "use": "beside", "beside": 0.5, "beside_steps": 1}})
+    half = pairs._run(("half", *more))
+    assert not same(half, whole) and not same(half, pairs.clip(*more))
+    strength, moved = learning.decode_array(half.captures["ideas"]["beside_v1"])
+    assert strength == .5 and moved > 0
+    assert any("suggested beside your prompt in 1 model call" in n for n in half.notes)
 
 
 @pytest.mark.parametrize("one, other", sorted(REFUSED))

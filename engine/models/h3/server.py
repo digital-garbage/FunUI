@@ -449,10 +449,20 @@ class H3:
                     if id(payload) not in switched:                     # its own row layout: the other text may be longer or shorter
                         switched[id(payload)] = {**{k: v for k, v in payload.items() if k != "layout"}, "text_token_tags": other[1].to(device)}
                     read = switched[id(payload)]
+                given = cond.embeds
+                more = run_hooks.text_more(given) if other is None and run_hooks is not None and run_hooks.text_more is not None else None
+                if more is not None:                                # the prompt with rows behind it: everything that works on the prompt's words goes on doing so
+                    given = more[0]
+                    key = (id(payload), "more")
+                    if key not in switched:
+                        switched[key] = {**{k: v for k, v in payload.items() if k != "layout"}, "text_token_tags": more[1].to(device)}
+                    read = switched[key]
+                    if not run_hooks.text_edits:
+                        words = self.denoiser.preprocess_text_embeds(given.to(device=device, dtype=self.denoiser.dtype or torch.float32))
                 if state is not None:
                     state.payload = read
                 if other is None and run_hooks is not None and run_hooks.text_edits:       # a module changes the words the model reads (Taste prompt nudge, ...)
-                    edited = cond.embeds.to(device=device, dtype=self.denoiser.dtype or torch.float32)
+                    edited = given.to(device=device, dtype=self.denoiser.dtype or torch.float32)
                     for edit in run_hooks.text_edits:
                         edited = edit(edited)
                     words = self.denoiser.preprocess_text_embeds(edited)

@@ -1,4 +1,6 @@
 """Adds the ideas once, before sampling, and notes how the video looks at them so that ratings find what caused a fault."""
+import time
+
 import torch
 
 from . import associations, idea_votes
@@ -23,6 +25,55 @@ def looked_at(q, k, text, video, shape, ideas, saved):
     saved["ideas_at_v1"] = out.half()
 
 
+def suggest(run):
+    """"Suggest beside your prompt": the first steps are answered twice on the same noisy clip, for the prompt alone and for the prompt with the
+    ideas behind it, and the clip goes `strength` of the way from the first answer to the second. Every later step reads the prompt alone."""
+    values, state = run.values, run.hooks.state
+    strength = min(1., max(0., float(run.settings.get("beside", .5))))
+    first = max(1, int(run.settings.get("beside_steps", 2)))
+    live = {"moved": [], "seconds": 0., "failed": False}
+
+    def text_more(embeds):
+        if state.suggesting:
+            return next(((given, tags) for own, given, tags in values.get("suggested", ()) if own is embeds), None)
+
+    def model_call(call, x, sigma, *rest):
+        own = call(x, sigma, *rest)
+        if (state.probing or state.reading or state.step >= first or live["failed"] or strength <= 0 or not values.get("suggested")
+                or state.negative):
+            return own
+        if own.device.type == "cuda":
+            torch.cuda.synchronize(own.device)
+        began = time.perf_counter()
+        state.suggesting = state.probing = True
+        try:
+            other = call(x, sigma, *rest)
+        finally:
+            state.suggesting = state.probing = False
+        pull = other.float() - own.float()
+        if not torch.isfinite(pull).all():
+            live["failed"] = True
+            run.note("Ideas: the suggestion was not used, its answer was broken")
+            return own
+        size = lambda t: state.video_of(t)[0].float().norm()
+        live["moved"].append(float(size(pull.to(own.dtype)) / size(own).clamp_min(1e-8)))
+        live["seconds"] += time.perf_counter() - began
+        return other if strength == 1. else (own.float() + strength * pull).to(own.dtype)
+
+    def report(i, x, denoised):
+        if i != state.steps - 1 or not live["moved"]:
+            return
+        moved = live["moved"]
+        run.capture("beside_v1", torch.tensor([strength, moved[0]], dtype=torch.float32))
+        run.note(f"Ideas: suggested beside your prompt in {len(moved)} model call(s), strength {strength:.2f}, {live['seconds']:.1f} s more. With the ideas the "
+                 f"clip came out {'/'.join(f'{m:.0%}' for m in moved)} different" + (", so they changed next to nothing" if max(moved) < .01 else ""))
+        live.update(moved=[], seconds=0.)
+
+    run.hooks.text_more = text_more
+    run.hooks.add("model_call", model_call)
+    run.hooks.add("step_after", report)
+
+
 def sample(run):
     values, state = getattr(run, "values", None) or {}, run.hooks.state
     lost = {int(k) for k in (run.learned or {}).get("words") or ()}
@@ -40,9 +91,21 @@ def sample(run):
     else:
         prepare_ideas()
 
+    beside = (getattr(run, "settings", None) or {}).get("use") == "beside"
+    if beside:
+        suggest(run)
+
     def attention(call, q, k, v, info):
         nonlocal failed
-        if info.get("layout") is not None and info.get("block_index") == BLOCK and not (seen or failed or state.probing) and state.steps > 0 and state.step == state.steps // 2:
+        if beside and state.suggesting and info.get("block_index") == BLOCK and "ideas_at_v1" not in seen and not failed:
+            try:                                         # only the second answer reads the ideas
+                spans = {kind: (a, b) for a, b, kind in info["layout"].segments} if info.get("layout") is not None else None
+                if spans and correction.compatible(q, k, v, info["layout"]):
+                    looked_at(q, k, spans["text"], spans["video"], info["layout"].signature[1:4], values.get("idea_rows") or [], seen)
+            except Exception as exc:                     # noqa: BLE001 -- the clip is worth more than the measurement
+                failed = True
+                run.note(f"Ideas: how the video looks at them was not measured ({type(exc).__name__}: {str(exc)[:200]})")
+        if info.get("layout") is not None and info.get("block_index") == BLOCK and not (seen.keys() - {"ideas_at_v1"} if beside else seen) and not (failed or state.probing) and state.steps > 0 and state.step == state.steps // 2:
             try:
                 look(q, k, v, info.get("layout"))
             except Exception as exc:                     # noqa: BLE001 -- the clip is worth more than the measurement
@@ -60,7 +123,7 @@ def sample(run):
         if values.get("own_prompt", True):
             correction.measure(q, k, spans["text"], spans["video"], words, seen)
         other_text = values.get("prompt_dropped") or "prompt_turn" in values          # the text read now is the ideas' own
-        if not values.get("prompt_turn") and (values.get("own_prompt", True) or other_text and "ideas_added" in values):
+        if not beside and not values.get("prompt_turn") and (values.get("own_prompt", True) or other_text and "ideas_added" in values):
             looked_at(q, k, spans["text"], spans["video"], layout.signature[1:4], values.get("idea_rows") or [], seen)
 
     def report(i, x, denoised):

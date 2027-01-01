@@ -226,6 +226,7 @@ class Motion:
         self.gains = self.depth[0].tolist()
         self.hits = {}
         self.patches = None
+        self.kept = None
         self.controls = self.trial[0].tolist()
         self.plan = plan
         self.changed = {}
@@ -237,6 +238,8 @@ class Motion:
 
     def prediction(self, video):
         state = self.run.hooks.state
+        if state.suggesting:
+            return
         self.patches = None
         if not state.reading and not state.probing and self.controls[7]:
             # Keep only the video, never a view that holds the full sampler buffer.
@@ -244,7 +247,10 @@ class Motion:
 
     def __call__(self, video, prefix):
         state = self.run.hooks.state
-        self.patches = None
+        if state.suggesting:                             # a second answer to the same step starts from the same changed clip
+            result, self.patches = self.kept or (video, None)
+            return result
+        self.patches = self.kept = None
         if state.reading or state.probing or not any(self.controls):
             return video
         chunk = self.run.values.get("stream_chunk", (0,))[0]
@@ -261,6 +267,7 @@ class Motion:
             self.skip = (prefix + 1) * (self.patches.shape[0] // video.shape[2])
         if result is not video and state.step not in self.changed:
             self.changed[state.step] = (result != video).any()
+        self.kept = (result, self.patches)
         return result
 
     def block(self, i, hidden, layout, offset=0):

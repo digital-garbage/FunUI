@@ -160,6 +160,16 @@ def sample(run):
     def edit(q, k, v, info):
         nonlocal joint, prompt, temporal, targets, recalled
         bi = info.get("block_index", -1)
+        if state.suggesting and state.steps > 0 and isinstance(bi, int) and 10 <= bi <= 45:
+            # The second answer to a step is pushed as the first one was. Nothing is measured or counted on it.
+            layout = info.get("layout")
+            gain = gains[bi-10] * (phases[min(2, 3*state.step // state.steps)] if state.steps >= 3 else 1.)
+            if gain:
+                q = steer(q, k, layout, prompt*gain, temporal*gain)
+            if marked and values.get("own_prompt", True) and correction.compatible(q, k, v, layout):
+                spans = {kind: (a, b) for a, b, kind in layout.segments}
+                k, _ = correction.reinforce(q, k, spans["text"], spans["video"], marked)
+            return q, k, v
         if not state.probing and state.steps > 0 and isinstance(bi, int):
             seen.add(bi)
             checkpoints = (0, state.steps // 2, state.steps - 1)

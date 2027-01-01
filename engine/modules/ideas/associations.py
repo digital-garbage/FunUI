@@ -728,7 +728,7 @@ def add(run):
         return []
     settings = getattr(run, "settings", None) or {}
     use = settings.get("use") or "add"
-    encode = values.get("encode") if use != "add" else None                  # the ideas are read as a text of their own
+    encode = values.get("encode") if use not in ("add", "beside") else None                  # the ideas are read as a text of their own
     options = values.get("options")
     if callable(options) and options():
         run.note("Ideas: none added, because [a|b] swaps the whole prompt while the clip is made")
@@ -884,6 +884,9 @@ def add(run):
 
     def mixed(rows, embeds, tags):
         """The conditioning the model is given: what was drawn, put together with one prompt's rows the way the person chose."""
+        if use == "beside" and torch.is_tensor(rows) and torch.is_tensor(embeds):      # the model is given the prompt alone; a second answer reads both
+            values.setdefault("suggested", []).append((embeds, *join(rows, embeds, tags)))
+            return embeds, tags
         if rows is None or not torch.is_tensor(embeds) or torch.is_tensor(rows):
             return join(rows, embeds, tags)
         if use == "exaggerate":

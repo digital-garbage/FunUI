@@ -28,7 +28,7 @@ def test_where_the_video_looks_at_an_idea_is_recorded(dtype):
 
 def test_the_module_declares_its_own_switch():
     ui = next(m for m in stations.ui_manifest({})["modules"] if m["id"] == ID)
-    assert ui["kind"] == "ideas" and list(ui["settings"]) == ["enabled", "use", "push", "first", "switch_at", "full_dictionary"]
+    assert ui["kind"] == "ideas" and list(ui["settings"]) == ["enabled", "use", "beside", "beside_steps", "push", "first", "switch_at", "full_dictionary"]
     button = ui["settings"]["full_dictionary"]
     assert button["ui"] == "toggleButton" and button["default"] is False and button["off_label"] == "Read full dictionary"
 

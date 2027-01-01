@@ -28,6 +28,7 @@ FEATURES = {
     "ideas only": {"ideas": {**ON, "use": "only"}},
     "ideas exaggerate": {"ideas": {**ON, "use": "exaggerate"}},
     "ideas switch": {"ideas": {**ON, "use": "switch", "first": "prompt", "switch_at": 0.5}},
+    "ideas beside": {"ideas": {**ON, "use": "beside"}},
     "lora": {"module.lora": {"file_1": "$lora"}},
     "two_stage": {"two_stage": {**ON, "size": 0.5, "steps": 2, "refine_steps": 2}},
 }
@@ -99,6 +100,21 @@ def test_two_features_work_together(pairs, one, other):
     for alone, beside in ((one, other), (other, one)):
         acted = not same(clip, pairs(alone))
         assert acted, f"{beside} did nothing beside {alone}: {clip.notes}"
+
+
+
+@pytest.mark.parametrize("more", [(), ("attention_steering forced",), ("guidance",)])
+def test_a_suggestion_at_full_strength_in_every_step_is_the_clip_with_ideas_added(pairs, monkeypatch, more):
+    monkeypatch.setitem(FEATURES, "whole", {"ideas": {**ON, "use": "beside", "beside": 1.0, "beside_steps": 8}})
+    whole = pairs("whole", *more)
+    ran_through(whole)
+    assert same(whole, pairs("ideas add", *more)) and not same(whole, pairs(*more))
+
+
+def test_switching_reaches_the_model_whatever_its_number_format_and_with_guidance(pairs, monkeypatch):
+    """The words are copied into the clip's number format on the way, so nothing may look for them by identity."""
+    monkeypatch.setitem(FEATURES, "late", {"ideas": {**ON, "use": "switch", "first": "ideas", "switch_at": 0.25}})
+    assert not same(pairs("late", "guidance"), pairs("ideas only", "guidance"))
 
 
 def test_every_feature_ltx_offers_has_its_pairs():

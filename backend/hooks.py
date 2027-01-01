@@ -47,6 +47,8 @@ class RunState:
     probing: bool = False            # an extra model call a measuring feature makes on its own: other measurements and nudges stand aside
     sigmas: Any = None               # the run's final noise levels, after every schedule hook
     stage_sigmas: Any = None         # the noise levels of the stage that runs now (Two stages gives each stage its own); None where a model has no stages
+    suggesting: bool = False         # a second answer to this step with ideas behind the prompt ("Suggest beside your prompt"): `probing` is set too, so nothing is measured, but what steers the clip steers this answer as well
+    negative: bool = False           # the call that runs now answers the negative prompt (only where the prompt and the negative get calls of their own)
     reading: bool = False            # a finished chunk is read again for Streaming's cache: the answer is thrown away, so this is not a step of the clip
     dwd: bool = False                # a module makes the picture itself, from the last step: the VAE decode must find `pixels`
     pixels: Any = None               # [F, H, W, 3] in 0..1 a module made from the last step in place of the VAE decode (DWD pi-H3)
@@ -66,6 +68,7 @@ class RunHooks:
         self.interpret: Optional[Callable] = None             # H3 refined positive text, after any per-step edits
         self.text_edits: List[Callable] = []                 # fn(embeds [1, S, C]) -> embeds: changes the words the model reads, each model call
         self.text_switch: Optional[Callable] = None          # fn(step, steps, embeds) -> (embeds, token tags) to read at this step instead, or None
+        self.text_more: Optional[Callable] = None            # fn(embeds) -> (embeds, token tags): the same prompt with rows added behind it, for this call only, or None
         self.additions = WeightAdditions()
         self.merged: List[torch.nn.Module] = []
         self.merge_key: List[tuple] = []                              # (file, strength) of every change that may be folded in: what the merged weights are made of
@@ -201,6 +204,7 @@ class RunHooks:
         self.interpret = None
         self.text_edits.clear()
         self.text_switch = None
+        self.text_more = None
 
 
 def _chain(hooks, inner: Callable, *lead) -> Callable:

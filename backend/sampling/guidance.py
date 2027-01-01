@@ -8,11 +8,11 @@ ModelCall = Callable[[torch.Tensor, torch.Tensor, torch.Tensor], torch.Tensor]
 
 
 def cfg(model_call: ModelCall, cond: torch.Tensor, uncond: Optional[torch.Tensor], scale: float,
-        hooks: Optional[Dict] = None, together: bool = True) -> Callable[[torch.Tensor, torch.Tensor], torch.Tensor]:
+        hooks: Optional[Dict] = None, together: bool = True, state=None) -> Callable[[torch.Tensor, torch.Tensor], torch.Tensor]:
     """denoise(x, sigma) for a run. `model_call(x, sigma, context)` returns the denoised x0.
 
     `together` runs both conditions in one batch (faster on a GPU); False runs them one after the
-    other (less memory, and the same arithmetic ComfyUI does on the CPU).
+    other (less memory, and the same arithmetic ComfyUI does on the CPU); `state.negative` then says whose turn it is.
     Hooks: `guidance_pre(x, sigma, cond, uncond)` may return new (cond, uncond);
     `guidance(cond_out, uncond_out, scale)` may replace the mix; `guidance_post(x0)` may return a new x0.
     """
@@ -34,7 +34,13 @@ def cfg(model_call: ModelCall, cond: torch.Tensor, uncond: Optional[torch.Tensor
                 res = model_call(torch.cat([x, x]), torch.cat([sigma, sigma]), both)
                 u_out, c_out = res[:n], res[n:]
             else:
-                u_out = model_call(x, sigma, both[:n])
+                if state is not None:
+                    state.negative = True
+                try:
+                    u_out = model_call(x, sigma, both[:n])
+                finally:
+                    if state is not None:
+                        state.negative = False
                 c_out = model_call(x, sigma, both[n:])
             mix = None
             for hook in hooks.get("guidance") or ():
