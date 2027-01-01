@@ -38,10 +38,11 @@ class Entry:
 class MediaSync:
     def __init__(self, folder: Path, state: Path, conn: Connection,
                  on_change: Optional[Callable[[Entry], None]] = None, keep: Optional[Callable[[Path], bool]] = None,
-                 quiet: Optional[Callable[[], set]] = None):
+                 quiet: Optional[Callable[[], set]] = None, listed: Optional[Callable[[], set]] = None):
         self.folder = Path(folder)
         self.keep = keep or (lambda path: True)           # which files of the folder are the bin's (not its index or thumbnails)
         self.quiet = quiet or set                         # -> names of files that do not go up by themselves (a run that uses one sends it)
+        self.listed = listed                              # -> the names the bin lists: nothing else in the folder is sent
         self.cache_file = Path(state) / "media-hashes.json"
         self.cache_file.parent.mkdir(parents=True, exist_ok=True)
         self.conn = conn
@@ -82,8 +83,11 @@ class MediaSync:
     def scan(self) -> List[Entry]:
         """Look at the folder again. Known files keep their state; new ones join the upload line."""
         cache, fresh, quiet = self._hashes(), {}, self.quiet()
+        listed = self.listed() if self.listed else None
         found: Dict[str, Entry] = {}
         for path in self._files():
+            if listed is not None and path.name not in listed:
+                continue
             try:
                 st = path.stat()
                 stamp = f"{st.st_size}:{st.st_mtime_ns}"
@@ -182,7 +186,10 @@ class MediaSync:
                     e.sent = done
                     self.on_change(e)
 
-                self.conn.upload(entry.path, sha, progress, should_stop=self._stop.is_set)
+                def gone(s=sha):                                 # taken out of the bin while it was going up
+                    return self._stop.is_set() or s not in self.line
+
+                self.conn.upload(entry.path, sha, progress, should_stop=gone)
                 ok, _ = self.conn.has(sha)
                 if not ok:
                     continue

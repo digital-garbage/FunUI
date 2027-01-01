@@ -337,7 +337,7 @@ def test_the_media_bin_goes_up_when_a_backend_is_connected(served, tmp_path, mon
     folder.mkdir()
     data = os.urandom(3000)
     (folder / "0123456789ab.png").write_bytes(data)
-    (folder / "index.json").write_text("{}")                      # the bin's own bookkeeping is not media
+    (folder / "index.json").write_text(json.dumps([{"id": "0123456789ab", "filename": "0123456789ab.png"}]))      # the bin's own bookkeeping is not media
     monkeypatch.setattr(config, "MEDIA_DIR", folder)
     server, url = served
     backend = Backend(tmp_path / "state", tmp_path / "install")
@@ -865,3 +865,22 @@ def test_a_door_that_stalls_an_upload_is_not_waited_on_again(tmp_path, monkeypat
     monkeypatch.setattr(conn, "_request", request)
     conn.upload(tmp_path / "a", "s")
     assert seen == ["http://door:1", None, None]
+
+
+def test_sync_queues_only_what_the_bin_lists_and_follows_it(tmp_path):
+    from client.sync import MediaSync
+    folder = tmp_path / "bin"
+    folder.mkdir()
+    for name in ("a.jpg", "b.jpg", "left_over.jpg"):
+        (folder / name).write_bytes(name.encode())
+    listed = {"a.jpg", "b.jpg"}
+    sync = MediaSync(folder, tmp_path / "state", None, listed=lambda: set(listed))
+    queued = lambda: sorted(sync.entries[s].path.name for s in sync.line)      # noqa: E731
+    sync.scan()
+    assert queued() == ["a.jpg", "b.jpg"]
+    listed.remove("b.jpg")                    # taken out of the bin; the file itself may still lie there
+    sync.scan()
+    assert queued() == ["a.jpg"] and len(sync.entries) == 1
+    listed.add("left_over.jpg")
+    sync.scan()
+    assert queued() == ["a.jpg", "left_over.jpg"]

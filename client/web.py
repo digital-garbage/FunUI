@@ -246,7 +246,7 @@ class Backend:
             from core import config, media
             from .sync import MediaSync
             sync = MediaSync(config.MEDIA_DIR, self.state, session.conn,
-                             keep=lambda p: p.parent == config.MEDIA_DIR and media.is_id(p.stem), quiet=media.exports)
+                             keep=lambda p: p.parent == config.MEDIA_DIR and media.is_id(p.stem), quiet=media.exports, listed=media.shown)
             sync.start()
             self.sync = sync
             threading.Thread(target=self._resume_sync, args=(sync,), daemon=True).start()
@@ -278,7 +278,7 @@ class Backend:
         if scan is None:
             from core import config, media
             from .sync import MediaSync
-            scan = self._local_scan = MediaSync(config.MEDIA_DIR, self.state, None, keep=lambda p: p.parent == config.MEDIA_DIR and media.is_id(p.stem), quiet=media.exports)
+            scan = self._local_scan = MediaSync(config.MEDIA_DIR, self.state, None, keep=lambda p: p.parent == config.MEDIA_DIR and media.is_id(p.stem), quiet=media.exports, listed=media.shown)
         return scan
 
     def media_where(self) -> dict:

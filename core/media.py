@@ -257,6 +257,11 @@ def exports() -> set[str]:
     return {it.get("filename", "") for it in _load_index() if it.get("export")}
 
 
+def shown() -> set[str]:
+    """The file names the bin lists: a file that only lies in its folder, or a sound that only lives on a timeline, is not one."""
+    return {it.get("filename", "") for it in _load_index() if not it.get("scratch") and not it.get("apart")}
+
+
 def get(mid: str) -> dict | None:
     if not is_id(mid):
         return None
