@@ -2002,3 +2002,62 @@ def test_a_saved_choice_that_was_removed_runs_as_the_one_that_took_its_place():
     slots = lambda method: [{"id": "module.sla", "module": "sla", "inputs": {"enabled": True, "method": method, "tau": 1.1}}]
     values, problems = stations.module_settings(slots("sol-attn2"), _every_module())
     assert problems == [] and values["sla"]["method"] == "sol-attn" and values["sla"]["tau"] == 1.1
+
+
+def _streamed(tmp_path, monkeypatch, during_join):
+    """A finished streamed run of two parts, with `during_join(runs)` happening while its video is being joined."""
+    from core import video_pipe
+    monkeypatch.setattr(runs_mod, "POLL", 60)
+    session = FakeSession()
+    r = runs_mod.Runs(tmp_path, lambda: session, lambda e: None)
+    r.close()
+    monkeypatch.setattr(r, "_sign", lambda *a: None)
+    first = []
+
+    def join_files(files, dest, folder):
+        if len(files) == 2 and not first:
+            first.append(True)
+            during_join(r)
+        missing = [f.name for f in files if not f.is_file()]
+        if missing:
+            raise video_pipe.ClipError(f"gone: {missing}")
+        dest.write_bytes(b"video")
+
+    monkeypatch.setattr(video_pipe, "join_files", join_files)
+    r.jobs["j1"] = {"extra": {}, "client": "c", "outputs": None, "seen": {"id": "j1", "state": "running"}}
+    return r
+
+
+DONE = {"id": "j1", "state": "done", "results": {"video_parts": ["a" * 64, "b" * 64]}}
+
+
+def test_an_older_answer_arriving_late_does_not_take_the_finished_videos_pieces(tmp_path, monkeypatch):
+    def late(r):          # Stop's own answer, still saying "running", read on another thread
+        def stop():
+            r._update("j1", {"id": "j1", "state": "running", "partial": {"n": 1, "parts": ["a" * 64]}})
+            thread = r.jobs["j1"].get("live_thread")
+            if thread:
+                thread.join(0.5)
+        other = threading.Thread(target=stop)
+        other.start()
+        other.join(2)
+
+    r = _streamed(tmp_path, monkeypatch, late)
+    r._update("j1", DONE)
+    got = r.get("j1")
+    assert got["state"] == "done" and got["outputs"]["video"], got["error"]
+
+
+def test_a_finished_video_is_brought_once_when_two_threads_hear_of_it(tmp_path, monkeypatch):
+    joins = []
+
+    def twice(r):
+        joins.append(True)
+        other = threading.Thread(target=r._update, args=("j1", DONE))
+        other.start()
+        other.join(1)
+
+    r = _streamed(tmp_path, monkeypatch, twice)
+    r._update("j1", DONE)
+    got = r.get("j1")
+    assert got["state"] == "done" and got["outputs"]["video"] and (tmp_path / "j1-whole.mp4").is_file(), got["error"]
