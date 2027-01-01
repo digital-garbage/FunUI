@@ -39,6 +39,8 @@ class Runs:
         self.lock = threading.Lock()
         self.jobs: Dict[str, dict] = {}            # id -> {"extra": ..., "client": ..., "seen": public job, "outputs": ...}
         self.sending = 0                           # runs whose pictures are on their way to the backend, not queued there yet
+        self.fetching: set = set()                 # runs whose result a thread is bringing right now
+        self.parts_lock = threading.Lock()         # a streamed video's pieces are fetched, joined and removed by one thread at a time
         self.stop = threading.Event()
         threading.Thread(target=self._follow, daemon=True, name="funui-runs").start()
 
@@ -265,6 +267,8 @@ class Runs:
             if entry is None:
                 return
             before = (entry["seen"].get("state"), entry["seen"].get("progress"), entry["seen"].get("briefing"))
+            if before[0] == "done" and job.get("state") in LIVE:
+                return                                       # an answer asked before the end, arriving after it (Stop's, on its own thread)
             if job.get("state") == "failed" and not job.get("results"):
                 # The backend went away in the middle of a streamed video: the parts that are here already are the result.
                 here = list(itertools.takewhile(lambda sha: self._piece(job_id, sha).is_file(), (entry["seen"].get("partial") or {}).get("parts") or []))
@@ -298,8 +302,16 @@ class Runs:
         if job.get("state") not in LIVE and self.jobs[job_id].get("live") and not _brings(job):
             self._drop_live(job_id)
             changed = True
-        if _brings(job) and self.jobs[job_id]["outputs"] is None:
-            self._fetch(job_id, job)
+        with self.lock:                                      # Stop's thread and the follower can both hear of the end
+            fetch = _brings(job) and self.jobs[job_id]["outputs"] is None and job_id not in self.fetching
+            if fetch:
+                self.fetching.add(job_id)
+        if fetch:
+            try:
+                self._fetch(job_id, job)
+            finally:
+                with self.lock:
+                    self.fetching.discard(job_id)
             changed = True
             if self.jobs[job_id].get("live"):            # the preview stays playable until the finished video is here
                 self._drop_live(job_id, keep_parts=True)
@@ -395,6 +407,10 @@ class Runs:
     def _join_parts(self, session, job_id: str, shas: list, path: Path, tmp: Path, whole: bool = False) -> None:
         """The growing video is joined here, on this computer: each part the backend made is fetched once, and all of them are put end to end
         as they are (no re-encoding)."""
+        with self.parts_lock:
+            self._join_locked(session, job_id, shas, path, tmp, whole)
+
+    def _join_locked(self, session, job_id: str, shas: list, path: Path, tmp: Path, whole: bool) -> None:
         from core import video_pipe
         have = []
         for k, sha in enumerate(shas):
