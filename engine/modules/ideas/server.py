@@ -44,7 +44,7 @@ def suggest(run):
     At full strength only the second answer counts, so it is the only one made: an ordinary step that reads the ideas as well.
     Past it the picture goes further the way the ideas pulled, and the sound stays at the answer with ideas."""
     values, state = run.values, run.hooks.state
-    strength = min(MOST, max(0., float(run.settings.get("beside", .75))))
+    strength = min(MOST, max(0., float(run.settings.get("beside", 1.))))
     first = max(1, int(run.settings.get("beside_steps", 2)))
     live = {"moved": [], "seconds": 0., "failed": False, "alone": 0}
 
@@ -126,7 +126,7 @@ def sample(run):
 
     settings = getattr(run, "settings", None) or {}
     beside = settings.get("use") == "beside"
-    if beside and float(settings.get("beside", .75)) <= 0:       # nothing would read them, so none are picked and a rating blames none
+    if beside and float(settings.get("beside", 1.)) <= 0:       # nothing would read them, so none are picked and a rating blames none
         run.note("Ideas: none added, Suggestion strength is 0")
         return
 

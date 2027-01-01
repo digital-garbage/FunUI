@@ -26,8 +26,8 @@ SETTINGS = {
         {"value": "exaggerate", "label": "Exaggerate ideas"}, {"value": "switch", "label": "Switch between"}],
         "hint": "Suggest: your prompt is read alone, and ideas only pull on the first steps. Only ideas leaves your prompt out. "
                 "Exaggerate also pushes away from it. Switch between takes turns.", "when": {"enabled": True}},
-    "beside": {"type": "float", "default": 0.75, "min": 0.0, "max": 3.0, "step": 0.05, "ui": "slider", "label": "Suggestion strength",
-               "hint": "0 leaves ideas out. 1 reads them with your prompt and costs no extra time. Above 1 they are exaggerated in the picture. Too high breaks it.",
+    "beside": {"type": "float", "default": 1.0, "min": 0.0, "max": 3.0, "step": 0.05, "ui": "slider", "label": "Suggestion strength",
+               "hint": "0 leaves ideas out. 1 reads them with your prompt and costs no extra time. Above 1 they get louder, try 2 if you barely see them. Too high breaks the picture.",
                "when": {"enabled": True, "use": "beside"}},
     "beside_steps": {"type": "int", "default": 2, "min": 1, "max": 8, "step": 1, "ui": "slider", "label": "Suggest in the first steps",
                      "hint": "Each of these steps is answered twice, so it takes about twice as long, except at strength 1. The first ones settle what happens.",
