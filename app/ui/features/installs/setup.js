@@ -56,9 +56,11 @@ export function backendSetupNotice(app) {
     const win = c.modal.stacked({ title: "Check backend", size: "md", sheet: true, body });
     try {
       await app.pipeline.ensureLoaded();
-      const [addons, lag, veda] = await Promise.all([
-        app.api.addons(true), app.api.gitBackend(), app.api.vedaState().catch(() => null),
+      const [addons, lag, veda, encoding] = await Promise.all([
+        app.api.addons(true), app.api.gitBackend(), app.api.vedaState().catch(() => null), Promise.resolve().then(() => app.api.videoEncoding()).catch(() => null),
       ]);
+      // An older backend answers with every check it has, none marked: those are not shown here.
+      const broken = (encoding?.rows || []).filter((r) => r.area === "video" && r.level !== "ok");
       const wanted = app.project.pref("addons", []) || [];
       const normalized = wanted.map((id) => id === "nvidia_vsr" || id === "nvidia_framegen" ? "nvidia_rtx" : id);
       const items = addons.filter((a) => normalized.includes(a.id) && ["available", "disabled"].includes(a.state))
@@ -73,7 +75,9 @@ export function backendSetupNotice(app) {
       const rows = items.map((item) => c.toggle.default({ label: item.title, hint: item.hint || "", checked: true, onChange: (value) => { item.selected = value; } }));
       if (items.some((item) => item.kind === "veda")) rows.push(c.settingsRow.default({ label: `Downloading accepts the ${veda.license.name}`,
         hint: "Review the licence before downloading.", control: c.button.sm({ label: "Read licence", tone: "ghost", onClick: () => app.dom.openTab(veda.license.url) }) }));
-      body.set(rows.length ? [c.inset.group({ rows })] : [c.hint.default({ text: "No missing project modules, managed files or backend update found." })]);
+      const notes = broken.map((r) => c.banner.warn({ text: r.text }));
+      const found = rows.length ? [c.inset.group({ rows })] : notes.length ? [] : [c.hint.default({ text: "No missing project modules, managed files, video encoding files or backend update found." })];
+      body.set([...notes, ...found]);
       win.setFooter({ actions: [c.button.sm({ label: "Close", tone: "ghost", onClick: () => win.close() }),
         ...(items.length ? [c.button.sm({ label: "Apply selected", tone: "primary", onClick: () => { win.close(); run(items.filter((item) => item.selected)); } })] : [])] });
     } catch (err) {

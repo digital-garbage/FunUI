@@ -224,3 +224,17 @@ test("an update that finds the backend already on this code still restarts it fo
   assert.equal(restarts, 1);
   stop();
 });
+
+test("Check backend names what saving a video is missing on the backend", async () => {
+  const app = {
+    api: { backend: async () => ({ phase: "connected" }), addons: async () => [], gitBackend: async () => ({}), vedaState: async () => null,
+      videoEncoding: async () => ({ rows: [{ level: "ok", area: "video", text: "ffmpeg version 6" }, { level: "warn", area: "video", text: "libnvidia-encode.so.1 is missing." },
+        { level: "warn", text: "a check of an older backend, not about video" }] }) },
+    pipeline: { ensureLoaded: async () => {}, currentValues: () => ({}) }, project: { pref: () => [] }, installs: {},
+  };
+  const stop = backendSetupNotice(app);
+  await app.installs.openBackendSetup();
+  assert.match(document.body.textContent, /libnvidia-encode\.so\.1 is missing/);
+  assert.doesNotMatch(document.body.textContent, /older backend|ffmpeg version|No missing/);
+  stop();
+});

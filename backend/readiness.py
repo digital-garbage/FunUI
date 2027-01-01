@@ -168,9 +168,35 @@ def compat_rows() -> List[dict]:
     return rows
 
 
-def collect(speed: bool = False) -> List[dict]:
-    if speed:
-        return kernel_speed()
+def _gpu_library_missing() -> str:
+    """The driver library NVENC lives in, when this machine cannot load it ("" when it can, or there is no saying)."""
+    import ctypes
+    import sys
+    if sys.platform != "linux":
+        return ""
+    try:
+        ctypes.CDLL("libnvidia-encode.so.1")
+        return ""
+    except OSError:
+        return "libnvidia-encode.so.1"
+
+
+def _gpu_encoder_rows() -> List[dict]:
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        return []
+    ok, why = _encode_test(ffmpeg, "h264_nvenc")
+    if ok:
+        return [_row("ok", "The GPU video encoder (NVENC) works.")]
+    gone = _gpu_library_missing()
+    if gone:
+        why = (f"{gone} is missing. It is part of NVIDIA's driver: this host does not pass its video encoder into the machine. "
+               "Rent one that does (video capability), or keep saving on the CPU.")
+    return [_row("warn", f"The GPU video encoder (NVENC) does not start, so videos are saved on the CPU (slower): {why}")]
+
+
+def encoding_rows(gpu: bool = True) -> List[dict]:
+    """What saving a video needs: ffmpeg, its encoders and, with `gpu`, the graphics card's encoder."""
     rows: List[dict] = []
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
@@ -184,6 +210,20 @@ def collect(speed: bool = False) -> List[dict]:
             ok, why = _encode_test(ffmpeg, encoder, *options)
             rows.append(_row("ok", f"The CPU encoder for {name} works.") if ok else
                         _row("warn", f"This ffmpeg cannot write {name} on the CPU: where the graphics card cannot write it either, such videos are saved as H.264. {why}"))
+    if gpu:
+        try:
+            import torch
+            if torch.cuda.is_available():
+                rows.extend(_gpu_encoder_rows())
+        except Exception:  # noqa: BLE001 -- torch's own trouble has its row in the full check
+            pass
+    return rows
+
+
+def collect(speed: bool = False) -> List[dict]:
+    if speed:
+        return kernel_speed()
+    rows: List[dict] = encoding_rows(gpu=False)
     try:
         import torch
         cuda = torch.cuda.is_available()
@@ -198,10 +238,7 @@ def collect(speed: bool = False) -> List[dict]:
                              + ("" if free > 8 << 30 else " Something else is using the card.")))
         except Exception:  # noqa: BLE001
             pass
-        if ffmpeg:
-            ok, why = _encode_test(ffmpeg, "h264_nvenc")
-            rows.append(_row("ok", "The GPU video encoder (NVENC) works.") if ok else
-                        _row("warn", f"The GPU video encoder (NVENC) does not start, so videos are saved on the CPU (slower): {why}"))
+        rows.extend(_gpu_encoder_rows())
     for name, need, note in (("safetensors", True, ""), ("transformers", True, ""), ("gguf", True, "GGUF models need it"), ("torchsde", True, "some samplers need it"),
                              ("scipy", True, "some samplers need it"), ("triton", False, "the Triton attention kernels need it (NVIDIA only)"),
                              ("comfy_kitchen", False, "the compiled attention kernel and MXFP8 need it")):

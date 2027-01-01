@@ -898,3 +898,14 @@ def test_update_and_clean_empties_temp_and_lets_go_of_results_and_a_plain_update
         assert left.exists() is server.assets.has(here) is (mode is None) and server.assets.has(away)
 
     run(server, body)
+
+
+def test_the_video_encoding_check_names_the_missing_driver_library(monkeypatch):
+    from backend import readiness
+    monkeypatch.setattr(readiness.shutil, "which", lambda name: "/bin/ffmpeg")
+    monkeypatch.setattr(readiness, "_run", lambda *a, **k: (0, "ffmpeg version 6 Copyright"))
+    monkeypatch.setattr(readiness, "_encode_test", lambda exe, encoder, *o: (encoder != "h264_nvenc", "Cannot load the encoder"))
+    monkeypatch.setattr(readiness, "_gpu_library_missing", lambda: "libnvidia-encode.so.1")
+    assert [r["level"] for r in readiness.encoding_rows(gpu=False)] == ["ok", "ok", "ok", "ok"]
+    row = readiness._gpu_encoder_rows()[0]
+    assert row["level"] == "warn" and "libnvidia-encode.so.1 is missing" in row["text"]

@@ -490,6 +490,8 @@ class Server:
     async def readiness(self, request):
         """Real checks of this machine (ffmpeg and its encoders, torch and the GPU, packages, add-ons), run now."""
         from . import readiness
+        if request.query.get("encoding") == "1":                 # only what saving a video needs: quick enough for the setup window
+            return web.json_response({"rows": [dict(r, area="video") for r in await asyncio.to_thread(readiness.encoding_rows)]})
         return web.json_response({"rows": await asyncio.to_thread(readiness.collect, request.query.get("speed") == "1")})
 
     async def models_rescan(self, request):
