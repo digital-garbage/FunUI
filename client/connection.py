@@ -234,6 +234,7 @@ class Connection:
                     except ServerError as exc:
                         if not door or exc.status != 0:
                             raise
+                        self.__dict__.setdefault("_lane_bad", {})[door] = time.monotonic()     # or every block after this one waits on it again
                         status, _h, data = put()         # the door did not answer: SSH
                 except ServerError as exc:
                     failed += 1

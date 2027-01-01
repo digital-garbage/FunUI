@@ -1,5 +1,6 @@
 """The client against a real FunUI server (stand-in runner) on a local port."""
 
+import json
 import asyncio
 import hashlib
 import os
@@ -844,3 +845,23 @@ def test_only_update_and_clean_asks_for_a_clean(monkeypatch, sent, clean):
             assert (await tc.post("/fun/api/git/update", json=sent)).status == 200
     asyncio.run(go())
     assert got == [clean]
+
+
+def test_a_door_that_stalls_an_upload_is_not_waited_on_again(tmp_path, monkeypatch):
+    from client import connection
+    conn = connection.Connection("http://127.0.0.1:1", key="k", chunk=4)
+    conn.add_lane("http://door:1", key="k")
+    (tmp_path / "a").write_bytes(b"12345678")
+    monkeypatch.setattr(conn, "has", lambda sha: (False, 0))
+    seen, have = [], [0]
+
+    def request(method, path, body=None, headers=None, timeout=0, base=None):
+        seen.append(base)
+        if base:
+            raise connection.ServerError(0, "The server did not answer in time.", lost=True)
+        have[0] += len(body)
+        return 200, {}, json.dumps({"offset": have[0], "done": have[0] == 8}).encode()
+
+    monkeypatch.setattr(conn, "_request", request)
+    conn.upload(tmp_path / "a", "s")
+    assert seen == ["http://door:1", None, None]
