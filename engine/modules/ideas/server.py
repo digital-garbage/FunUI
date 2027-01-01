@@ -27,21 +27,36 @@ def looked_at(q, k, text, video, shape, ideas, saved):
 
 def suggest(run):
     """"Suggest beside your prompt": the first steps are answered twice on the same noisy clip, for the prompt alone and for the prompt with the
-    ideas behind it, and the clip goes `strength` of the way from the first answer to the second. Every later step reads the prompt alone."""
+    ideas behind it, and the clip goes `strength` of the way from the first answer to the second. Every later step reads the prompt alone.
+    At full strength only the second answer counts, so it is the only one made: an ordinary step that reads the ideas as well."""
     values, state = run.values, run.hooks.state
     strength = min(1., max(0., float(run.settings.get("beside", .75))))
     first = max(1, int(run.settings.get("beside_steps", 2)))
-    live = {"moved": [], "seconds": 0., "failed": False}
+    live = {"moved": [], "seconds": 0., "failed": False, "alone": 0}
 
     def text_more(embeds):
-        if state.suggesting:
-            return next(((given, tags) for own, given, tags in values.get("suggested", ()) if own is embeds), None)
+        if not (state.suggesting or values.get("ideas_alone")):
+            return None
+        got = next(((given, tags) for own, given, tags in values.get("suggested", ()) if own is embeds), None)
+        if got is not None and not state.suggesting:
+            values["steered_tags"] = got[1]                       # what is measured in this step has to know the rows behind the prompt
+        return got
 
     def model_call(call, x, sigma, *rest):
-        own = call(x, sigma, *rest)
-        if (state.probing or state.reading or state.step >= first or live["failed"] or strength <= 0 or not values.get("suggested")
+        if (state.probing or state.reading or state.step >= first or live["failed"] or not values.get("suggested")
                 or state.negative):
-            return own
+            return call(x, sigma, *rest)
+        if strength == 1.:
+            had = {k: values[k] for k in ("steered_tags",) if k in values}
+            values["ideas_alone"] = True
+            try:
+                live["alone"] += 1
+                return call(x, sigma, *rest)
+            finally:
+                del values["ideas_alone"]
+                values.pop("steered_tags", None)
+                values.update(had)
+        own = call(x, sigma, *rest)
         if own.device.type == "cuda":
             torch.cuda.synchronize(own.device)
         began = time.perf_counter()
@@ -58,10 +73,16 @@ def suggest(run):
         size = lambda t: state.video_of(t)[0].float().norm()
         live["moved"].append(float(size(pull.to(own.dtype)) / size(own).clamp_min(1e-8)))
         live["seconds"] += time.perf_counter() - began
-        return other if strength == 1. else (own.float() + strength * pull).to(own.dtype)
+        return (own.float() + strength * pull).to(own.dtype)
 
     def report(i, x, denoised):
-        if i != state.steps - 1 or not live["moved"]:
+        if i != state.steps - 1:
+            return
+        if live["alone"]:
+            run.capture("beside_v1", torch.tensor([strength, -1.], dtype=torch.float32))          # below zero: nothing to compare with
+            run.note(f"Ideas: read behind your prompt in the first {live['alone']} model call(s), strength 1.00, no extra time")
+            live["alone"] = 0
+        if not live["moved"]:
             return
         moved = live["moved"]
         run.capture("beside_v1", torch.tensor([strength, moved[0]], dtype=torch.float32))
@@ -86,19 +107,24 @@ def sample(run):
         except Exception as exc:                         # noqa: BLE001 -- the clip is worth more than its ideas
             run.note(f"Ideas: none added, it stopped with an error ({type(exc).__name__}: {str(exc)[:200]})")
 
+    settings = getattr(run, "settings", None) or {}
+    beside = settings.get("use") == "beside"
+    if beside and float(settings.get("beside", .75)) <= 0:       # nothing would read them, so none are picked and a rating blames none
+        run.note("Ideas: none added, Suggestion strength is 0")
+        return
+
     if "streaming" in values and callable(values.get("reader")):
         values["prepare_ideas"] = prepare_ideas
     else:
         prepare_ideas()
 
-    beside = (getattr(run, "settings", None) or {}).get("use") == "beside"
     if beside:
         suggest(run)
 
     def attention(call, q, k, v, info):
         nonlocal failed
-        if beside and state.suggesting and info.get("block_index") == BLOCK and "ideas_at_v1" not in seen and not failed:
-            try:                                         # only the second answer reads the ideas
+        if beside and (state.suggesting or values.get("ideas_alone")) and info.get("block_index") == BLOCK and "ideas_at_v1" not in seen and not failed:
+            try:                                         # only an answer with the ideas behind the prompt can look at them
                 spans = {kind: (a, b) for a, b, kind in info["layout"].segments} if info.get("layout") is not None else None
                 if spans and correction.compatible(q, k, v, info["layout"]):
                     looked_at(q, k, spans["text"], spans["video"], info["layout"].signature[1:4], values.get("idea_rows") or [], seen)

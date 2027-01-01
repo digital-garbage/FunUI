@@ -267,12 +267,29 @@ def test_a_suggestion_at_full_strength_in_every_step_is_the_clip_with_ideas_adde
     whole = pairs._run(("whole", *more))
     ran_through(whole)
     assert same(whole, pairs.clip("ideas add", *more)) and not same(whole, pairs.clip(*more))
+    assert any("no extra time" in n for n in whole.notes)
+    monkeypatch.setitem(FEATURES, "none", {"ideas": {**ON, "use": "beside", "beside": 0.0}})
+    none = pairs._run(("none", *more))
+    assert same(none, pairs.clip(*more)) and "ideas_v2" not in none.captures.get("ideas", {})
     monkeypatch.setitem(FEATURES, "half", {"ideas": {**ON, "use": "beside", "beside": 0.5, "beside_steps": 1}})
     half = pairs._run(("half", *more))
     assert not same(half, whole) and not same(half, pairs.clip(*more))
     strength, moved = learning.decode_array(half.captures["ideas"]["beside_v1"])
     assert strength == .5 and moved > 0
     assert any("suggested beside your prompt in 1 model call" in n for n in half.notes)
+
+
+@pytest.mark.parametrize("strength, answers", [(0.0, 0), (0.5, 2), (1.0, 0)])
+def test_only_a_mixed_suggestion_answers_a_step_twice(pairs, monkeypatch, strength, answers):
+    from engine.models.h3.dit import MiniMaxH3Model
+    calls, forward = [], MiniMaxH3Model.forward
+    monkeypatch.setattr(MiniMaxH3Model, "forward", lambda self, *a, **kw: calls.append(1) or forward(self, *a, **kw))
+    pairs._run(())
+    plain = len(calls)
+    monkeypatch.setitem(FEATURES, "some", {"ideas": {**ON, "use": "beside", "beside": strength, "beside_steps": 2}})
+    calls.clear()
+    pairs._run(("some",))
+    assert plain and len(calls) == plain + answers
 
 
 @pytest.mark.parametrize("one, other", sorted(REFUSED))
