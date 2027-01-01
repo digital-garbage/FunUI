@@ -264,6 +264,10 @@ def run(env: Env) -> dict:
     # segments are joined as they are, never decoded or encoded a second time.
     finishing = stations is not None and hasattr(stations, "has") and (stations.busy("post", "save") if hasattr(stations, "busy") else stations.has("post", "save"))
     finish_state = {}                                               # what a finishing module keeps between chunks (a look measured once, frames still to cut)
+    def say_encoder(text):
+        ctx.note("Save", text)
+    if not finishing:                                               # nothing to finish still means the save setting's default: the graphics card's encoder when it works
+        video.encode_as({"encoder": "auto"}, say_encoder)
     try:
         ctx.control.soft_ok = True                                  # a soft Stop ends this run with the finished chunks
     except AttributeError:
@@ -404,8 +408,8 @@ def run(env: Env) -> dict:
                         post["keep_clean"] = clean.add
                     ctx.join("post", model=model, values=post)
                     frames, heard[-1] = post["pictures"], post["sound"]
-                    if i == 0 and post.get("encode"):
-                        video.encode_as(post["encode"], lambda text: ctx.note("Save", text))                # the encoder, codec and quality the save settings ask for, part by part
+                    if i == 0:
+                        video.encode_as(post.get("encode") or {"encoder": "auto"}, say_encoder)             # the encoder, codec and quality the save settings ask for, part by part
                 video.add(frames, S.wav_bytes(heard[-1], rate) if hasattr(ctx, "partial") else b"")    # encoded beside the next chunk's steps, with its own sound
                 if commit_read := env.sample_values.get("commit_read"):
                     commit_read()

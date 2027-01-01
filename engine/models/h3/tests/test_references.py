@@ -148,7 +148,7 @@ def test_a_run_with_reference_roles_encodes_them_and_hands_them_to_the_model(mon
             self.hooks = RunHooks()
 
     monkeypatch.setattr(server, "H3", Fake)
-    monkeypatch.setattr(server, "mp4_bytes", lambda *a: b"")
+    monkeypatch.setattr(server, "mp4_bytes", lambda *a, **k: b"")
     files = {p: {"name": p, "sha256": "0" * 64} for p in ("denoiser", "text_encoder", "video_vae", "audio_vae")}
     m = {"model": {"files": files}, "inputs": {"prompt": "p", "media": {"reference_2": [{"sha256": "b" * 64, "name": "b.png"}], "reference_1": [{"sha256": "a" * 64, "name": "a.png"}]}},
          "seed": 1, "sampling": {"steps": 2}, "size": {"width": 96, "height": 64, "length": 20, "fps": 24}}

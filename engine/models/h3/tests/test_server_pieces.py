@@ -99,7 +99,7 @@ def test_run_takes_size_and_length_from_the_manifest(monkeypatch):
             self.hooks = RunHooks()
 
     monkeypatch.setattr(server, "H3", Fake)
-    monkeypatch.setattr(server, "mp4_bytes", lambda *a: b"")
+    monkeypatch.setattr(server, "mp4_bytes", lambda *a, **k: b"")
     files = {p: {"name": p, "sha256": "0" * 64} for p in ("denoiser", "text_encoder", "video_vae", "audio_vae")}
     m = {"model": {"files": files}, "inputs": {"prompt": "p"}, "seed": 1, "sampling": {"steps": 3},
          "size": {"width": 96, "height": 64, "length": 20, "fps": 24}}
@@ -196,7 +196,7 @@ def test_a_schedule_hook_a_module_adds_at_the_sample_station_bends_the_run(monke
                 self.hooks.add("schedule", lambda sig: torch.tensor([1.0, 0.4, 0.0]))
 
     monkeypatch.setattr(server, "H3", Fake)
-    monkeypatch.setattr(server, "mp4_bytes", lambda *a: b"")
+    monkeypatch.setattr(server, "mp4_bytes", lambda *a, **k: b"")
     files = {p: {"name": p, "sha256": "0" * 64} for p in ("denoiser", "text_encoder", "video_vae", "audio_vae")}
     m = {"model": {"files": files}, "inputs": {"prompt": "p"}, "seed": 1, "sampling": {"steps": 9},
          "size": {"width": 96, "height": 64, "length": 20, "fps": 24}}
@@ -243,7 +243,7 @@ def test_full_control_lets_a_run_past_the_guards_it_would_otherwise_refuse(monke
             self.hooks = RunHooks()
 
     monkeypatch.setattr(server, "H3", Fake)
-    monkeypatch.setattr(server, "mp4_bytes", lambda *a: b"")
+    monkeypatch.setattr(server, "mp4_bytes", lambda *a, **k: b"")
     files = {p: {"name": p, "sha256": "0" * 64} for p in ("denoiser", "text_encoder", "video_vae", "audio_vae")}
     m = {"model": {"files": files}, "inputs": {"prompt": "p"}, "seed": 1, "sampling": {"steps": 300},
          "size": {"width": 80, "height": 64, "length": 20, "fps": 30}}

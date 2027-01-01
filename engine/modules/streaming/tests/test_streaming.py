@@ -11,7 +11,7 @@ import pytest
 import torch
 
 from backend.jobs import Cancelled
-from engine.models.h3 import server, sampling as S, stream
+from engine.models.h3 import live, server, sampling as S, stream
 
 
 def probe(data, tmp_path):
@@ -831,3 +831,11 @@ def test_the_log_names_what_a_chunk_really_reads():
             continue
         assert ("first frame kept" in said) == bool(cfg["anchor"]), (settings, said)
         assert ("latent frame(s) of the chunk before" in said) == (0 < cfg["tail"] < cfg["chunk"]), (settings, said)
+
+
+def test_a_streamed_video_with_nothing_to_finish_still_asks_for_the_cards_encoder(monkeypatch):
+    asked = []
+    monkeypatch.setattr(live.LiveVideo, "encode_as", lambda self, encode, note=None: asked.append((dict(encode), note is not None)))
+    Ctx, _pushed, _saved = setup(monkeypatch)
+    server.run(manifest(40), Ctx())
+    assert asked == [({"encoder": "auto"}, True)]

@@ -130,7 +130,7 @@ def test_a_codec_this_ffmpeg_cannot_write_is_saved_as_h264_from_the_first_part_o
     video_pipe.join_files(parts, tmp_path / "whole.mp4", tmp_path)
     whole = probe((tmp_path / "whole.mp4").read_bytes(), tmp_path)
     assert whole["video"]["codec_name"] == "h264" and int(whole["video"]["nb_read_frames"]) == 24 and whole["audio"]["codec_name"] == "aac"
-    assert len(notes) == 1 and "saved as H.264" in notes[0]
+    assert len(notes) == 2 and "setting is CPU" in notes[0] and "saved as H.264" in notes[1]
 
 
 def test_a_codec_that_fails_after_the_first_part_is_not_swapped_for_another(monkeypatch):
@@ -160,3 +160,22 @@ def test_the_encoder_gives_way_to_the_server_and_is_still_ended_when_it_is_stuck
     began = time.monotonic()
     assert live._run([sys.executable, "-c", "import time; time.sleep(60)"], 1, stderr=subprocess.PIPE).returncode == -9
     assert time.monotonic() - began < 20
+
+
+def test_the_log_says_which_encoder_saved_the_video_and_why_when_it_is_the_cpu(monkeypatch):
+    monkeypatch.setattr(server, "_GPU_ENCODER_REFUSED", {"h264"})
+    notes = []
+    video = live.LiveVideo(24)
+    try:
+        video.encode_as({"encoder": "auto"}, notes.append)
+        assert not video.gpu and "refused to start for H.264 earlier" in notes[-1]
+        video.encode_as({"encoder": "cpu"}, notes.append)
+        assert "setting is CPU" in notes[-1]
+    finally:
+        video.close()
+    monkeypatch.setattr(server, "_GPU_ENCODER_REFUSED", set())
+    monkeypatch.setattr(server, "_encode_mp4", lambda *a: b"video")
+    for encoder, said in (("auto", "saved by the graphics card's encoder (H.264)"), ("cpu", "saved on the CPU (H.264): the Video encoder setting is CPU")):
+        notes.clear()
+        server.mp4_bytes(torch.zeros(1, 16, 16, 3), b"", 24, "job", encode={"encoder": encoder}, note=notes.append)
+        assert notes == [said]

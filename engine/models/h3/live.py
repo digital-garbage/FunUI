@@ -51,7 +51,13 @@ class LiveVideo:
         codec, quality = encode.get("codec", "h264"), encode.get("quality", "high")
         self.say = note
         ways = [(codec, False, "the graphics card's encoder refused to start, so this streamed video is encoded on the CPU")]
-        if encode.get("encoder", "cpu") != "cpu" and codec not in server._GPU_ENCODER_REFUSED:
+        if encode.get("encoder", "cpu") == "cpu":
+            if note:
+                note(f"streamed video is encoded on the CPU ({server.NAMES[codec]}): the Video encoder setting is CPU")
+        elif codec in server._GPU_ENCODER_REFUSED:
+            if note:
+                note(f"streamed video is encoded on the CPU: the graphics card's encoder refused to start for {server.NAMES[codec]} earlier in this backend session")
+        else:
             ways.insert(0, (codec, True, ""))
         if codec != "h264":
             ways.append(("h264", False, f"the ffmpeg of this backend could not write {server.NAMES[codec]}, so this streamed video is saved as H.264"))
@@ -110,6 +116,8 @@ class LiveVideo:
                 args = self.video_args                          # read now: a refusal by the card, seen by an earlier segment, has moved it to the CPU
                 done = _run(build(args), server.encode_limit(n, w, h), input=data, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
                 if done.returncode == 0 and target.is_file():
+                    if self.gpu and not self.written and self.say:
+                        self.say(f"streamed video is encoded by the graphics card's encoder ({server.NAMES[self.codec]})")
                     self.written = True
                     return
                 if self.others and args is self.video_args and (self.others[0][1] == self.codec or not self.written):        # refused: this and every later segment go the next way; parts of two codecs do not join
@@ -117,7 +125,7 @@ class LiveVideo:
                         server._GPU_ENCODER_REFUSED.add(self.codec)
                     self.video_args, self.codec, self.gpu, said = self.others.pop(0)
                     if self.say:
-                        self.say(said)
+                        self.say(f"{said} (ffmpeg: {' '.join(done.stderr.decode(errors='replace').split())[-400:]})")
                     continue
                 if args is not self.video_args:                 # another segment already moved it: try again with the new arguments
                     continue

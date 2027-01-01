@@ -1418,7 +1418,7 @@ def _run(manifest, ctx) -> dict:
     _say(ctx, f"saving {pictures.shape[0]} frames at {fps} fps", compact="Saving video")
     wav = wav_bytes(sound, model.audio_vae.sample_rate)
     audio_sha = ctx.save(wav, "audio/wav")                        # kept even if the video cannot be written
-    options = {"encode": station["encode"], "note": lambda t: ctx.note("Save", t)} if station.get("encode") else {}
+    options = {"encode": station.get("encode") or {"encoder": "auto"}, "note": lambda t: ctx.note("Save", t)}      # no save module: the setting's own default
     video = getattr(ctx, "when_room", lambda make: make())(lambda: mp4_bytes(pictures, wav, fps, ctx.job_id, **options))
     return {"video": [ctx.save(video, "video/mp4")], **({"clean": [station["clean"]]} if station.get("clean") else {})}                 # the sound is inside the video; the separate file stays in the store only
 
@@ -1599,6 +1599,10 @@ def mp4_bytes(pictures: torch.Tensor, wav: bytes, fps: int, job: str, encode=Non
             note(f"the ffmpeg of this backend could not write {NAMES[codec]} ({why}); saved as H.264 instead")
         elif why and note:
             note(f"the GPU encoder could not write the video ({why}); saved on the CPU instead")
+        elif note and gpu:
+            note(f"saved by the graphics card's encoder ({NAMES[form]})")
+        elif note and encode["encoder"] == "cpu":
+            note(f"saved on the CPU ({NAMES[form]}): the Video encoder setting is CPU")
         return data
     raise ValueError("no encoder could write the video")
 

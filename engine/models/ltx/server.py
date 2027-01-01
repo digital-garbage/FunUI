@@ -663,7 +663,7 @@ def _run(manifest, ctx) -> dict:
     _say(ctx, "saving the video", compact="Saving video")
     wav = wav_bytes(station["sound"], rate)
     ctx.save(wav, "audio/wav")                                              # kept even if the video cannot be written
-    options = {"encode": station["encode"], "note": lambda t: ctx.note("Save", t)} if station.get("encode") else {}
+    options = {"encode": station.get("encode") or {"encoder": "auto"}, "note": lambda t: ctx.note("Save", t)}      # no save module: the setting's own default
     data = getattr(ctx, "when_room", lambda make: make())(
         lambda: mp4_bytes(station["pictures"], wav, station["fps"], ctx.job_id, **options))
     return {"video": [ctx.save(data, "video/mp4")], **({"clean": [station["clean"]]} if station.get("clean") else {})}
