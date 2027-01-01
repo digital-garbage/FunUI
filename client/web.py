@@ -740,6 +740,8 @@ def build_app(backend: Backend, cache: Optional[Path] = None, key: str = "") -> 
     training_run.register(table, P, backend, _caps)
     from . import code_sync
     code_sync.register(table, P, backend, runs)
+    from . import speed_test
+    speed_test.register(table, P, backend, runs)
 
     @table.get("/view")
     async def _view(req):

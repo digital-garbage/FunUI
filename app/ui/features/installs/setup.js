@@ -50,6 +50,22 @@ export function backendSetupNotice(app) {
     } catch { /* retry when the client answers */ }
   };
 
+  /** Connection speed: measured only when asked, and said in the row itself. */
+  function speedRow() {
+    const said = c.hint.default({ text: "" });
+    const button = c.button.sm({ label: "Test", tone: "ghost", onClick: async () => {
+      button.setDisabled(true);
+      said.setText("Starting…");
+      try {
+        await app.api.speedTest();
+        const end = await until(() => retried(async () => { const s = await app.api.speedTestState(); if (s.state === "running") said.setText(`${s.doing}…`); return s; }), (s) => s.state === "running");
+        said.setText(end.say);
+      } catch (err) { said.setText(`Could not test: ${err.message}`); }
+      button.setDisabled(false);
+    } });
+    return c.inset.group({ rows: [c.settingsRow.default({ label: "Connection speed", hint: "Sends random files to the backend and fetches them back. Up to a minute on a slow line.", control: button }), said] });
+  }
+
   async function open() {
     const body = c.region.stack({ gap: "md" });
     body.set([c.hint.busy({ text: "Checking the backend…" })]);
@@ -80,7 +96,7 @@ export function backendSetupNotice(app) {
         hint: "Review the licence before downloading.", control: c.button.sm({ label: "Read licence", tone: "ghost", onClick: () => app.dom.openTab(veda.license.url) }) }));
       const notes = broken.map((r) => c.banner.warn({ text: r.text }));
       const found = rows.length ? [c.inset.group({ rows })] : notes.length ? [] : [c.hint.default({ text: "No missing project modules, managed files, video encoding files or backend update found." })];
-      body.set([...notes, ...found]);
+      body.set([...notes, ...found, ...(app.api.speedTest ? [speedRow()] : [])]);
       win.setFooter({ actions: [c.button.sm({ label: "Close", tone: "ghost", onClick: () => win.close() }),
         ...(items.length ? [c.button.sm({ label: "Apply selected", tone: "primary", onClick: () => { win.close(); run(items.filter((item) => item.selected)); } })] : [])] });
     } catch (err) {

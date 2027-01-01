@@ -884,3 +884,32 @@ def test_sync_queues_only_what_the_bin_lists_and_follows_it(tmp_path):
     listed.add("left_over.jpg")
     sync.scan()
     assert queued() == ["a.jpg", "left_over.jpg"]
+
+
+def test_the_speed_test_sends_random_files_fetches_one_back_and_removes_them(served, tmp_path):
+    from client import speed_test
+    server, url = served
+    conn = Connection(url, chunk=1 << 20)
+    said = []
+    got = speed_test.measure(conn, said.append)
+    assert got["up"] > 0 and got["down"] > 0 and 4 <= got["mb"] <= 64
+    assert any(s.startswith("Uploading") for s in said) and any("Downloading" in s for s in said)
+    assert conn._json("GET", "/api/storage")["files"] == 0
+
+
+def test_the_speed_test_says_when_no_backend_is_connected(tmp_path):
+    from types import SimpleNamespace
+    from aiohttp import web
+    from aiohttp.test_utils import TestClient, TestServer
+    from client import speed_test
+
+    async def go():
+        table = web.RouteTableDef()
+        speed_test.register(table, "/fun", SimpleNamespace(session=None), None)
+        app = web.Application()
+        app.add_routes(table)
+        async with TestClient(TestServer(app)) as http:
+            assert (await http.post("/fun/api/speed-test")).status == 409
+            assert (await (await http.get("/fun/api/speed-test")).json())["state"] == "idle"
+
+    asyncio.run(go())

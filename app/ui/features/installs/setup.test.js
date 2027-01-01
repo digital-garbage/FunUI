@@ -260,3 +260,19 @@ test("Check backend offers to fix a missing encoder library, and no restart foll
   assert.equal(restarts, 0);
   stop();
 });
+
+test("Check backend measures the connection when asked", async () => {
+  let started = 0;
+  const app = {
+    api: { backend: async () => ({ phase: "connected" }), addons: async () => [], gitBackend: async () => ({}), vedaState: async () => null,
+      speedTest: async () => { started++; }, speedTestState: async () => ({ state: "done", say: "Upload 3.00 MB/s, download 1.00 MB/s (8 MB test)." }) },
+    pipeline: { ensureLoaded: async () => {}, currentValues: () => ({}) }, project: { pref: () => [] }, installs: {},
+  };
+  const stop = backendSetupNotice(app);
+  await app.installs.openBackendSetup();
+  assert.equal(started, 0);
+  click("Test"); await tick();
+  assert.equal(started, 1);
+  assert.match(document.body.textContent, /download 1\.00 MB\/s/);
+  stop();
+});
