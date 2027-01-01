@@ -105,6 +105,8 @@ export const api = {
   readiness: () => call("GET", "/api/readiness"),
   kernelSpeed: () => call("GET", "/api/readiness?speed=1"),
   videoEncoding: () => call("GET", "/api/readiness?encoding=1"),
+  encoderFix: (what) => call("POST", "/api/encoder-fix", { what }),
+  encoderFixState: () => call("GET", "/api/encoder-fix"),
   describeNodes: (classes, fresh, family = "") => once(`nodes:${family}:${[...classes].sort().join(",")}`, () => call("GET", `/api/nodes?classes=${encodeURIComponent(classes.join(","))}${family ? `&family=${encodeURIComponent(family)}` : ""}${fresh ? "&fresh=1" : ""}`), fresh),
   system: () => once("system", () => call("GET", "/api/system")),
   stats: () => call("GET", "/api/stats"),

@@ -926,6 +926,24 @@ def build_app(backend: Backend, cache: Optional[Path] = None, key: str = "") -> 
         except Exception as exc:  # noqa: BLE001
             return web.json_response({"detail": str(exc)}, status=getattr(exc, "status", 0) or 502)
 
+    @table.get(P + "/api/encoder-fix")
+    async def _encoder_fix_state(_req):
+        try:
+            return web.json_response(await off(lambda: session_json(backend, "/api/encoder-fix")))
+        except Exception as exc:  # noqa: BLE001
+            return web.json_response({"detail": str(exc)}, status=502)
+
+    @table.post(P + "/api/encoder-fix")
+    async def _encoder_fix_start(req):
+        session = backend.session
+        if session is None:
+            return web.json_response({"detail": NO_BACKEND}, status=409)
+        try:
+            body = await req.json()
+            return web.json_response(await off(lambda: session.conn._json("POST", "/api/encoder-fix", body)))
+        except Exception as exc:  # noqa: BLE001
+            return web.json_response({"detail": str(exc)}, status=getattr(exc, "status", 0) or 502)
+
     @table.get(P + "/api/addons")
     async def _addons_get(_req):
         session = backend.session

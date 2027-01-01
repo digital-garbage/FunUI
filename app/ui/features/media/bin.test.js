@@ -134,6 +134,7 @@ test("before the backend answered nothing is said to be missing there, and a fai
   answer = async () => ({ connected: true, progress: line, files: { "m1.png": { where: "local", asked: true } } });
   b.say("backend"); await tick();
   assert.equal(said(), true);
+  assert.match(b.host.textContent, /\(rooftop at dusk\.png\)/, "the file is named as the bin names it");
   answer = async () => { throw new Error("restarting"); };
   b.say("backend"); await tick();
   assert.deepEqual([said(), sync.classList.contains("cx-turning")], [false, false]);

@@ -227,7 +227,7 @@ export default {
         strips = next;
         const pr = a && a.connected ? a.progress : null;
         sending.setText(pr && pr.files ? `Sending to the backend: ${pr.files} file${pr.files > 1 ? "s" : ""} left` +
-          (pr.total ? `, ${Math.round(100 * (1 - pr.bytes / pr.total))}% of ${(pr.total / 1048576).toFixed(0)} MB` : "") + (pr.name ? ` (${pr.name})` : "") +
+          (pr.total ? `, ${Math.round(100 * (1 - pr.bytes / pr.total))}% of ${(pr.total / 1048576).toFixed(0)} MB` : "") + (pr.name ? ` (${(items.find((m) => m.filename === pr.name) || {}).name || pr.name})` : "") +
           (pr.failed ? `; ${pr.failed} could not be sent yet` : "") : "");
         sending.node.hidden = !(pr && pr.files);
         clearTimeout(poll);

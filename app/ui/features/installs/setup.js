@@ -71,6 +71,9 @@ export function backendSetupNotice(app) {
           items.push({ id: `veda:${model.id}`, title: `Download Veda ${model.title}`, kind: "veda", value: model.id, selected: true, hint: `${Math.round(model.size / 1048576)} MB. ${model.hint || ""}` });
         }
       }
+      for (const r of broken) if (r.fix) items.push({ id: `fix:${r.fix}`, kind: "encoder", value: r.fix, selected: true,
+        title: r.fix === "ffmpeg" ? "Fix: install ffmpeg" : "Fix: install NVIDIA's video encoder library",
+        hint: r.fix === "ffmpeg" ? "Installed with the machine's package manager." : "About 400 MB from NVIDIA, for your driver version. If the host blocks the encoder, it is removed again." });
       if (lag?.behind) items.push({ id: "update", title: "Update backend to this app's version", kind: "update", selected: true, hint: lag.say });
       const rows = items.map((item) => c.toggle.default({ label: item.title, hint: item.hint || "", checked: true, onChange: (value) => { item.selected = value; } }));
       if (items.some((item) => item.kind === "veda")) rows.push(c.settingsRow.default({ label: `Downloading accepts the ${veda.license.name}`,
@@ -104,6 +107,10 @@ export function backendSetupNotice(app) {
             const health = await retried(() => app.api.health());
             const installed = ["installed", "disabled", "restart_required"].includes(state?.state) || (health?.maintenance?.finished || []).includes(item.title.replace("Install or enable ", ""));
             if (!state || state.failed || !installed) throw new Error(state?.failed || "Installation did not finish successfully.");
+          } else if (item.kind === "encoder") {
+            await app.api.encoderFix(item.value);
+            const state = await until(() => retried(() => app.api.encoderFixState()), (s) => s.state === "running");
+            if (state.state !== "done") throw new Error(state.say || "It could not be installed.");
           } else {
             await app.api.vedaDownload(item.value);
             const state = await until(() => retried(() => app.api.vedaState()), (s) => (s.models || []).some((m) => m.id === item.value && m.state === "downloading"));
@@ -133,7 +140,8 @@ export function backendSetupNotice(app) {
       const report = () => progress.update({ title: failures.length ? "Backend setup finished with errors" : "Backend setup finished",
         tone: failures.length ? "warn" : "info", text: [...finished, ...failures].join("\n") || "Nothing changed." });
       report();
-      if (!safeToRestart || (!update && !finished.length)) return;
+      const fixed = items.filter((x) => x.kind === "encoder").map((x) => x.title);          // these work at once: no restart
+      if (!safeToRestart || (!update && !finished.some((title) => !fixed.includes(title)))) return;
       app.installs.prompted = true;
       if (update) {
         const details = failures.length ? `${failures.join("\n")}\n\n` : "";

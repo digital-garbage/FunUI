@@ -494,6 +494,19 @@ class Server:
             return web.json_response({"rows": [dict(r, area="video") for r in await asyncio.to_thread(readiness.encoding_rows)]})
         return web.json_response({"rows": await asyncio.to_thread(readiness.collect, request.query.get("speed") == "1")})
 
+    async def encoder_fix_state(self, request):
+        from . import encoder_fix
+        return web.json_response(encoder_fix.state())
+
+    async def encoder_fix_start(self, request):
+        """{"what"}: install what saving a video lacks (see backend.encoder_fix)."""
+        from . import encoder_fix
+        try:
+            body = await request.json()
+            return web.json_response(await asyncio.to_thread(encoder_fix.start, body.get("what")))
+        except (ValueError, AttributeError, TypeError) as exc:
+            return web.json_response({"error": str(exc)}, status=400)
+
     async def models_rescan(self, request):
         await asyncio.to_thread(self.library.scan)
         # Files added since the start are hashed too, in the background, so they become usable without a restart.
@@ -819,6 +832,8 @@ class Server:
         from .training.routes import routes as train_routes
         for method, path, handler in tool_routes(self.tools) + system_routes(self._begin_swap, self._finish_swap) + train_routes(self.trainer):
             r.add_route(method, path, handler)
+        r.add_get("/api/encoder-fix", self.encoder_fix_state)
+        r.add_post("/api/encoder-fix", self.encoder_fix_start)
         r.add_get("/api/addons", self.addons_get)
         r.add_post("/api/addons", self.addons_set)
         r.add_post("/api/models/rescan", self.models_rescan)

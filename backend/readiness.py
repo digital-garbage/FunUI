@@ -13,7 +13,12 @@ from typing import List
 SHOWN = {"comfy_kitchen": "compiled kernels"}          # the package's import name is not what the page calls it
 
 
-def _row(level: str, text: str) -> dict:
+def _row(level: str, text: str, fix: str = "") -> dict:
+    """`fix`: what backend.encoder_fix can install to mend it; named only where it can on this machine."""
+    if fix:
+        from . import encoder_fix
+        if encoder_fix.can_fix(fix):
+            return {"level": level, "text": text, "fix": fix}
     return {"level": level, "text": text}
 
 
@@ -192,7 +197,7 @@ def _gpu_encoder_rows() -> List[dict]:
     if gone:
         why = (f"{gone} is missing. It is part of NVIDIA's driver: this host does not pass its video encoder into the machine. "
                "Rent one that does (video capability), or keep saving on the CPU.")
-    return [_row("warn", f"The GPU video encoder (NVENC) does not start, so videos are saved on the CPU (slower): {why}")]
+    return [_row("warn", f"The GPU video encoder (NVENC) does not start, so videos are saved on the CPU (slower): {why}", "nvenc" if gone else "")]
 
 
 def encoding_rows(gpu: bool = True) -> List[dict]:
@@ -200,7 +205,7 @@ def encoding_rows(gpu: bool = True) -> List[dict]:
     rows: List[dict] = []
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
-        rows.append(_row("fail", "ffmpeg is not installed on the backend: videos cannot be saved. Install it (apt install ffmpeg)."))
+        rows.append(_row("fail", "ffmpeg is not installed on the backend: videos cannot be saved. Install it (apt install ffmpeg).", "ffmpeg"))
     else:
         code, said = _run([ffmpeg, "-version"], 10)
         rows.append(_row("ok", " ".join(said.split()[:3]) if said.startswith("ffmpeg version ") else "ffmpeg found"))

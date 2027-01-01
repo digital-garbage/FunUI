@@ -238,3 +238,21 @@ test("Check backend names what saving a video is missing on the backend", async 
   assert.doesNotMatch(document.body.textContent, /older backend|ffmpeg version|No missing/);
   stop();
 });
+
+test("Check backend offers to fix a missing encoder library, and no restart follows", async () => {
+  let state = "idle", restarts = 0;
+  const app = {
+    api: { backend: async () => ({ phase: "connected" }), addons: async () => [], gitBackend: async () => ({}), vedaState: async () => ({ models: [] }), health: async () => ({}),
+      videoEncoding: async () => ({ rows: [{ level: "warn", area: "video", fix: "nvenc", text: "libnvidia-encode.so.1 is missing." }] }),
+      encoderFix: async (what) => { assert.equal(what, "nvenc"); state = "done"; }, encoderFixState: async () => ({ state }) },
+    pipeline: { ensureLoaded: async () => {}, currentValues: () => ({}) }, project: { pref: () => [] }, installs: {}, maintenance: { restart: async () => { restarts++; } },
+  };
+  const stop = backendSetupNotice(app);
+  await app.installs.openBackendSetup();
+  assert.match(document.body.textContent, /Fix: install NVIDIA's video encoder library/);
+  click("Apply selected"); await tick();
+  assert.equal(state, "done");
+  assert.match(document.body.textContent, /Backend setup finished/);
+  assert.equal(restarts, 0);
+  stop();
+});

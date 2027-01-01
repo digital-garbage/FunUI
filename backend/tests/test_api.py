@@ -909,3 +909,32 @@ def test_the_video_encoding_check_names_the_missing_driver_library(monkeypatch):
     assert [r["level"] for r in readiness.encoding_rows(gpu=False)] == ["ok", "ok", "ok", "ok"]
     row = readiness._gpu_encoder_rows()[0]
     assert row["level"] == "warn" and "libnvidia-encode.so.1 is missing" in row["text"]
+
+
+def test_the_encoder_library_is_taken_from_the_drivers_own_installer_and_removed_if_blocked(tmp_path, monkeypatch):
+    from backend import encoder_fix, readiness
+    libs = tmp_path / "libs"
+    libs.mkdir()
+    monkeypatch.setattr(encoder_fix, "driver_version", lambda: "580.95.05")
+    monkeypatch.setattr(encoder_fix, "_library_folder", lambda: libs)
+    monkeypatch.setattr(encoder_fix, "_download", lambda version, dest: dest.write_bytes(b"run"))
+    monkeypatch.setattr(encoder_fix.shutil, "which", lambda name: "/bin/ffmpeg")
+
+    def run(cmd, timeout=900):
+        if cmd[0] == "sh":
+            out = Path(cmd[-1])
+            out.mkdir()
+            (out / "libnvidia-encode.so.580.95.05").write_bytes(b"lib")
+
+    monkeypatch.setattr(encoder_fix, "_run", run)
+    monkeypatch.setattr(readiness, "_encode_test", lambda *a: (True, ""))
+    encoder_fix.install_encoder_library()
+    assert (libs / "libnvidia-encode.so.1").read_bytes() == b"lib"
+    for f in libs.iterdir():
+        f.unlink()
+    monkeypatch.setattr(readiness, "_encode_test", lambda *a: (False, "blocked"))
+    with pytest.raises(RuntimeError, match="host still blocks"):
+        encoder_fix.install_encoder_library()
+    assert list(libs.iterdir()) == []
+    monkeypatch.setattr(encoder_fix, "can_fix", lambda what: True)
+    assert readiness._row("warn", "t", "nvenc")["fix"] == "nvenc" and "fix" not in readiness._row("warn", "t")
