@@ -269,6 +269,14 @@ define("timeline", "stage", ({ pxPerSecond = 80, label = "Timeline", lanes: init
     onSeek?.(Math.min(spanOf(), timeAt(e.clientX)));
   });
 
+  // A plain mouse wheel only turns up and down: over the timeline that runs it along the cut, unless the lanes themselves need scrolling down.
+  node.addEventListener("wheel", (e) => {
+    if (e.ctrlKey || e.shiftKey || e.deltaX || !e.deltaY || node.scrollHeight > node.clientHeight) return;          // a zoom, or already sideways
+    const at = node.scrollLeft;
+    node.scrollLeft += e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+    if (node.scrollLeft !== at) e.preventDefault();
+  }, { passive: false });
+
   draw();
   // The ruler follows the width it is given.
   let observer = null;
