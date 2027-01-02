@@ -14,7 +14,7 @@ import sys
 import time
 from pathlib import Path
 
-BACKEND_VERSION = "6.0.0-dev"
+BACKEND_VERSION = "6.1.0"
 
 # Memory the allocator holds but cannot hand out (fragments) went missing for a 2 GB request on a full card: let its segments grow instead.
 os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
