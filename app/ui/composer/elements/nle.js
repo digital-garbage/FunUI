@@ -83,7 +83,33 @@ define("timeline", "stage", ({ pxPerSecond = 80, label = "Timeline", lanes: init
   seamMark.hidden = true;
   const content = el("div", { cls: "cx-nle-content", children: [ruler, laneBox, seamMark, head] });
   const stage = el("div", { cls: "cx-nle-stage", children: [gutter, content] });
-  const node = el("div", { cls: "cx-nle", attrs: { role: "application", "aria-label": label }, children: [stage] });
+  // The timeline's own scroll bar: a system that hides its bars until something scrolls (a Mac) leaves Firefox nothing to take hold of.
+  const thumb = el("div", { cls: "cx-nle-thumbar" });
+  const bar = el("div", { cls: "cx-nle-bar", attrs: { "aria-hidden": "true" }, children: [thumb] });
+  bar.hidden = true;
+  const node = el("div", { cls: "cx-nle", attrs: { role: "application", "aria-label": label }, children: [stage, bar] });
+  function drawBar() {
+    const whole = node.scrollWidth, seen = node.clientWidth;
+    bar.hidden = !(seen > 0 && whole > seen + 1);
+    if (bar.hidden) return;
+    const track = bar.clientWidth, size = Math.max(32, (seen / whole) * track);
+    thumb.style.width = `${size}px`;
+    thumb.style.transform = `translateX(${(node.scrollLeft / (whole - seen)) * (track - size)}px)`;
+  }
+  /** The thumb's travel for `dx` pixels, as a distance along the cut. */
+  const along = (dx) => dx * (node.scrollWidth - node.clientWidth) / Math.max(1, bar.clientWidth - thumb.offsetWidth);
+  let held = 0;
+  const stopBar = drag(bar, {
+    onStart: ({ event }) => {
+      if (event.target !== thumb) {          // a press beside the thumb brings it there
+        const box = thumb.getBoundingClientRect();
+        node.scrollLeft += along(event.clientX - (box.left + box.width / 2));
+      }
+      held = node.scrollLeft;
+    },
+    onMove: ({ dx }) => { node.scrollLeft = held + along(dx); },
+  });
+  node.addEventListener("scroll", drawBar);
 
   const spanOf = () => Math.max(1, ...lanes.flatMap((l) => l.clips.map((c) => c.start + c.dur))) + TAIL_SECONDS;
   const timeAt = (clientX) => Math.max(0, (clientX - content.getBoundingClientRect().left) / px);
@@ -249,6 +275,7 @@ define("timeline", "stage", ({ pxPerSecond = 80, label = "Timeline", lanes: init
       laneBox.append(row);
     }
     head.style.transform = `translateX(${Math.max(0, playhead) * px}px)`;
+    drawBar();
   }
 
   // Drag the ruler or the head to scrub. Clip gestures remain independent.
@@ -271,7 +298,7 @@ define("timeline", "stage", ({ pxPerSecond = 80, label = "Timeline", lanes: init
 
   // A plain mouse wheel only turns up and down: over the timeline that runs it along the cut, unless the lanes themselves need scrolling down.
   node.addEventListener("wheel", (e) => {
-    if (e.ctrlKey || e.shiftKey || e.deltaX || !e.deltaY || node.scrollHeight > node.clientHeight) return;          // a zoom, or already sideways
+    if (e.ctrlKey || e.shiftKey || e.deltaX || !e.deltaY || node.scrollHeight - node.clientHeight > 4) return;          // a zoom, already sideways, or lanes to scroll down (a stray pixel of rounding is not that)
     const at = node.scrollLeft;
     node.scrollLeft += e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
     if (node.scrollLeft !== at) e.preventDefault();
@@ -310,6 +337,6 @@ define("timeline", "stage", ({ pxPerSecond = 80, label = "Timeline", lanes: init
       const to = `translateX(${Math.round(Math.max(0, seconds) * px * 2) / 2}px)`;
       if (head.style.transform !== to) head.style.transform = to;
     },
-    destroy() { window.removeEventListener("pointerup", release, true); window.removeEventListener("pointercancel", release, true); window.removeEventListener("blur", release); waits = false; stopRuler(); stopGrip(); disposers.forEach((d) => d()); if (observer) observer.disconnect(); marks.forEach((m) => m.close()); node.remove(); },
+    destroy() { window.removeEventListener("pointerup", release, true); window.removeEventListener("pointercancel", release, true); window.removeEventListener("blur", release); waits = false; stopRuler(); stopGrip(); stopBar(); disposers.forEach((d) => d()); if (observer) observer.disconnect(); marks.forEach((m) => m.close()); node.remove(); },
   };
 });

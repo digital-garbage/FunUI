@@ -23,7 +23,7 @@ const inspect = () => {
     over: [document.documentElement.scrollWidth - innerWidth, document.documentElement.scrollHeight - innerHeight],
     windows: out.filter(({ r }) => r.left < -1 || r.top < -1 || r.right > innerWidth + 1 || r.bottom > innerHeight + 1).map(({ name, r }) => `${name} ${Math.round(r.left)},${Math.round(r.top)}..${Math.round(r.right)},${Math.round(r.bottom)}`),
     lanes: !lanes.length ? ["no lane in the timeline"] : lanes.filter((l) => box(l).bottom > box(nle).bottom + 1).map((l) => `lane ends ${Math.round(box(l).bottom)}, timeline ${Math.round(box(nle).bottom)}`),
-    slack: nle && nle.querySelector(".cx-nle-stage") && nle.clientHeight - nle.querySelector(".cx-nle-stage").offsetHeight > 6 ? [`${Math.round(nle.clientHeight - nle.querySelector(".cx-nle-stage").offsetHeight)}px of empty space under the last lane`] : [],
+    slack: nle && nle.querySelector(".cx-nle-stage") && nle.clientHeight - nle.querySelector(".cx-nle-stage").offsetHeight - nle.querySelector(".cx-nle-bar").offsetHeight > 6 ? [`${Math.round(nle.clientHeight - nle.querySelector(".cx-nle-stage").offsetHeight)}px of empty space under the last lane`] : [],
   };
 };
 
@@ -82,7 +82,8 @@ async function autoHide(page, note) {
     const z = document.querySelector(".fp-main > :nth-child(2)"), nle = z && z.querySelector(".cx-nle"), stage = nle && nle.querySelector(".cx-nle-stage");
     if (!document.documentElement.classList.contains("fp-peek-open") || !nle || !stage) return null;
     const q = (e) => e.getBoundingClientRect();
-    return { below: Math.round(q(z).bottom - q(stage).bottom), inside: Math.round(nle.clientHeight - stage.offsetHeight), top: Math.round(q(z).top) };
+    const bar = nle.querySelector(".cx-nle-bar").offsetHeight;
+    return { below: Math.round(q(z).bottom - q(stage).bottom) - bar, inside: Math.round(nle.clientHeight - stage.offsetHeight) - bar, top: Math.round(q(z).top) };
   });
   if (!gap) note("auto-hide did not open the timeline when the pointer rested on its strip");
   else {

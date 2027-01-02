@@ -79,7 +79,7 @@ export function build(root) {
   const measure = () => {
     const zone = main.node.children[1], nle = zone && zone.querySelector(".cx-nle"), stage = nle && nle.querySelector(".cx-nle-stage");
     if (!stage || document.documentElement.classList.contains("fp-peek")) return;          // nothing drawn yet, or the timeline is folded to its strip
-    const next = Math.min(size["--timeline-h"][1], room(), Math.ceil(zone.offsetHeight - nle.clientHeight + stage.offsetHeight + (nle.offsetHeight - nle.clientHeight)));
+    const next = Math.min(size["--timeline-h"][1], room(), Math.ceil(zone.offsetHeight - nle.clientHeight + stage.offsetHeight + (nle.querySelector(".cx-nle-bar")?.offsetHeight || 0) + (nle.offsetHeight - nle.clientHeight)));
     if (next > 0 && next !== need) { need = next; apply(); }
   };
   let queued = false;

@@ -1,8 +1,12 @@
 /* The cutting-room timeline. One sticky gutter, one time origin shared by the ruler and every lane. */
 .cx-nle { block-size: 100%; min-block-size: 0; overflow: auto; background: var(--elev-1); }
-/* The bar under the timeline stays in sight, also where the system hides scroll bars until something scrolls: the standard
-   properties (reset.css) would hand it back to the system, so here they give way to the drawn bar. */
+/* The sideways bar is the timeline's own (below), so it is there in every browser; the system's sideways one is put away. */
 @supports selector(::-webkit-scrollbar) { .cx-nle { scrollbar-width: auto; scrollbar-color: auto; } }
+.cx-nle::-webkit-scrollbar:horizontal { block-size: 0; }
+@supports not selector(::-webkit-scrollbar) { .cx-nle { scrollbar-width: none; } }
+.cx-nle-bar { position: sticky; inset-inline-start: 0; inset-block-end: 0; z-index: 4; block-size: var(--sp-5); background: var(--elev-1); cursor: pointer; touch-action: none; }
+.cx-nle-bar[hidden] { display: none; }
+.cx-nle-thumbar { block-size: 100%; border-radius: var(--r-4); background: var(--scroll-thumb-hi); cursor: grab; }
 .cx-nle-stage { display: flex; inline-size: max-content; min-inline-size: 100%; position: relative; }          /* as wide as the lanes, or the sticky gutter would leave with a far scroll */
 .cx-nle-gutter {
   position: sticky; inset-inline-start: 0; z-index: 3; flex: none; inline-size: var(--lane-gutter-w);
