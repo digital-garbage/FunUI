@@ -324,6 +324,7 @@ def run(env: Env) -> dict:
                     cfg["camera"].chunk = lat_n
                 env.hooks.state.step, env.hooks.state.steps, env.hooks.state.pixels = 0, steps, None
                 env.sample_values["stream_chunk"] = (i, prefix_v, lat_n)
+                env.sample_values["stream_chunks"] = n
                 with ctx.memory.use(env.names["h3.dit"], working_bytes=S.denoise_working(shapes)):
                     v, a = env.model.denoise(
                         cond_of(i), shapes, env.seed + 7919 * i, env.sigmas, env.stepper, env.hooks.stepper(env.before, env.after), ctx.device,

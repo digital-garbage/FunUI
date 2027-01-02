@@ -20,14 +20,29 @@ def test_motion_components_and_prefix():
     original = v.clone()
     outputs = []
     for axis in np.eye(ma.WIDTH):
-        out = ma.adjust(v, 2, axis.tolist(), 0.)
+        out = ma.adjust(v, 2, axis.tolist())
         assert torch.equal(v[:, :, :3], out[:, :, :3])
         assert not torch.equal(v, out)
         assert all(not torch.equal(x, out) for x in outputs)
         torch.testing.assert_close(torch.linalg.vector_norm(v, dim=(1, 3, 4)), torch.linalg.vector_norm(out, dim=(1, 3, 4)))
         outputs.append(out)
     assert torch.equal(v, original)
-    assert ma.adjust(v, 8, axis.tolist(), 0.) is v
+    assert ma.adjust(v, 8, axis.tolist()) is v
+
+
+def test_motion_does_not_jump_at_a_chunk_join():
+    v = torch.randn((1, 24, 12, 12, 12), generator=torch.Generator().manual_seed(4))
+    controls = [.5] * 5 + [.9, .9, 0.]
+    first = torch.linalg.vector_norm(ma.adjust(v, 0, controls, chunks=3) - v, dim=(1, 3, 4))[0]
+    later = torch.linalg.vector_norm(ma.adjust(v, 0, controls, chunk=1, chunks=3) - v, dim=(1, 3, 4))[0]
+    held = torch.linalg.vector_norm(ma.adjust(v, 2, controls) - v, dim=(1, 3, 4))[0]
+    assert later[0] == 0 and 0 < later[1] < first[1] / 2              # grows from the join
+    assert 0 < held[3] < first[3] / 2 and held[2] == 0                # the same after an overlap
+    # The rhythm of one piece is its stretch of the whole clip's, not a cycle of its own.
+    beat = [0.] * 5 + [.9, 0., 0.]
+    whole = ma.adjust(torch.cat((v, v), 2), 0, beat) - torch.cat((v, v), 2)
+    second = ma.adjust(v, 0, beat, chunk=1, chunks=2) - v
+    torch.testing.assert_close(second[:, :, ma.JOIN:], whole[:, :, 12+ma.JOIN:], atol=.03, rtol=0)
 
 
 def test_motion_learning_and_reset(bench):
@@ -57,7 +72,7 @@ def test_motion_learning_and_reset(bench):
 
 
 @pytest.mark.parametrize("reading", [False, True])
-def test_motion_stream(bench, reading):
+def test_motion_stream(bench, reading, monkeypatch):
     settings = dict(ON, interpret=reading, concepts=True, favorites=True, reader_adapter=True, motion_taste=True,
                     wide_interpret=True, evolve_chunks=True)
     def run(on):
@@ -66,7 +81,10 @@ def test_motion_stream(bench, reading):
         manifest, pending, _ = learning.prepare({**request, "taste": {"key": "fox"}})
         return bench.clip(manifest), pending
     plain, _ = run(False)
+    pieces, adjust = set(), ma.adjust
+    monkeypatch.setattr(ma, "adjust", lambda *a: pieces.add(a[-2:]) or adjust(*a))
     made, pending = run(True)
+    assert pieces == {(0, 2), (1, 2)}                  # each chunk is told its place in the clip
     assert any("motion adapter changed 8 steps across 2 chunks" in n for n in made.notes)
     assert len(made.latents) == 4 and all(not torch.equal(plain.latents[i], made.latents[i]) for i in (0, 2))
     learning.finish("one", pending, {"captures": made.captures})
@@ -105,11 +123,11 @@ def test_foreground_tracks_subject_over_pan():
     v[:, :, 1] = v[:, :, 0].roll(1, -1)
     subject = [0.] * 7 + [1.]
     evidence = []
-    pan = ma.adjust(v, 0, subject, 0., evidence)
+    pan = ma.adjust(v, 0, subject, evidence)
     assert not evidence[0]
     torch.testing.assert_close(pan, v, atol=2e-6, rtol=1e-5)
     v[:, :, 1, 6:14, 6:14] = v[:, :, 0, 5:13, 6:14]
-    moving = ma.adjust(v, 0, subject, 0., evidence)
+    moving = ma.adjust(v, 0, subject, evidence)
     assert evidence[-1]
     change = (moving - v).abs().mean((0, 1, 2))
     assert change[7:13, 7:13].mean() > 5 * change[:4].mean()
@@ -134,8 +152,8 @@ def test_a_subject_is_found_between_large_cells(step):
         return torch.stack(out, 2) + 2.                          # and something that all places share
     for pan in (0, 1):
         evidence = []
-        moved = ma.adjust(drawn(3, pan), 0, [0.]*7 + [1.], 0., evidence, large_cells=True)
-        bare = ma.adjust(drawn(-1, pan), 0, [0.]*7 + [1.], 0., evidence, large_cells=True)
+        moved = ma.adjust(drawn(3, pan), 0, [0.]*7 + [1.], evidence, large_cells=True)
+        bare = ma.adjust(drawn(-1, pan), 0, [0.]*7 + [1.], evidence, large_cells=True)
         assert torch.isfinite(moved).all() and evidence[0]
         assert not evidence[1] and torch.allclose(bare, drawn(-1, pan), atol=1e-5)
 

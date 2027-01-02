@@ -11,6 +11,7 @@ TRACK = "motion_v1"
 WIDTH = 8
 BLOCKS = 16
 DEPTH = "motion_depth_v1"
+JOIN = 5                              # latent frames (17 video frames) over which the change grows after a join
 
 
 def depths(trials, seed, amount):
@@ -205,8 +206,11 @@ def foreground(previous, now, grid, source=None, large_cells=False):
     return mask * (shifted - source)
 
 
-def adjust(video, prefix, controls, phase, evidence=None, forecast=None, large_cells=False):
-    """Change only new video latents. Never feed the end of a shot back to its start."""
+def adjust(video, prefix, controls, evidence=None, forecast=None, large_cells=False, chunk=0, chunks=1):
+    """Change only new video latents. Never feed the end of a shot back to its start.
+
+    A streamed clip is `chunks` equal pieces and this is piece `chunk`: its rhythm is its stretch of the whole clip's, and where it
+    continues earlier footage the change grows from nothing, so the movement does not jump at the join."""
     import torch
     import torch.nn.functional as F
 
@@ -224,7 +228,8 @@ def adjust(video, prefix, controls, phase, evidence=None, forecast=None, large_c
     # Estimate locally changing areas relative to this frame, without a subject mask.
     energy = residual.square().mean(1, keepdim=True)
     gate = (energy / energy.mean((2, 3), keepdim=True).clamp_min(1e-6) - .8).clamp(0, 1)
-    t = (torch.arange(frames-1, device=video.device, dtype=torch.float32) + .5) * (2*np.pi / max(4, frames-1)) + phase
+    at = torch.arange(frames-1, device=video.device, dtype=torch.float32) + chunk*frames + .5
+    t = at * (2*np.pi / max(4, chunks*frames-1))
     pulse = (beat*t.sin() + swing*t.cos())[:, None, None, None]
     change = .09 * (warped - previous) + (.13 * local * gate + .06 * pulse) * residual
     if subject and min(h, w) >= 4:
@@ -238,7 +243,11 @@ def adjust(video, prefix, controls, phase, evidence=None, forecast=None, large_c
     # Limit each frame's RMS change and preserve its original scale.
     rms = now.square().mean((1, 2, 3), keepdim=True).sqrt()
     size = change.square().mean((1, 2, 3), keepdim=True).sqrt().clamp_min(1e-6)
-    out = now + change * (.16 * rms / size).clamp_max(1.)
+    change = change * (.16 * rms / size).clamp_max(1.)
+    if chunk or prefix:
+        joined = torch.arange(1, frames, device=video.device, dtype=torch.float32) / JOIN
+        change = change * joined.clamp_max(1.)[:, None, None, None]
+    out = now + change
     out = out * (rms / out.square().mean((1, 2, 3), keepdim=True).sqrt().clamp_min(1e-6))
     result = video.clone()
     result[0, :, prefix+1:] = torch.where(torch.isfinite(out), out, now).transpose(0, 1).to(video)
@@ -298,10 +307,11 @@ class Motion:
         if state.reading or state.probing or not any(self.controls):
             return video
         chunk = self.run.values.get("stream_chunk", (0,))[0]
+        chunks = self.run.values.get("stream_chunks", 1) if "stream_chunk" in self.run.values else 1
         evidence = self.evidence if state.step not in self.changed else None
         self.scale = self.run.values.get(self.strength, 1.)
         controls = [c * self.scale for c in self.controls]
-        result = adjust(video, prefix, controls, chunk * 1.37, evidence, self.forecast, self.large_cells)
+        result = adjust(video, prefix, controls, evidence, self.forecast, self.large_cells, chunk, chunks)
         self.forecast = None
         if result is not video and any(self.gains):
             self.patches = self.patched(result.float() - video.float())
