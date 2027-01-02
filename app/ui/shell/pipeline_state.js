@@ -209,11 +209,15 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
   const blocked = (kind = "edit") => { const why = editGuard(kind); if (why) { saveNotes = [why]; _changed("load"); } return why; };    // said, and views redraw to what is true
 
   // A typed node value is live at once: a run reads these slots now, and the server's answer only confirms it.
+  // Not the model itself: the server sees a switch by the old model still standing in the slots, puts that model's settings aside and
+  // brings back the other's. With the new name already in place it saw no switch, and the other model ran with this one's settings.
+  const picksModel = (slot, key) => (slot.roles || []).some((r) => r.at === "generation.model" && r.input === key);
   function placeInputs(inputs) {
     if (!inputs || !slots) return;
     Object.entries(inputs).forEach(([id, kv]) => {
       const slot = slots.find((x) => x.id === id);
-      if (slot && kv && typeof kv === "object" && !Array.isArray(kv)) slot.inputs = { ...(slot.inputs || {}), ...kv };
+      if (!slot || !kv || typeof kv !== "object" || Array.isArray(kv)) return;
+      slot.inputs = { ...(slot.inputs || {}), ...Object.fromEntries(Object.entries(kv).filter(([key]) => !picksModel(slot, key))) };
     });
   }
   // An answer replaces the slots with the server's copy of what was SENT: whatever was typed while it was on its way

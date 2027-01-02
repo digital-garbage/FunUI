@@ -788,7 +788,7 @@ def test_each_model_keeps_its_own_settings_across_a_switch(monkeypatch):
     backend = Backend(state, state / "install", finder=lambda *a, **k: None)
     monkeypatch.setattr(cw, "_editor_caps", lambda b: caps)
     of = lambda answer, slot: next((s["inputs"] for s in answer["slots"] if s["id"] == slot), None)  # noqa: E731
-    mine = {"module.sla": {"enabled": True}, "module.compile_model": {"enabled": True}, "sampling": {"steps": 31, "seed": 1}}
+    mine = {"module.sla": {"enabled": True}, "module.compile_model": {"enabled": True}, "sampling": {"steps": 31, "seed": 1, "schedule": "h3_refine"}}
 
     async def go():
         async with TestClient(TestServer(build_app(backend))) as client:
@@ -805,6 +805,7 @@ def test_each_model_keeps_its_own_settings_across_a_switch(monkeypatch):
     assert of(ltx, "module.sla") is None and of(ltx, "module.compile_model") is None
     assert of(back, "module.sla")["enabled"] is True and of(back, "module.compile_model")["enabled"] is True
     assert of(back, "sampling")["steps"] == 31 and of(back, "sampling")["seed"] == 2, "steps are the model's, the seed is the project's"
+    assert of(back, "sampling")["schedule"] == "h3_refine" and of(ltx, "sampling")["schedule"] == "ltx_distilled"
     assert of(again, "sampling")["steps"] == 9
     assert of(broken, "model")["family"] == "ltx"
 

@@ -1064,6 +1064,29 @@ test("what another model's settings were comes back with the project", async () 
   assert.deepStrictEqual(PS.slots().find((s) => s.id === "model").by_family, held);
 });
 
+test("a model switch is sent with the model being left still in its place", async () => {
+  const posts = [], PS = load(posts);
+  const roles = [{ at: "generation.model", input: "family" }];
+  await PS.adopt([{ id: "model", node: "FunUI Model", roles, inputs: { family: "ltx", denoiser: "a" } }, { id: "sampling", node: "FunUI Sampling", inputs: { steps: 8 } }], [], {}, true);
+  const sent = [];
+  let first;
+  const held = new Promise((r) => { first = r; });
+  lastApi.editPipeline = async (body) => {
+    sent.push(JSON.parse(JSON.stringify(body)));
+    if (sent.length === 1) await held;
+    return { slots: JSON.parse(JSON.stringify(body.slots)), queueable: true };
+  };
+  const family = (i) => sent[i].slots.find((s) => s.id === "model").inputs.family;
+  const typing = PS.save({ inputs: { sampling: { steps: 9 } } });
+  const switching = PS.save({ inputs: { model: { family: "h3", denoiser: "b" } } });          // waits behind the write in flight
+  first();
+  await Promise.all([typing, switching]);
+  assert.strictEqual(sent.length, 2);
+  assert.strictEqual(family(1), "ltx", "the server tells a switch by this");
+  assert.deepStrictEqual(sent[1].inputs, { model: { family: "h3", denoiser: "b" } });
+  assert.strictEqual(sent[1].slots.find((s) => s.id === "model").inputs.denoiser, "b", "any other value is live at once");
+});
+
 test("a run without enhancements keeps the speed settings that are on", async () => {
   const PS = load([]);
   lastApi.modules = async () => ({ modules: ["sharpen", "sla", "compile_model", "two_stage"].map((id) => ({ id, settings: {} })), control: {} });
