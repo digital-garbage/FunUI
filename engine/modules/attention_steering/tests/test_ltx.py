@@ -203,3 +203,10 @@ def test_a_clip_from_before_a_lever_existed_still_counts():
     assert notes[0].startswith("4 LTX ratings") and amounts.shape == (len(LEVERS), GROUPS)
     assert (amounts[3] == amounts[3][0]).all()
     assert ltx_learn.fits(clip([0.]*5)) and not ltx_learn.fits({"rows": {"focus": np.zeros(2)}})
+
+
+def test_a_detailed_prompt_holds_the_motion_adapter_back_more_than_the_reader():
+    spoken = " ".join(f"word{i}" for i in range(300))
+    for missed, reader, motion in ((0, .5, .08), (2, .5 * .65**2, .08)):
+        made, _notes, _kept = job({"adapter_missed": missed}, {"reader_adapter": True, "motion_adapter": True}, spoken=spoken)
+        assert made.values["adapter_scale"] == pytest.approx(reader) and made.values["motion_scale"] == pytest.approx(motion)

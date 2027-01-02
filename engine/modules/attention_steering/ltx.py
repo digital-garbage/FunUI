@@ -78,7 +78,9 @@ def adapters(run):
     reader = motion = None
     if (settings.get("reader_adapter") or settings.get("motion_adapter")) and "adapter_missed" in learned:
         from .adapter import freedom
-        values["adapter_scale"] = freedom(values.get("spoken", ""), min(3, max(0, int(learned["adapter_missed"]))))
+        text, missed = values.get("spoken", ""), min(3, max(0, int(learned["adapter_missed"])))
+        values["adapter_scale"] = freedom(text, missed)
+        values["motion_scale"] = freedom(text, missed, gentle=True)          # movement pushes a detailed prompt aside sooner here than on H3
     if settings.get("reader_adapter") and learned.get("reader_adapter"):
         from .adapter import Reader
         width, prompt = values.get("picture_width"), values.get("prompt")

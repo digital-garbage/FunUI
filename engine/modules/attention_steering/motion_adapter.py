@@ -134,12 +134,35 @@ def prepare(run, history):
                 depth=depths(trials, run.seed, amount), trial=[draw.tolist(), (draw-center).tolist()])
 
 
-def foreground(previous, now, grid, source=None):
-    """Estimate local displacement beyond the dominant pan, without wrapping edges.
+def coarse_flow(previous, now, reach=2):
+    """(how each place moved beyond the pan, in cells, and a mask) where one cell is a large piece of the picture and much time passes
+    between two frames (LTX: 32 pixels, 8 frames). A subject seldom moves by whole cells there, so the offset is read between them,
+    at the places that no longer look like the frame before as the rest of the picture does."""
+    import torch
+    import torch.nn.functional as F
 
-    A localized coherent flow is evidence of an independently moving subject.
-    This cannot identify people or distinguish them from other moving objects.
-    """
+    n, _, h, w = now.shape
+    reach = reach if min(h, w) >= 6 else 1
+    side = 2 * reach + 1
+    shared = (previous + now).mean((0, 2, 3), keepdim=True) / 2              # what every place has makes them all look alike
+    before, current = F.normalize(previous - shared, dim=1), F.normalize(now - shared, dim=1)
+    padded = F.pad(before, (reach,) * 4)
+    scores = torch.stack([(current * padded[:, :, y:y+h, x:x+w]).sum(1) for y in range(side) for x in range(side)], dim=1)
+    inner = (slice(None), slice(None), slice(reach, -reach), slice(reach, -reach))
+    pan = scores[inner].mean((2, 3)).argmax(1).view(n, 1, 1, 1)
+    still = scores.gather(1, pan.expand(n, 1, h, w))
+    usual = still[inner].flatten(1).median(1).values.view(n, 1, 1, 1)
+    share = (scores * 12).softmax(1)
+    at = torch.arange(side * side, device=now.device).view(1, -1, 1, 1)
+    offsets = torch.cat(((share * (at % side)).sum(1, keepdim=True) - pan % side, (share * (at // side)).sum(1, keepdim=True) - pan // side), dim=1)
+    valid = ((scores.amax(1, keepdim=True) - .35) * 3).clamp(0, 1) * ((usual - still - .1) * 3).clamp(0, 1)
+    valid = F.pad(valid[:, :, 1:-1, 1:-1], (1, 1, 1, 1))
+    flow = F.avg_pool2d(offsets * valid, 3, 1, 1)
+    return flow, ((flow.norm(dim=1, keepdim=True) - .2) * 3).clamp(0, 1)     # neighbours that disagree about the way cancel out
+
+
+def fine_flow(previous, now):
+    """The same where a subject crosses a cell or so between two frames (H3)."""
     import torch
     import torch.nn.functional as F
 
@@ -163,13 +186,26 @@ def foreground(previous, now, grid, source=None):
     # Isolated coincidences in noise should not count as subject movement.
     support = F.avg_pool2d(valid, 3, 1, 1)
     mask = ((support - .32) * 3).clamp(0, 1) * (flow.norm(dim=1, keepdim=True) * 2).clamp(0, 1)
+    return flow, mask
+
+
+def foreground(previous, now, grid, source=None, large_cells=False):
+    """Estimate local displacement beyond the dominant pan, without wrapping edges.
+
+    A localized coherent flow is evidence of an independently moving subject.
+    This cannot identify people or distinguish them from other moving objects.
+    """
+    import torch.nn.functional as F
+
+    h, w = now.shape[2:]
+    flow, mask = (coarse_flow if large_cells else fine_flow)(previous, now)
     delta = flow.movedim(1, -1) * grid.new_tensor([2/(w-1), 2/(h-1)])
     source = now if source is None else source
     shifted = F.grid_sample(source, grid + delta, padding_mode="border", align_corners=True)
     return mask * (shifted - source)
 
 
-def adjust(video, prefix, controls, phase, evidence=None, forecast=None):
+def adjust(video, prefix, controls, phase, evidence=None, forecast=None, large_cells=False):
     """Change only new video latents. Never feed the end of a shot back to its start."""
     import torch
     import torch.nn.functional as F
@@ -195,7 +231,7 @@ def adjust(video, prefix, controls, phase, evidence=None, forecast=None):
         guide = source
         if forecast is not None and forecast.shape == video.shape and forecast.device == video.device:
             guide = forecast[0, :, prefix:].transpose(0, 1).float()
-        movement = foreground(guide[:-1], guide[1:], torch.stack((x, y), dim=-1), now)
+        movement = foreground(guide[:-1], guide[1:], torch.stack((x, y), dim=-1), now, large_cells)
         if evidence is not None:
             evidence.append((movement.abs() > 1e-5).any())
         change = change + .18 * subject * movement
@@ -210,6 +246,9 @@ def adjust(video, prefix, controls, phase, evidence=None, forecast=None):
 
 
 class Motion:
+    large_cells = False
+    strength = "adapter_scale"           # the run's value that says how much this prompt leaves it
+
     def __init__(self, run, plan):
         import torch
         self.run = run
@@ -260,9 +299,9 @@ class Motion:
             return video
         chunk = self.run.values.get("stream_chunk", (0,))[0]
         evidence = self.evidence if state.step not in self.changed else None
-        self.scale = self.run.values.get("adapter_scale", 1.)
+        self.scale = self.run.values.get(self.strength, 1.)
         controls = [c * self.scale for c in self.controls]
-        result = adjust(video, prefix, controls, chunk * 1.37, evidence, self.forecast)
+        result = adjust(video, prefix, controls, chunk * 1.37, evidence, self.forecast, self.large_cells)
         self.forecast = None
         if result is not video and any(self.gains):
             self.patches = self.patched(result.float() - video.float())
@@ -371,6 +410,9 @@ class Motion:
 
 class LTXMotion(Motion):
     """The same on LTX, whose picture rows are a stream of their own, one row for each place of the clip."""
+
+    large_cells = True
+    strength = "motion_scale"
 
     def patched(self, delta):
         return delta[0].flatten(1).T

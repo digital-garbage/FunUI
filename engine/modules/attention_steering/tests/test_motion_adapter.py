@@ -115,12 +115,40 @@ def test_foreground_tracks_subject_over_pan():
     assert change[7:13, 7:13].mean() > 5 * change[:4].mean()
 
 
+@pytest.mark.parametrize("step", [.5, .75, 1., 1.5, 2.])
+def test_a_subject_is_found_between_large_cells(step):
+    """A subject that crosses part of a cell, or two, and the picture behind it standing still or panning."""
+    def drawn(x0, pan, frames=4):
+        g = torch.Generator().manual_seed(4)
+        back, front = torch.randn(1, 32, 12, 40, generator=g), torch.randn(1, 32, 4, 4, generator=g)
+        back = torch.nn.functional.avg_pool2d(torch.nn.functional.pad(back, (1, 1, 1, 1)), 3, 1, 1) * 3
+        front = torch.nn.functional.avg_pool2d(torch.nn.functional.pad(front, (1, 1, 1, 1)), 3, 1, 1) * 3
+        out = []
+        for t in range(frames):
+            frame = back[:, :, :, 4+pan*t:24+pan*t].clone()
+            x, part = int(x0 + step*t), (x0 + step*t) % 1
+            if x0 >= 0:
+                wide = (1-part) * torch.nn.functional.pad(front, (0, 1)) + part * torch.nn.functional.pad(front, (1, 0))
+                frame[:, :, 3:9, x:x+7] = wide
+            out.append(frame)
+        return torch.stack(out, 2) + 2.                          # and something that all places share
+    for pan in (0, 1):
+        evidence = []
+        moved = ma.adjust(drawn(3, pan), 0, [0.]*7 + [1.], 0., evidence, large_cells=True)
+        bare = ma.adjust(drawn(-1, pan), 0, [0.]*7 + [1.], 0., evidence, large_cells=True)
+        assert torch.isfinite(moved).all() and evidence[0]
+        assert not evidence[1] and torch.allclose(bare, drawn(-1, pan), atol=1e-5)
+
+
 def test_explicit_prompt_and_correction_reduce_both_adapters(bench):
     brief = "a fox runs"
     long = ("a red fox runs across a snowy field at sunrise, pauses near a pine tree, "
             "turns to look at the river and walks slowly toward the bridge")
     assert adapter.freedom(brief) == 1.
-    assert adapter.freedom(long, 1) < adapter.freedom(long) < .5
+    assert adapter.freedom(long, 1) < adapter.freedom(long) < 1.
+    endless = " ".join(f"word{i}," for i in range(400))
+    assert adapter.freedom(endless) == .5 and .1 < adapter.freedom(endless, 9) < .2
+    assert adapter.freedom(endless, gentle=True) == .08 and adapter.freedom(brief, gentle=True) == 1.
     settings = dict(ON, interpret=True, reader_adapter=True)
     def generate(text):
         request = bench.request({"attention_steering": settings}, prompt=text)

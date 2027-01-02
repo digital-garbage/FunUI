@@ -15,13 +15,16 @@ LIKES = {"great": .65, "exceptional": 1.}
 START, LEAST = .3, .05           # share of the maximum strength before any rating, and the least it falls to: a rated clip must still differ for the next one to teach
 
 
-def freedom(text, missed=0):
-    """Use distinct words and explicit clauses as a proxy for how much was specified."""
+def freedom(text, missed=0, gentle=False):
+    """How much of its strength an adapter may use. Distinct words and explicit clauses are a proxy for how much was specified:
+    a detailed prompt leaves at least half, requests missed in the last clips take more away. `gentle` holds back far more on details."""
     import re
     words = set(re.findall(r"[^\W_]+", (text or "").casefold()))
     clauses = len(re.findall(r"[,;.!?\n]+(?=\s*\w)", text or ""))
     detail = len(words) + min(2 * clauses, len(words))
-    return max(.08, .65 ** min(3, missed) / (1 + max(0, detail - 12) / 12))
+    if gentle:
+        return max(.08, .65 ** min(3, missed) / (1 + max(0, detail - 12) / 12))
+    return max(.5, 1 / (1 + max(0, detail - 12) / 60)) * .65 ** min(3, missed)
 
 
 def scope(files, reading):
