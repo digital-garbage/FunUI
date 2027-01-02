@@ -71,7 +71,7 @@ SETTINGS = {
               "hint": "Reads each finished chunk once and keeps its keys and values, so every step only works on the new chunk: much faster. Finished "
                       "chunks do not see the new one. Off sends the finished chunks as condition rows every step.", "when": _CLASSIC},
     "refs_each": {"type": "bool", "default": True, "label": "Reference in every chunk",
-                  "hint": "The reference pictures and clips are laid in front of every chunk, not only the first, so the look cannot drift away from them.",
+                  "hint": "The reference pictures and clips are laid in front of every chunk, not only the first, so the look cannot drift away from them. The video may cling to them too much, such as restarting from the picture in each chunk.",
                   "when": _PLAIN},
     "sound": {"type": "enum", "default": "tail", "label": "Sound the new chunk hears", "ui": "segmented", "options": [
         {"value": "tail", "label": "Sound tail"}, {"value": "all", "label": "All past chunks"}, {"value": "none", "label": "None"}],
