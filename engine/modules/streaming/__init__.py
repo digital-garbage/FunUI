@@ -30,8 +30,9 @@ CLASHES = [
 
 _ON = {"enabled": True}
 _PLAIN = {"enabled": True, "mode": "plain"}
-_CLASSIC = {**_PLAIN, "motion_continuity": False}
+_CLASSIC = {**_PLAIN, "motion_continuity": False, "relax": False}
 _MOTION = {**_PLAIN, "motion_continuity": True}
+_WHOLE = {**_MOTION, "relax": False}      # whole past chunks in view, which Relax Forcing replaces
 _SPARK = {"enabled": True, "mode": "spark"}
 _MIX = {"enabled": True, "mode": "mix"}
 _NOT_SPARK = {"enabled": True, "mode": ["plain", "mix"]}
@@ -46,11 +47,14 @@ SETTINGS = {
     "motion_continuity": {"type": "bool", "default": True, "label": "Continue motion between chunks",
                           "hint": "Each chunk starts from the last frames (up to 17) of the one before, so the motion goes on. Off: it only sees the finished "
                                   "chunks. With the project's motion continuity, the first chunk goes on from the scene before.", "when": _PLAIN},
+    "relax": {"type": "bool", "default": False, "label": "Relax Forcing",
+              "hint": "Experimental. A new chunk sees the clip's first frames, one telling frame from the middle and the latest frames, "
+                      "instead of whole past chunks. Made to keep the art style without the video standing still. Costs little.", "when": _PLAIN},
     "older_history": {"type": "bool", "default": False, "label": "Keep older chunk history",
                       "hint": "Off: a new chunk sees only the last frames of the one before it. On: it also sees whole earlier chunks as references, "
-                              "so the look drifts less, but each chunk costs more.", "when": _MOTION},
+                              "so the look drifts less, but each chunk costs more.", "when": _WHOLE},
     "older_count": {"type": "int", "default": 1, "min": 1, "max": 5, "label": "Older chunks in view", "ui": "slider",
-                    "hint": "How many chunks before the last one stay in view. More keeps the look steadier but each chunk costs more.", "when": {**_MOTION, "older_history": True}},
+                    "hint": "How many chunks before the last one stay in view. More keeps the look steadier but each chunk costs more.", "when": {**_WHOLE, "older_history": True}},
     "history": {"type": "int", "default": 2, "min": 1, "max": 5, "label": "Past chunks in view", "ui": "slider",
                 "hint": "How many finished chunks each new chunk sees. More keeps motion and look together but each chunk costs more.", "when": _CLASSIC},
     "tail": {"type": "int", "default": 0, "min": 0, "max": 128, "max_from": "chunk", "max_from_default": 5, "ui": "slider",
@@ -67,7 +71,7 @@ SETTINGS = {
               "hint": "Reads each finished chunk once and keeps its keys and values, so every step only works on the new chunk: much faster. Finished "
                       "chunks do not see the new one. Off sends the finished chunks as condition rows every step.", "when": _CLASSIC},
     "refs_each": {"type": "bool", "default": True, "label": "Reference in every chunk",
-                  "hint": "The reference pictures and clips are laid in front of every chunk, not only the first, so the look cannot drift away from them.",
+                  "hint": "The reference pictures and clips are laid in front of every chunk, not only the first, so the look cannot drift away from them. The video may cling to them too much, such as restarting from the picture in each chunk.",
                   "when": _PLAIN},
     "sound": {"type": "enum", "default": "tail", "label": "Sound the new chunk hears", "ui": "segmented", "options": [
         {"value": "tail", "label": "Sound tail"}, {"value": "all", "label": "All past chunks"}, {"value": "none", "label": "None"}],

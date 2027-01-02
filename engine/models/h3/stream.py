@@ -202,7 +202,7 @@ def run(env: Env) -> dict:
     station = {"video_decoder": None, "video_decoder_part": None}
     ctx.join("decode", model=model, values=station)
     decoder_part = station["video_decoder_part"] or env.names["h3.vae"]
-    S._say(ctx, f"streaming {n} chunks of {cf} frames ({lat_n} latent frames), {'' if env.sample_values.get('stages') is not None else f'{steps} steps each, '}{history} chunk(s) of history", compact="Streaming")
+    S._say(ctx, f"streaming {n} chunks of {cf} frames ({lat_n} latent frames), {'' if env.sample_values.get('stages') is not None else f'{steps} steps each, '}{'a Relax Forcing memory' if cfg.get('relax') is not None else f'{history} chunk(s) of history'}", compact="Streaming")
     video = live.LiveVideo(env.fps, ctx.job_id)
     clean = live.LiveVideo(env.fps, ctx.job_id) if env.keep_clean else None
     if clean is not None:
@@ -211,6 +211,7 @@ def run(env: Env) -> dict:
     mix = cfg.get("mix")                                        # Mix Forcing: its own cache, attention rules and timeline (mixforcing.py)
     if mix is not None:
         cache = None
+    relax = cfg.get("relax")                                   # Relax Forcing: a few frames picked from the whole clip (relax.py)
     timed = list(cfg.get("timed") or [])
     conds, used, readings = {}, set(), {}
 
@@ -307,6 +308,14 @@ def run(env: Env) -> dict:
                     mix.live = bool(mix.at)
                     extra = {"target_shift": place(i, mix.keep, cf), "fix_t": True}
                     kfs = [{**k, "index": k["index"] + extra["target_shift"]} for k in kfs]      # this mode counts frames from the oldest kept chunk
+                elif relax is not None:
+                    if i:
+                        last = done[-1]
+                        if motion:
+                            kfs += relax.blocks(prefix_v, 0)
+                        else:                                    # the last latent frame stands for the latest, and the sound as set
+                            kfs += relax.blocks(1, latent_offset(lat_n - 1) - cf)
+                            kfs += history_blocks(done, i, 1, False, cf, sound, True, 1)
                 elif motion:
                     if history and i > 1:
                         # The previous chunk already supplies the clean prefix. Older
@@ -377,6 +386,8 @@ def run(env: Env) -> dict:
                         done[i-history-1] = None
                     v, a = v.contiguous(), a.contiguous()
                 done.append({"video": v, "audio": a})
+                if relax is not None:
+                    relax.add(v)
                 if mix is not None:
                     mix.live = False
                     if i < n - 1:
@@ -447,6 +458,9 @@ def run(env: Env) -> dict:
             ctx.note("Streaming", f"per chunk: steps {phase['steps'] / k:.1f} s, picture decode {phase['decode'] / k:.1f} s, "
                                   f"sound {phase['sound'] / k:.1f} s, sending the longer video {phase['send'] / max(pushed, 1):.1f} s a time"
                                   + (f"; moving model parts on and off the card took {moves:.1f} s in all" if moves >= 0.5 else ""))
+        if relax is not None and relax.compared + relax.guessed:
+            ctx.note("Streaming", f"Relax Forcing compared middle frames for {relax.compared} chunk(s)"
+                                  + (f" and took the middle one for {relax.guessed}, with no keys to compare" if relax.guessed else ""))
         ctx.note("Streaming", f"{len(done)} chunks, {video.frames} frames, the longer video was sent {pushed} time(s) while it grew")
         for k, (start, text) in enumerate(timed):
             if k not in used:
@@ -471,6 +485,8 @@ def run(env: Env) -> dict:
             cache.clear()
         if mix is not None:
             mix.clear()
+        if relax is not None:
+            relax.clear()
         video.close()
         if clean is not None:
             clean.close()

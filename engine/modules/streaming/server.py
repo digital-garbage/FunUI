@@ -144,9 +144,15 @@ def sample(run) -> None:
                 return thin(sigmas)
             run.hooks.add("schedule", fewer)
     motion = mode == "plain" and bool(s.get("motion_continuity", True))
+    relax = None
+    if mode == "plain" and s.get("relax"):
+        from engine.models.h3 import relax as relaxing
+        relax = relaxing.Memory()
+        run.hooks.add("attention", relaxing.attention(relax, run.hooks.state))
+        history = 0
     if motion:
-        history = max(1, min(5, int(s.get("older_count", 1)))) if s.get("older_history") else 0
-    cached = bool(sha) or (mode == "plain" and not motion and s.get("cache", "off") == "on")
+        history = max(1, min(5, int(s.get("older_count", 1)))) if s.get("older_history") and relax is None else 0
+    cached = bool(sha) or (mode == "plain" and not motion and relax is None and s.get("cache", "off") == "on")
     mix_cache = None
     if mix:
         from engine.models.h3 import mixforcing
@@ -177,7 +183,10 @@ def sample(run) -> None:
                                "chunk": int(s.get("chunk", 5)), "seam": s.get("seam", "alone"), "refs_each": bool(s.get("refs_each", True)), "sound": s.get("sound", "tail") if mode == "plain" else "all",
                                "past_first": bool(s.get("past_first", False)) if mode == "plain" else True,
                                "tail": max(0, int(s.get("tail", 0) or 0)) if mode == "plain" else 0}
-    if motion:
+    if relax is not None:
+        run.values["streaming"].update(relax=relax, older_count=0)
+        run.note(f"Relax Forcing: each chunk sees the first frames, one from the middle and the latest {'overlap' if motion else 'frame'}")
+    elif motion:
         run.values["streaming"]["older_count"] = history
         run.note(f"Motion overlap between chunks, {history} older chunk(s) in view, history cache off")
     elif not mix:
